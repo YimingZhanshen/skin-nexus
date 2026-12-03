@@ -52,9 +52,6 @@ var settingsWhitelist = []settingSpec{
 	{"server_name", true, "basic", false},
 	{"site_url", true, "basic", false}, // B4 (blessing 原名 — 迁移导入器原样搬运生产 options，改名会让存量值成死键)
 	{"announcement", false, "basic", false},
-	// IndexNow（2026-11-15 拍板：默认关）。开启=站点 URL 提交给微软/Bing 收录，
-	// 归 basic 组与 site_url 同节——它操作的就是站点对外可见面。
-	{"indexnow_enabled", false, "basic", false},
 	{"invite_required", false, "register", false},
 	{"require_verification", false, "register", false},
 	{"email_verify_grace_days", false, "register", false},
@@ -64,13 +61,18 @@ var settingsWhitelist = []settingSpec{
 	{"smtp_user", false, "mail", false},
 	{"smtp_pass", false, "mail", true},
 	{"smtp_from", false, "mail", false},
+	{"max_upload_file_size", false, "texture", false},
+	{"player_name_rule", false, "texture", false},
+	{"custom_player_name_regexp", false, "texture", false},
+	{"player_name_length_min", false, "texture", false},
+	{"player_name_length_max", false, "texture", false},
+	{"texture_name_regexp", false, "texture", false},
 	{"rate_limit_auth", true, "security", false},
 	{"login_fail_limit", true, "security", false},
 	{"cdn_enabled", false, "security", false},
 	{"cdn_headers", false, "security", false},
 	// 访问日志诊断模式明细保留天数（2026-11-05 拍板，默认 90）。归入 security 组：
-	// 面板现有分组里没有独立的日志/留存组，明细行的留存即数据最小化策略，与安全同节；
-	// 新增组 id 会让 SettingsView 的 GROUP_ORDER（本切片不改动）把它甩到末尾且无标题。
+	// 面板现有分组里没有独立的日志/留存组，明细行的留存即数据最小化策略，与安全同节。
 	{"access_detail_retention_days", false, "security", false},
 	{"skin_domains", true, "ygg", false},
 	{"ygg_token_expire_1", false, "ygg", false}, // B5（blessing yggdrasil-connect 原名，callbacks.php:93-98 默认值）
@@ -79,16 +81,13 @@ var settingsWhitelist = []settingSpec{
 	{"ygg_search_profile_max", false, "ygg", false},
 	{"ygg_rate_limit", false, "ygg", false},
 	{"ygg_mojang_fallback", false, "ygg", false}, // A2（2026-10-26）：官方 sessionserver 兜底，热开关——关=本地未命中直接 204
-	{"max_upload_file_size", false, "texture", false},
-	{"player_name_rule", false, "texture", false},
-	{"custom_player_name_regexp", false, "texture", false},
-	{"player_name_length_min", false, "texture", false},
-	{"player_name_length_max", false, "texture", false},
-	{"texture_name_regexp", false, "texture", false},
 	// OIDC device-code knobs: read LIVE by the provider (no restart), so the
 	// panel row shows 立即生效 via the restart flag being false.
 	{"oidc_device_lifetime", false, "oidc", false},
 	{"oidc_device_poll_secs", false, "oidc", false},
+	// Optional server-access module gets its own section (id matches its admin
+	// nav entry); this hot switch is the only knob it contributes to 站点设置.
+	{"serveraccess_enabled", false, "serveraccess", false},
 	{"union_enabled", false, "union", false}, // Union（blessing yggdrasil-connect 原名；union_enabled 为本项目新增键——老站用插件启停表达，无 option 行。热切换 2026-10-24 拍板）
 	{"union_api_root", false, "union", false},
 	{"union_member_key", false, "union", true},
@@ -98,9 +97,10 @@ var settingsWhitelist = []settingSpec{
 	{"union_resolve_names", false, "union", false},
 	{"union_oauth2_sig_private_key", true, "union", true},
 	{"union_oauth2_sig_public_key", true, "union", false},
-	// Optional server-access module gets its own section (id matches its admin
-	// nav entry); this hot switch is the only knob it contributes to 站点设置.
-	{"serveraccess_enabled", false, "serveraccess", false},
+	// IndexNow（2026-11-15 拍板：默认关；开启=站点 URL 提交给微软/Bing 收录）。
+	// 2026-12-04 独立成组：与其它开关不同，本组自带“立即推送存量页面”动作，
+	// 开关与动作必须同节相邻，而不是隔着整页的分组。
+	{"indexnow_enabled", false, "indexnow", false},
 }
 
 // boolSettingKeys: whitelist keys stored as "1"/"0". handleSettingsPut

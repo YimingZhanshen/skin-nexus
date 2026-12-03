@@ -96,8 +96,8 @@ async function mountPanel(props = {}) {
 test('read-only members cannot delete and export failures stay visible with the control re-enabled', async () => {
   const readOnly = await mountPanel({ canExport: false, canDelete: false, api: {} })
   try {
-    assert.equal(button(readOnly.container, 'Export tenant data').props.disabled, true)
-    assert.equal(button(readOnly.container, 'Request tenant deletion'), undefined)
+    assert.equal(button(readOnly.container, en.serverAccess.exportData).props.disabled, true)
+    assert.equal(button(readOnly.container, en.serverAccess.requestDeletion), undefined)
   } finally {
     readOnly.app.unmount()
   }
@@ -108,7 +108,7 @@ test('read-only members cannot delete and export failures stay visible with the 
     },
   })
   try {
-    const exportButton = button(container, 'Export tenant data')
+    const exportButton = button(container, en.serverAccess.exportData)
     exportButton.props.onClick()
     await settle()
     assert.match(text(container), /events exceeds export limit of 100000/)
@@ -133,14 +133,14 @@ test('tenant deletion requires the exact tenant name and then shows the server-a
     onChanged: (value) => changes.push(value),
   })
   try {
-    const requestButton = button(container, 'Request tenant deletion')
+    const requestButton = button(container, en.serverAccess.requestDeletion)
     assert.ok(requestButton)
     requestButton.props.onClick()
     await nextTick()
     const input = find(container, (node) => node.props.id === 'sa-delete-confirmation')
     const confirm = find(container, (node) => node.type === 'button' && node.props.class === 'dialog-ok')
     assert.ok(input, 'missing typed confirmation input')
-    assert.match(text(input.parent), /Type Example tenant to confirm/)
+    assert.ok(text(input.parent).includes(en.serverAccess.deleteConfirmationHint.replace('{name}', 'Example tenant')), 'confirmation hint names the tenant verbatim')
 
     input.props['onUpdate:modelValue']('Example')
     await nextTick()
@@ -182,7 +182,7 @@ test('owner can download the real tenant JSON attachment and the control is busy
     api: { exportTenant: () => { calls++; return new Promise((resolve) => { release = resolve }) } },
   })
   try {
-    const exportButton = button(container, 'Export tenant data')
+    const exportButton = button(container, en.serverAccess.exportData)
     assert.ok(exportButton, 'missing export control')
     exportButton.props.onClick()
     await nextTick()

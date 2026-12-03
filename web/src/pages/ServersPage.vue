@@ -79,6 +79,15 @@ async function removeMember(uid) {
       <EmptyState v-if="portal.forbidden.value" :text="t('serverAccess.forbiddenTitle')" :hint="t('serverAccess.forbiddenBody')" />
       <EmptyState v-else-if="portal.unavailable.value" :text="t('serverAccess.unavailableTitle')" :hint="t('serverAccess.unavailableBody')" />
       <template v-else>
+        <details class="sa-guide">
+          <summary>{{ t('serverAccess.guideTitle') }}</summary>
+          <ol>
+            <li>{{ t('serverAccess.guideStep1') }}</li>
+            <li>{{ t('serverAccess.guideStep2') }}</li>
+            <li>{{ t('serverAccess.guideStep3') }}</li>
+          </ol>
+          <p class="muted">{{ t('serverAccess.guideNote') }}</p>
+        </details>
         <header v-if="portal.tenant.value" class="portal-head">
           <div><h1>{{ t('serverAccess.title') }}</h1><p class="muted">{{ portal.tenant.value?.name }} · {{ t(`serverAccess.roleMap.${portal.role.value}`) }}</p></div>
           <span class="badge">{{ t('serverAccess.serverCount', { used: catalog.quotaUsed.value, limit: portal.tenant.value?.serverLimit || 0 }) }}</span>
@@ -104,6 +113,10 @@ async function removeMember(uid) {
 
 <style scoped>
 .server-portal { display: grid; gap: var(--sp-4); }
+.sa-guide { border: 1px solid var(--border); border-radius: 8px; padding: 12px 16px; background: var(--surface, transparent); }
+.sa-guide summary { cursor: pointer; font-weight: 600; }
+.sa-guide ol { margin: 8px 0 4px; padding-left: 20px; color: var(--muted); font-size: var(--fs-s); display: grid; gap: 4px; }
+.sa-guide p { margin: 4px 0 0; font-size: var(--fs-xs); }
 .portal-head { display: flex; justify-content: space-between; align-items: start; gap: var(--sp-4); flex-wrap: wrap; }
 .portal-head h1 { margin: 0 0 var(--sp-1); font-size: var(--fs-xl); }
 .portal-head p { margin: 0; }

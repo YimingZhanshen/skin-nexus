@@ -1,20 +1,61 @@
 ---
-description: "SkinNexus 可选服务器接入模块：平台原子创建租户与首位 owner、服主门户、按服验证、策略、事件、凭证、导出与宽限期删除。"
+description: "SkinNexus 可选服务器接入模块：服主三步接服、平台创建租户、按服验证、策略与配额、事件、凭据、导出与宽限期删除。"
 ---
 
 # 服务器接入
 
-SkinNexus 的服务器接入模块让一个站点为多个 Minecraft 服务器提供共享身份与皮肤服务。玩家仍使用原来的全局账号和 Yggdrasil API；服主只管理自己租户内的服务器、接入策略与进服结果。
+## 这是什么
+
+站点开启「服务器接入」后，一个 SkinNexus 站点可以同时给多个 Minecraft 服务器当「身份与皮肤中心」。玩家仍然只注册一次、登录一次（还是原来的站点账号和启动器），每个游戏服务器在玩家进服时向本站核对身份，按服务器自己的白名单和封禁决定放不放人。
+
+三个角色各管各的：
+
+- **玩家**：什么都不用变。用本站账号登录启动器、进服即可。
+- **服主**：在站内 `/servers` 管理自己服务器的接入凭据、白名单、封禁，看「进服时间线」排查问题。
+- **平台超管**：在管理面板的「服务器接入」视图里创建租户（一个租户 = 一位服主 + 若干服务器）、配配额、紧急停服、吊销凭据。
+
+整个链路长这样：
+
+```mermaid
+flowchart TB
+  P["玩家启动器"] -->|"登录 / 换肤"| Y["本站全局登录面<br/>/api/yggdrasil"]
+  P -->|"进服"| G["游戏服务器<br/>（装了 authlib-injector）"]
+  G -->|"每次进服核对身份<br/>GET /v/密钥/...hasJoined"| V["本站按服验证入口<br/>/v/密钥"]
+  Y --> DB[("站点数据库")]
+  V --> DB
+  A["服主门户 /servers"] --> DB
+  ADM["平台管理视图<br/>/admin/serveraccess"] --> DB
+```
 
 模块默认关闭。开启入口是管理面板的站点设置项 `serveraccess_enabled`，环境变量 `SKIN_SERVERACCESS_ENABLED` 只在选项不存在时兜底。选项存在且合法时以选项为准；读取错误、空值或仅含空白、非法值均强制关闭，不会回退到可能开启模块的环境变量。合法值为 `1`、`true`、`on`、`yes`、`0`、`false`、`off`、`no`，忽略首尾空白且不区分大小写。关闭后租户 API 与验证 API 返回 404，旧全局 Yggdrasil 入口不受影响，已有 `sa_*` 数据保留。`/servers` 页面仍会打开并显示模块不可用。
 
 本模块没有公开自助注册或计费入口。平台超管可在现有管理面的服务器接入视图中原子创建租户与首位 owner；后续成员由 owner 在门户中邀请，接受邀请前必须完成邮箱验证。首位 owner 由平台超管基于现有账号人工建立，不经过成员邀请链接。玩家不需要成为租户成员。
+
+## 5 分钟上手
+
+第一次接入，按这三步走。站内 `/servers` 页面顶部也有同样的三步折叠引导。
+
+**第 0 步（平台超管）**：在 站点设置 打开「开放服务器接入门户」，然后在 管理面板 → 服务器接入 创建租户：填租户名、服务器配额（1–10000，默认 10）、服主的用户 UID。租户会立刻出现在服主的 `/servers` 页面。
+
+**第 1 步（服主）**：登录 `/servers`，点「新建服务器」起一台。在服务器详情的「管理凭据」里生成一条 **URL 密钥**：明文只显示这一次，复制保存好（数据库只存摘要，丢了只能轮换重发）。
+
+**第 2 步（游戏服务器）**：给游戏服务器装 [authlib-injector](https://authlib-injector.yushi.moe/)，把验证地址指向本站的按服入口，并保持服务器为离线验证模式：
+
+- 在游戏服务器的启动参数里加 `-javaagent:authlib-injector.jar=<按服验证地址>`（JAR 路径按实际位置写）。
+- 按服验证地址形如 `https://你的站点域名/v/<secret>`，把 `<secret>` 替换成第 1 步保存的完整密钥。**不要**追加 `/api/yggdrasil`，也不要把密钥放进 query 参数。
+- 在游戏服务器的 `server.properties` 里设置 `online-mode=false`。authlib-injector 在离线模式服务器上接管玩家身份核对；保持 `online-mode=true` 会让服务器自己去找 Mojang 校验，本站的核对根本不发生。
+
+**第 3 步（验证）**：让一个测试玩家用本站账号登录启动器，进服。服主在 `/servers` 服务器详情 →「进服时间线」里能看到这条记录：结果为 `allow` 即接入成功；`deny` 看原因码对症处理（见下方排错表）。
+
+上线前建议用同一个账号把「允许」和「拒绝」两条路都走一遍：例如开白名单前先进一次（应被白名单拦下），把账号加进白名单后再进一次（应放行）。凭据、白名单这些都可以在门户里随时改，改完立即生效，不需要重启游戏服务器。
 
 ## 接受成员邀请
 
 已被邀请但尚未加入租户的已登录用户，在 `/servers` 的 membership-forbidden 提示之前会看到邀请接受卡片。用户把 owner 一次性交付的令牌粘贴进密码型输入框，并显式点击“接受邀请”；输入或打开页面不会自动消费令牌。
 
 卡片只调用 `POST /api/serveraccess/v1/invites/accept`，请求体为 `{"token":"..."}`。令牌不进入 URL、query 或 fragment，也不写入本地存储；提交后立即清空输入框。成功后页面重新加载租户成员关系和服务器目录。未验证邮箱返回 403 `auth.email_verify_required`；无效、过期或已使用的令牌返回 404 `serveraccess.invite_invalid`；已属于其他启用中租户的账号返回 403 `serveraccess.forbidden`。这些错误在卡片内以可访问的 alert 显示，不清空页面或伪装成成功。
+
+邀请默认 72 小时（`InviteTTL`）过期，可被 owner 或平台超管吊销。
 
 ## 角色与可见范围
 
@@ -87,22 +128,44 @@ store 按 tenant → server → policy 顺序加锁，在同一个事务内校�
 
 1. 平台超管建立租户与首个 owner 的成员关系，owner 登录 `/servers`。
 2. owner 创建服务器，在服务器详情中选择 `url_secret` 模式并创建接入凭据。明文 secret 只显示一次，数据库仅保存 SHA-256 摘要。
-3. 将启动器或 authlib-injector 的验证 API root 配置为：
+3. **游戏服务器**（装有 authlib-injector）的验证 API root 配置为：
 
    ```text
    https://skin.example.com/v/<secret>
    ```
 
    `<secret>` 是完整随机路径段。不要追加 `/api/yggdrasil`，也不要把 secret 放到 query 参数。authlib-injector 启动时会直接 GET 这个 root（有无末尾斜杠均可）读取 `meta`、`skinDomains` 与 `signaturePublickey`；凭据无效、过期、吊销或模块关闭时同样返回 404。
-4. 启动器仍使用全局 Yggdrasil 登录面；进服验证请求由该按服 root 转发到：
+4. **玩家启动器**仍然登录本站的全局 Yggdrasil 面（`/api/yggdrasil`），不需要也不应该把按服地址填进启动器。游戏服务器上的 authlib-injector 在玩家进服时会把按服 root 下的验证请求转发到：
 
    ```text
    GET /v/<secret>/sessionserver/session/minecraft/hasJoined
    ```
 
+   同时保持游戏服务器 `online-mode=false`。
 5. 用测试账号验证允许与拒绝两条路径，再分发配置。URL secret 本身就是凭据，只能通过受控渠道交付。
 
 有效凭据的策略拒绝、未命中或验证故障保持标准空 204；无效、过期、吊销、跨服或模块关闭统一返回 404。成功时返回本地签名 profile，或在满足 fallback 条件时返回官方原样响应。验证响应带 `Cache-Control: no-store` 与 `Referrer-Policy: no-referrer`。
+
+一次进服验证的完整时序：
+
+```mermaid
+sequenceDiagram
+  autonumber
+  participant L as 玩家启动器
+  participant G as 游戏服务器（authlib-injector）
+  participant N as 本站 /v/密钥
+  L->>L: 用本站账号登录（全局 Yggdrasil）
+  L->>G: 加入服务器
+  G->>N: hasJoined（username / serverId / ip）
+  N->>N: 按策略顺序判定（见下节）
+  alt 允许
+    N-->>G: 200 本地签名 profile（或 fallback 官方响应）
+    G-->>L: 进入服务器
+  else 拒绝 / 未命中 / 故障
+    N-->>G: 204 空响应（凭据无效时为 404）
+    G-->>L: 拒绝进入
+  end
+```
 
 ## 可选验证代理
 
@@ -131,6 +194,25 @@ store 按 tenant → server → policy 顺序加锁，在同一个事务内校�
 9. 返回签名 profile 或空 204。
 
 平台控制优先于服主设置。本服封禁只作用于该服务器；租户停用或删除请求会暂停其全部服务器。白名单按本地账号 `uid`，不按昵称认领官方身份。
+
+### 默认值与配额
+
+每台新服务器的策略行按以下默认值建立；服主可在门户的服务器详情的策略区调整（平台可整体收紧）。
+
+| 项 | 默认值 | 说明 |
+|---|---|---|
+| 服务器配额 `server_limit` | 10 台/租户 | 平台创建租户时指定（1–10000） |
+| 每分钟验证额度 | 120 次 | 按服原子计数，超出记 `quota_exceeded` 并返回空 204 |
+| 每秒突发额度 | 20 次 | 与分钟额度同时生效 |
+| 并发验证上限 | 8 个 | 同时约束本地验证与 fallback |
+| 白名单容量 | 1000 条/服 | 硬配额，事务内校验 |
+| 事件保留 | 30 天 | 按服可调，清理 worker 每小时执行 |
+| 白名单开关 | 关 | 开启后未知身份一律拒绝且禁用 fallback |
+| 官方 fallback | 开 | 仍受平台全局开关与全局 Yggdrasil fallback 开关约束 |
+| 邀请有效期 | 72 小时 | `InviteTTL` |
+| 凭据有效期 | 90 天 | `CredentialTTL` |
+| 轮换重叠期 | 24 小时 | 旧凭据保留时长 |
+| 删除宽限期 | 168 小时（7 天） | `SKIN_SERVERACCESS_DELETION_GRACE_HOURS`，范围 1–8760 |
 
 ### 白名单、封禁与 fallback
 
@@ -182,6 +264,16 @@ owner/admin 可在 `/servers` 点击“导出租户数据”，浏览器下载�
 
 ## 租户删除生命周期
 
+租户状态随时间变化：
+
+```mermaid
+stateDiagram-v2
+  [*] --> active: 平台超管创建租户
+  active --> deleting: owner 请求删除（精确名称确认）
+  deleting --> deleting: 重复请求（返回原截止时间，不延期）
+  deleting --> [*]: 宽限期到期，平台超管执行物理删除
+```
+
 1. owner 在门户请求删除，必须输入与租户名称完全一致的确认文本。`POST /api/serveraccess/v1/tenants/me/delete-request` 要求 JSON 请求体 `{"confirmation":"<精确租户名>"}`。
 2. 服务端在锁定生命周期行的事务内直接比较确认文本与租户名称，不 trim、不忽略大小写；缺失、部分名称或首尾空格均返回 400，且不写状态。精确匹配时在一个事务内把租户置为 `deleting`、固定 `deletion_requested_at` 与 `deletion_due_at`、暂停全部服务器并吊销全部凭据。重复请求仍要求精确确认，返回原截止时间，不延长期限。
 3. 默认宽限期为 7 天，`SKIN_SERVERACCESS_DELETION_GRACE_HOURS` 可设为 1–8760 小时。修改配置不改变已经承诺的期限。
@@ -201,6 +293,8 @@ owner/admin 可在 `/servers` 点击“导出租户数据”，浏览器下载�
 
 ## 排错
 
+先看「进服时间线」再动手：`/servers` → 选中服务器 → 进服时间线，最近 24 小时的每次验证都有结果与原因码。常见组合如下。
+
 | 现象 | 检查 |
 |---|---|
 | `/servers` 显示不可用 | 面板 `serveraccess_enabled` 是否开启；模块关闭时 API 返回 404 |
@@ -208,6 +302,8 @@ owner/admin 可在 `/servers` 点击“导出租户数据”，浏览器下载�
 | 玩家收到空 204 | 查看本服事件的结果与 reason；依次检查平台封禁、本服封禁、白名单、配额、本地 session 与 fallback 开关 |
 | 白名单玩家仍被拒 | 白名单按 uid；确认账号已绑定本地角色，且有有效本地 join session；白名单开启时不会回源官方身份 |
 | fallback 不工作 | 确认真实本地 miss、未开白名单、按服/平台/全局 Yggdrasil 三级开关均开启，并检查熔断是否打开 |
+| 启动器能登录，进服立刻被判「验证失败」 | 游戏服务器 `online-mode` 是否仍为 `true`；authlib-injector 的 `-javaagent` 参数是否生效（启动日志会打印其版本与 API root） |
+| 游戏服务器日志报 authlib-injector 404 | 按服地址是否多了 `/api/yggdrasil` 或少了 `/v/`；secret 是否被截断；该凭据是否已吊销 |
 | 导出返回 413 | 按错误消息定位超限集合；导出不会截断，需在受控数据治理后减小范围 |
 | 平台删除返回 409 | 尚未请求删除或未到 `deletionDueAt`；以服务端时间为准 |
 | 事件缺失 | 检查 `serveraccess_event_write_failures_total` 与结构化日志；事件写入失败不改变验证结果 |

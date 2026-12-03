@@ -8,7 +8,7 @@
 
 > 自托管的 Minecraft 我的世界皮肤站与外置登录（Yggdrasil）服务：启动器登录一次直接进服，免游戏内 /login 密码，皮肤披风随登录生效；身份、皮肤、管理都在你自己手里，从 blessing-skin-server 迁移不丢数据。
 
-[![CI](https://github.com/YimingZhanshen/skin-nexus/actions/workflows/ci.yml/badge.svg)](https://github.com/YimingZhanshen/skin-nexus/actions/workflows/ci.yml) [![release](https://img.shields.io/badge/release-v0.6.0-blue)](https://github.com/YimingZhanshen/skin-nexus/releases/tag/v0.6.0) [![license](https://img.shields.io/badge/license-AGPL--3.0-green)](LICENSE)
+[![CI](https://github.com/YimingZhanshen/skin-nexus/actions/workflows/ci.yml/badge.svg)](https://github.com/YimingZhanshen/skin-nexus/actions/workflows/ci.yml) [![release](https://img.shields.io/badge/release-v0.7.0-blue)](https://github.com/YimingZhanshen/skin-nexus/releases/tag/v0.7.0) [![license](https://img.shields.io/badge/license-AGPL--3.0-green)](LICENSE)
 
 [它是什么](#它是什么) · [比 blessing 好在哪](#比-blessing-好在哪) · [部署](#部署) · [功能](#功能) · [文档](https://docs.skin.yimingzhanshen.cn/) · [许可](#许可)
 
@@ -120,7 +120,7 @@ docker compose -f docker-compose.quickstart.yml up -d
 | 启动器对接 | [docs.skin.yimingzhanshen.cn/launcher-api](https://docs.skin.yimingzhanshen.cn/launcher-api) |
 | 翻知识手册 | [docs.skin.yimingzhanshen.cn/handbook](https://docs.skin.yimingzhanshen.cn/handbook/) |
 
-当前版本 v0.6.0；迭代历史见 [`docs/CHANGELOG.md`](docs/CHANGELOG.md)。IndexNow 除材质事件推送外，面板另提供仅会话可用的「立即推送现有公开页面」动作：一次性提交全部存量公开页面，单飞防连点并留审计。可选的服务器接入模块已在默认关闭的面板开关后实现：超管可在同一事务中创建租户与首位 owner；`/servers` 服主门户包含邀请接受、带配额元数据的分页列表、服务器、凭证、策略、白名单、封禁、进服事件、JSON 导出与精确租户名称删除确认，平台控制面覆盖状态、配额、紧急控制与按截止时间删除。浏览器管理面仅使用会话，无 Cookie 机器令牌仍是后端 API 契约，但平台服务器接入接口不接受它。URL secret 与 Bearer Header 按服验证、可选的免数据库验证代理命令、按服 fallback 熔断、按策略清理进服事件、运维文档、安全监控标签与已执行的 SQLite 恢复演练均已包含。本地验收包含隔离 SQLite HTTP E2E；真实 Minecraft/authlib-injector 客户端与外部数据库不在该脚本范围内。详细文档以中文为主。
+当前版本 v0.7.0；迭代历史见 [`docs/CHANGELOG.md`](docs/CHANGELOG.md)。IndexNow 除材质事件推送外，面板另提供仅会话可用的「立即推送现有公开页面」动作：一次性提交全部存量公开页面，单飞防连点并留审计。可选的服务器接入模块已在默认关闭的面板开关后实现：超管可在同一事务中创建租户与首位 owner；`/servers` 服主门户包含邀请接受、带配额元数据的分页列表、服务器、凭证、策略、白名单、封禁、进服事件、JSON 导出与精确租户名称删除确认，平台控制面覆盖状态、配额、紧急控制与按截止时间删除。浏览器管理面仅使用会话，无 Cookie 机器令牌仍是后端 API 契约，但平台服务器接入接口不接受它。URL secret 与 Bearer Header 按服验证、可选的免数据库验证代理命令、按服 fallback 熔断、按策略清理进服事件、运维文档、安全监控标签与已执行的 SQLite 恢复演练均已包含。本地验收包含隔离 SQLite HTTP E2E；真实 Minecraft/authlib-injector 客户端与外部数据库不在该脚本范围内。详细文档以中文为主。
 
 ## 兼容承诺
 

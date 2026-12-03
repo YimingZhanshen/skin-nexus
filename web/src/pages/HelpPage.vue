@@ -58,6 +58,16 @@ const verifyGate = computed(() => conf.value.verify_gate_enabled === true)
     <h3>{{ t('help.launcherTitle') }}</h3>
     <p class="muted">{{ t('help.launcherBody') }}</p>
 
+    <h3 id="server-owner">{{ t('help.serverTitle') }}</h3>
+    <p class="muted">{{ t('help.serverLead') }}</p>
+    <ol class="help-flat">
+      <li>{{ t('help.serverStep1') }}</li>
+      <li>{{ t('help.serverStep2') }}</li>
+      <li>{{ t('help.serverStep3') }}</li>
+      <li>{{ t('help.serverStep4') }}</li>
+    </ol>
+    <p class="muted">{{ t('help.serverTip') }}</p>
+
     <h3>{{ t('help.uploadTitle') }}</h3>
     <ul class="help-flat">
       <li>{{ t('help.uploadSizes') }}</li>

@@ -275,7 +275,7 @@ function buttons(node, out = []) {
 function settingsWithIndexNow(value) {
   return {
     settings: [
-      { key: 'indexnow_enabled', value, group: 'basic', descKey: 'settings.indexnow_enabled.desc' },
+      { key: 'indexnow_enabled', value, group: 'indexnow', descKey: 'settings.indexnow_enabled.desc' },
     ],
   }
 }
@@ -292,6 +292,73 @@ function pushButton(mounted) {
   const label = en.admin.settings.indexnowPush
   return buttons(mounted.container).find((b) => textOf(b).includes(label))
 }
+function find(node, pred, out = []) {
+  if (pred(node)) out.push(node)
+  for (const child of node.children) find(child, pred, out)
+  return out
+}
+function hasClass(node, cls) {
+  const value = node.props && node.props.class
+  if (typeof value === 'string') return value.split(/\s+/).includes(cls)
+  if (Array.isArray(value)) return value.some((part) => typeof part === 'string' ? part.split(/\s+/).includes(cls) : part && part[cls])
+  if (value && typeof value === 'object') return !!value[cls]
+  return false
+}
+
+test('SettingsView renders title, sentence and raw key as separate layers', async () => {
+  const mounted = await mount(SettingsView, settingsHandler())
+  try {
+    const title = find(mounted.container, (n) => hasClass(n, 'setting-title'))[0]
+    assert.ok(title, 'title element exists')
+    assert.equal(textOf(title), en.settings.indexnow_enabled.label)
+    assert.equal(title.props.title, en.settings.indexnow_enabled.desc, 'hovering the title shows the full sentence')
+    const desc = find(mounted.container, (n) => hasClass(n, 'setting-desc'))[0]
+    assert.ok(desc, 'description element exists and is separate from the title')
+    assert.equal(textOf(desc), en.settings.indexnow_enabled.desc)
+    const raw = find(mounted.container, (n) => hasClass(n, 'setting-key'))[0]
+    assert.equal(textOf(raw), 'indexnow_enabled', 'the raw option key stays visible for log greps')
+  } finally {
+    mounted.cleanup()
+  }
+})
+
+test('SettingsView folds the sentence behind the help toggle for narrow screens', async () => {
+  const mounted = await mount(SettingsView, settingsHandler())
+  try {
+    const toggle = buttons(mounted.container).find((b) => textOf(b).trim() === '?')
+    assert.ok(toggle, 'help toggle exists')
+    assert.equal(toggle.props['aria-expanded'], 'false')
+    assert.equal(toggle.props['aria-controls'], 'setting-desc-indexnow_enabled')
+    assert.equal(
+      toggle.props['aria-label'],
+      en.admin.settings.descToggle.replace('{title}', en.settings.indexnow_enabled.label)
+    )
+    assert.equal(hasClass(find(mounted.container, (n) => hasClass(n, 'setting-desc'))[0], 'open'), false)
+    mounted.state.toggleDesc('indexnow_enabled')
+    await settle()
+    assert.equal(hasClass(find(mounted.container, (n) => hasClass(n, 'setting-desc'))[0], 'open'), true)
+    const toggled = buttons(mounted.container).find((b) => textOf(b).trim() === '?')
+    assert.equal(toggled.props['aria-expanded'], 'true')
+  } finally {
+    mounted.cleanup()
+  }
+})
+
+test('SettingsView keeps the push button inside the indexnow section', async () => {
+  const mounted = await mount(SettingsView, settingsHandler())
+  try {
+    const order = []
+    const walk = (node) => {
+      if (node.type === 'h3' && textOf(node).includes(en.admin.settingsGroup.indexnow)) order.push('heading')
+      if (node.type === 'button' && textOf(node).includes(en.admin.settings.indexnowPush)) order.push('push')
+      for (const child of node.children) walk(child)
+    }
+    walk(mounted.container)
+    assert.deepEqual(order, ['heading', 'push'], 'the push button renders after its own section heading')
+  } finally {
+    mounted.cleanup()
+  }
+})
 
 test('SettingsView indexnow push button is gated on the indexnow_enabled switch', async () => {
   const mounted = await mount(SettingsView, settingsHandler({

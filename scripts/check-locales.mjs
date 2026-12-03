@@ -423,10 +423,18 @@ if (settingKeys.length < 30) {
 // secret into a box that keeps whatever is stored has written it into a mask.
 // The claim lives in the copy, so it is checked against the copy.
 const WRITE_ONLY = { 'zh-CN': '不回显', en: /never echoed back/i }
+// The row badge (立即生效 / 重启后生效) already says when a change applies; a
+// sentence repeating it reads as noise, so the copy must not restate it.
+const RESTART_NOISE = { 'zh-CN': /立即生效|重启后生效|重启生效/, en: /applies (immediately|on restart|after (a )?restart)/i }
 for (const locale of LOCALES) {
   const block = loaded[locale].settings || {}
   const want = new Set(settingKeys)
   for (const knob of settingKnobs) {
+    const row = block[knob.key]
+    const label = row && row.label
+    if (typeof label !== 'string' || label.trim() === '') {
+      errors.push(`${locale}: settings.${knob.key}.label is missing — the row renders a short title above the sentence`)
+    }
     const entry = block[knob.key] && block[knob.key].desc
     if (typeof entry !== 'string' || entry.trim() === '') {
       errors.push(`${locale}: settings.${knob.key}.desc is missing — the panel has no sentence to show for this knob`)
@@ -437,6 +445,10 @@ for (const locale of LOCALES) {
       if (typeof test === 'string' ? !entry.includes(test) : !test.test(entry)) {
         errors.push(`${locale}: settings.${knob.key}.desc must tell the operator the field is write-only (looked for ${test})`)
       }
+    }
+    const noise = RESTART_NOISE[locale]
+    if (typeof noise === 'string' ? entry.includes(noise) : noise.test(entry)) {
+      errors.push(`${locale}: settings.${knob.key}.desc restates when the change applies — the row badge already says it, keep the sentence to what the knob does`)
     }
     // vue-i18n compiles every message, so @ and | are syntax: a sentence that
 // mentions an email address (`Name <a@b.c>`) threw SyntaxError in the parser and

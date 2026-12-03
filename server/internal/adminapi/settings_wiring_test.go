@@ -140,6 +140,32 @@ func TestEveryWhitelistGroupHasAPlaceInThePanelOrder(t *testing.T) {
 	}
 }
 
+// The group section of the whitelist and GROUP_ORDER must agree as ordered
+// lists, not just as sets: the panel renders GROUP_ORDER, while within a
+// group the whitelist order wins. Two orders that disagree by position mean
+// "the same section in a different place" — exactly the drift this gate
+// exists to stop (2026-12-04: oidc used to sit in three different places in
+// three files).
+func TestWhitelistGroupOrderMatchesThePanelOrder(t *testing.T) {
+	src, err := os.ReadFile(settingsViewPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	order := vueSet(t, string(src), "GROUP_ORDER")
+	var firstSeen []string
+	seen := map[string]bool{}
+	for _, s := range settingsWhitelist {
+		if seen[s.group] {
+			continue
+		}
+		seen[s.group] = true
+		firstSeen = append(firstSeen, s.group)
+	}
+	if strings.Join(firstSeen, ",") != strings.Join(order, ",") {
+		t.Errorf("settingsWhitelist first-appearance order %v drifts from GROUP_ORDER %v — reorder the whitelist to follow the panel", firstSeen, order)
+	}
+}
+
 // The extraction itself must be anchored: a gate that silently reads nothing
 // would pass forever.
 func TestSettingsWiringExtractorSeesThePayload(t *testing.T) {
