@@ -62,6 +62,10 @@
       "not_set": "This account has no email address, add one first",
       "verification_failed": "The verification mail could not be sent, try again later"
     },
+    "indexnow": {
+      "busy": "A manual IndexNow push is already running; wait for it to finish",
+      "not_configured": "IndexNow is not ready: turn it on in Settings and make sure SKIN_INDEXNOW_KEY holds a valid key"
+    },
     "invite": {
       "code_not_found": "Invitation code not found",
       "invalid": "Invitation code is not valid",
@@ -836,7 +840,13 @@
       "emailFull": "full (returns the email per the union protocol)",
       "emailOff": "off (returns nothing)",
       "restartLater": "Applies after a restart",
-      "applyNow": "Applies immediately"
+      "applyNow": "Applies immediately",
+      "indexnowPush": "Push current public pages now",
+      "indexnowPushHint": "Submits the home page, the skin library and every public texture detail page (up to 5000) to search engines once. Available only while the switch above is on.",
+      "indexnowPushBusy": "Pushing…",
+      "indexnowPushDone": "Submitted {urls} page(s) in {batches} batch(es), all accepted",
+      "indexnowPushPartial": "{failed} of {batches} batch(es) failed (HTTP {status})",
+      "indexnowPushNetworkFail": "{failed} of {batches} batch(es) failed (network or timeout)"
     },
     "seo": {
       "title": "SEO settings",
@@ -1420,6 +1430,7 @@
       "password_reset_mail_failed": "Password reset mail failed",
       "email_verify_mail_failed": "Verification mail failed",
       "mail_test_sent": "Test email sent",
+      "indexnow_manual_push": "IndexNow manual push",
       "member_key_persist_failed": "Union member key could not be stored",
       "member_key_rotated": "Union member key rotated",
       "oidc__device_approve": "Device sign-in approved",
@@ -1570,7 +1581,7 @@
       "desc": "Email verification gate (applies immediately): an address is required at signup, and once the grace window ends an unverified account is refused Minecraft join, the web user centre and the admin panel alike. Super admins are exempt, so a broken mail transport can still be repaired."
     },
     "indexnow_enabled": {
-      "desc": "IndexNow change ping (applies immediately): when on, publishing, deleting or flipping a texture's visibility submits its detail-page URL to Microsoft Bing for indexing (at most 10 per batch), and the /key.txt validation file is served. Off by default — turning it on hands site URLs to a search engine. A well-formed 8-128 character SKIN_INDEXNOW_KEY is required before anything is submitted"
+      "desc": "IndexNow change ping (applies immediately): when on, publishing, deleting or flipping a texture's visibility submits its detail-page URL to Microsoft Bing for indexing (at most 10 per batch), and the /key.txt validation file is served. Off by default — turning it on hands site URLs to a search engine. A well-formed 8-128 character SKIN_INDEXNOW_KEY is required before anything is submitted. The settings panel also offers a one-click push of all current public pages."
     },
     "email_verify_grace_days": {
       "desc": "Email-verification grace period in days: for N days after signup an unverified account still passes, 0 = enforce at once (applies immediately)"

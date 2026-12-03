@@ -700,6 +700,7 @@ func main() {
 	admin := adminapi.New(st, yggSvc)
 	admin.Account = backend.Account // deletion runs through the same guards/events as the user path
 	admin.Jobs = jobs.New(st.DBX())
+	admin.IndexNow = indexNow // manual settings-panel push shares the web path's client
 	// The panel asks the *same* question the user centre asks, about the same
 	// account. Handing over webapi's method is deliberate: a second
 	// implementation of "still pending?" is how the panel ends up answering

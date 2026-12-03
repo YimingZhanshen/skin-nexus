@@ -144,6 +144,13 @@ const (
 	MsgEmailLink            = "email.link_invalid"        // unknown / expired / used token
 	MsgEmailSendFailed      = "email.verification_failed" // mail transport failed
 
+	// indexnow (manual push from the settings panel)
+	// The operator pressed the button before the feature was usable: the
+	// sentence names the missing half so the fix is obvious.
+	MsgIndexNowNotConfigured = "indexnow.not_configured"
+	// A second click while the first run is still talking to the engine.
+	MsgIndexNowBusy = "indexnow.busy"
+
 	// federation (MUA Union)
 	MsgUnionConvergeFailed = "union.converge_failed" // hub accepted, local write failed
 	MsgUnionUUIDConflict   = "union.uuid_conflict"   // needs an operator to merge

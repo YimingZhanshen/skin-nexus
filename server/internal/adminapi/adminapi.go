@@ -17,10 +17,12 @@ import (
 	"os"
 	"runtime"
 	"strconv"
+	"sync"
 	"time"
 
 	"skin-nexus/server/internal/account"
 	"skin-nexus/server/internal/i18n"
+	"skin-nexus/server/internal/indexnow"
 	"skin-nexus/server/internal/jobs"
 	"skin-nexus/server/internal/origingate"
 	"skin-nexus/server/internal/plugin"
@@ -47,6 +49,13 @@ type Backend struct {
 	plugins        *PluginsDeps    // nil until MountPlugins (no plugin routes)
 	// Jobs is the durable plugin job queue (nil = jobs API disabled).
 	Jobs *jobs.Store
+	// IndexNow is the shared client the web API's event path already uses. The
+	// settings panel's manual push reads it through this field (nil = feature
+	// unused); event pushes keep using webapi's own wiring.
+	IndexNow *indexnow.Client
+	// indexnowPushMu single-flights manual pushes: a second click while the
+	// first run is still talking to the engine answers 409 instead of queueing.
+	indexnowPushMu sync.Mutex
 	// SettingsDefaults carries env-derived fallbacks for the settings panel
 	// (injected by main from config).
 	SettingsDefaults map[string]string
@@ -120,6 +129,10 @@ func (b *Backend) Handler() http.Handler {
 	// Test send (U17): web session only, recipient always the caller's own
 	// address — there is no `to` field to turn this into a relay.
 	mux.HandleFunc("POST /api/admin/v1/mail-test", b.auth(b.handleMailTest))
+	// IndexNow manual push (settings panel): seeds the existing public library
+	// when the feature is switched on. Web session only — it has an outward
+	// side effect and needs a human actor for the audit row.
+	mux.HandleFunc("POST /api/admin/v1/indexnow/push", b.auth(b.handleIndexNowPush))
 	mux.HandleFunc("GET /api/admin/v1/users", b.auth(b.handleUsers))
 	mux.HandleFunc("GET /api/admin/v1/textures", b.auth(b.handleTextures))
 	mux.HandleFunc("GET /api/admin/v1/audit", b.auth(b.handleAudit))

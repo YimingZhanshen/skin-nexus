@@ -120,6 +120,7 @@ async function mount(component, fetchHandler) {
   if (errors.length) throw errors[0]
   return {
     app,
+    container,
     state: app._instance.setupState,
     previousFetch,
     cleanup() {
@@ -256,6 +257,151 @@ for (const outcome of ['success', 'rejection']) {
     await saving
     await settle()
     assert.deepEqual({ seo: mounted.state.seo, error: mounted.state.seoError, ok: mounted.state.seoOk }, before)
+    globalThis.fetch = mounted.previousFetch
+  })
+}
+
+// ---- IndexNow manual push (settings card action) ---------------------------
+
+function textOf(node) {
+  if (node.type === '#text') return node.text
+  return (node.text || '') + node.children.map(textOf).join('')
+}
+function buttons(node, out = []) {
+  if (node.type === 'button') out.push(node)
+  for (const child of node.children) buttons(child, out)
+  return out
+}
+function settingsWithIndexNow(value) {
+  return {
+    settings: [
+      { key: 'indexnow_enabled', value, group: 'basic', descKey: 'settings.indexnow_enabled.desc' },
+    ],
+  }
+}
+function settingsHandler({ indexnowValue = '1', push } = {}) {
+  return async (path, options) => {
+    if (path === '/api/admin/v1/settings') return jsonResponse(settingsWithIndexNow(indexnowValue))
+    if (path === '/api/admin/v1/themes') return jsonResponse({ themes: [] })
+    if (path === '/api/admin/v1/appearance') return jsonResponse(appearance('Loaded'))
+    if (path === '/api/admin/v1/indexnow/push') return push(path, options)
+    throw new Error(`unexpected request: ${path}`)
+  }
+}
+function pushButton(mounted) {
+  const label = en.admin.settings.indexnowPush
+  return buttons(mounted.container).find((b) => textOf(b).includes(label))
+}
+
+test('SettingsView indexnow push button is gated on the indexnow_enabled switch', async () => {
+  const mounted = await mount(SettingsView, settingsHandler({
+    indexnowValue: '0',
+    push: async () => jsonResponse({ ok: true, urls: 0, batches: 0, acceptedBatches: 0, failedBatches: 0, firstFailStatus: 0 }),
+  }))
+  try {
+    assert.equal(pushButton(mounted), undefined, 'no push button while the switch is off')
+    const row = mounted.state.settings.find((s) => s.key === 'indexnow_enabled')
+    row.value = '1'
+    await settle()
+    assert.ok(pushButton(mounted), 'turning the switch on reveals the push button')
+  } finally {
+    mounted.cleanup()
+  }
+})
+
+test('SettingsView indexnowPush submits once and renders the accepted summary', async () => {
+  const pending = deferred()
+  const calls = []
+  const mounted = await mount(SettingsView, settingsHandler({
+    push: (path, options) => { calls.push({ path, options }); return pending.promise },
+  }))
+  try {
+    assert.equal(mounted.state.indexnowBusy, false)
+    const pushing = mounted.state.indexnowPush()
+    await settle()
+    assert.equal(calls.length, 1)
+    assert.equal(calls[0].path, '/api/admin/v1/indexnow/push')
+    assert.equal(calls[0].options.method, 'POST')
+    assert.equal(mounted.state.indexnowBusy, true)
+
+    // A second click while the first run is in flight must not add a request.
+    await mounted.state.indexnowPush()
+    assert.equal(calls.length, 1, 'busy push ignores a second click')
+
+    pending.resolve(jsonResponse({ ok: true, urls: 3, batches: 1, acceptedBatches: 1, failedBatches: 0, firstFailStatus: 0 }))
+    await pushing
+    await settle()
+    assert.equal(mounted.state.indexnowBusy, false)
+    assert.equal(mounted.state.indexnowErr, '')
+    assert.equal(
+      mounted.state.indexnowMsg,
+      en.admin.settings.indexnowPushDone.replace('{urls}', '3').replace('{batches}', '1')
+    )
+  } finally {
+    mounted.cleanup()
+  }
+})
+
+test('SettingsView indexnowPush reports partial failure truthfully', async () => {
+  const cases = [
+    {
+      body: { ok: true, urls: 3, batches: 2, acceptedBatches: 1, failedBatches: 1, firstFailStatus: 500 },
+      want: en.admin.settings.indexnowPushPartial
+        .replace('{failed}', '1').replace('{batches}', '2').replace('{status}', '500'),
+    },
+    {
+      body: { ok: true, urls: 3, batches: 2, acceptedBatches: 1, failedBatches: 1, firstFailStatus: 0 },
+      want: en.admin.settings.indexnowPushNetworkFail.replace('{failed}', '1').replace('{batches}', '2'),
+    },
+  ]
+  for (const tc of cases) {
+    const mounted = await mount(SettingsView, settingsHandler({ push: async () => jsonResponse(tc.body) }))
+    try {
+      await mounted.state.indexnowPush()
+      await settle()
+      assert.equal(mounted.state.indexnowMsg, tc.want)
+      assert.equal(mounted.state.indexnowErr, '')
+    } finally {
+      mounted.cleanup()
+    }
+  }
+})
+
+test('SettingsView indexnowPush surfaces transport failure and clears busy', async () => {
+  const mounted = await mount(SettingsView, settingsHandler({
+    push: async () => { throw new Error('boom') },
+  }))
+  try {
+    await mounted.state.indexnowPush()
+    await settle()
+    assert.equal(mounted.state.indexnowBusy, false)
+    assert.equal(mounted.state.indexnowErr, 'boom')
+    assert.equal(mounted.state.indexnowMsg, '')
+  } finally {
+    mounted.cleanup()
+  }
+})
+
+for (const outcome of ['success', 'rejection']) {
+  test(`SettingsView indexnowPush does not publish ${outcome} after unmount`, async () => {
+    const pending = deferred()
+    const mounted = await mount(SettingsView, settingsHandler({ push: () => pending.promise }))
+    const pushing = mounted.state.indexnowPush()
+    await settle()
+    assert.equal(mounted.state.indexnowBusy, true)
+    mounted.app.unmount()
+    const before = { busy: mounted.state.indexnowBusy, msg: mounted.state.indexnowMsg, err: mounted.state.indexnowErr }
+    if (outcome === 'success') {
+      pending.resolve(jsonResponse({ ok: true, urls: 3, batches: 1, acceptedBatches: 1, failedBatches: 0, firstFailStatus: 0 }))
+    } else {
+      pending.reject(new Error('late push failure'))
+    }
+    await pushing
+    await settle()
+    assert.deepEqual(
+      { busy: mounted.state.indexnowBusy, msg: mounted.state.indexnowMsg, err: mounted.state.indexnowErr },
+      before
+    )
     globalThis.fetch = mounted.previousFetch
   })
 }
