@@ -103,6 +103,22 @@ var settingsWhitelist = []settingSpec{
 	{"serveraccess_enabled", false, "serveraccess", false},
 }
 
+// boolSettingKeys: whitelist keys stored as "1"/"0". handleSettingsPut
+// normalizes them here, the panel renders them as checkboxes, and
+// TestEveryBooleanSettingGetsAToggleWidget keeps the two sides in sync.
+var boolSettingKeys = map[string]bool{
+	"invite_required":      true,
+	"require_verification": true,
+	"indexnow_enabled":     true,
+	"union_enabled":        true,
+	"union_enable_update":  true,
+	"union_enable_oauth2":  true,
+	"union_resolve_names":  true,
+	"serveraccess_enabled": true,
+	"ygg_mojang_fallback":  true,
+	"cdn_enabled":          true,
+}
+
 func (b *Backend) settingValue(ctx context.Context, key, def string) string {
 	if v, ok, err := b.Store.GetOption(ctx, key); err == nil && ok {
 		return v
@@ -150,14 +166,18 @@ func (b *Backend) handleSettingsPut(w http.ResponseWriter, r *http.Request) {
 		b.writeSettingState(r.Context(), w, *entry)
 		return
 	}
-	switch req.Key {
-	case "invite_required", "require_verification", "indexnow_enabled", "union_enabled", "serveraccess_enabled", "union_enable_update", "union_enable_oauth2", "union_resolve_names", "ygg_mojang_fallback", "cdn_enabled":
+	// Boolean knobs normalize before the per-key validators. One shared set:
+	// the panel's boolKeys must mirror it (settings_wiring_test checks both
+	// directions), so a boolean added here can never render as a text input.
+	if boolSettingKeys[req.Key] {
 		normalized, ok := normalizeBool(val)
 		if !ok {
 			writeErrCode(w, http.StatusBadRequest, "boolean must be 1/0/true/false/on/off/yes/no", i18n.MsgInvalidValue)
 			return
 		}
 		val = normalized
+	}
+	switch req.Key {
 	case "skin_domains":
 		// accept newline/comma separated, store canonical comma CSV
 		val = strings.Join(strings.FieldsFunc(val, func(r rune) bool {

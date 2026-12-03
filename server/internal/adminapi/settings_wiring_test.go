@@ -99,6 +99,30 @@ func TestPanelKeySetsStayInsideTheWhitelist(t *testing.T) {
 	}
 }
 
+// The API normalizes a fixed set of keys as booleans; anything missing from
+// the panel's boolKeys silently falls through to a plain text input. Checked
+// in both directions so neither side can grow a boolean alone.
+func TestEveryBooleanSettingGetsAToggleWidget(t *testing.T) {
+	src, err := os.ReadFile(settingsViewPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	inPanel := map[string]bool{}
+	for _, k := range vueSet(t, string(src), "boolKeys") {
+		inPanel[k] = true
+	}
+	for k := range boolSettingKeys {
+		if !inPanel[k] {
+			t.Errorf("%q is a boolean in the API but missing from boolKeys — the panel renders it as a text input", k)
+		}
+	}
+	for k := range inPanel {
+		if !boolSettingKeys[k] {
+			t.Errorf("boolKeys names %q but the API does not normalize it as a boolean", k)
+		}
+	}
+}
+
 func TestEveryWhitelistGroupHasAPlaceInThePanelOrder(t *testing.T) {
 	src, err := os.ReadFile(settingsViewPath)
 	if err != nil {

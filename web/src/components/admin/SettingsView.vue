@@ -27,8 +27,8 @@ let disposed = false
 
 // row widget routing (shared by loadSettings normalization + template)
 const boolKeys = new Set([
-  'invite_required', 'require_verification',
-  'union_enabled', 'union_enable_update', 'union_enable_oauth2',
+  'invite_required', 'require_verification', 'indexnow_enabled',
+  'union_enabled', 'union_enable_update', 'union_enable_oauth2', 'union_resolve_names',
   'serveraccess_enabled',
   'ygg_mojang_fallback', 'cdn_enabled',
 ])
