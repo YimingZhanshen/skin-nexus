@@ -637,11 +637,11 @@
   "serverAccess": {
     "title": "服务器接入",
     "unavailableTitle": "服务器接入当前未开放",
-    "unavailableBody": "站点管理员尚未启用此功能。启用后，服主可以管理服务器接入、白名单、封禁与凭据。",
+    "unavailableBody": "站长还没开启服务器接入。开启后，服主可以在这里管理自己服务器的进服验证、白名单和封禁。",
     "forbiddenTitle": "没有服主门户访问权限",
-    "forbiddenBody": "此页面仅对服务器接入租户成员开放。请联系租户 owner 邀请你。",
+    "forbiddenBody": "这个页面只对服务器接入的成员开放。请让租户的 owner 邀请你，拿到令牌后在下方输入。",
     "acceptInviteTitle": "接受服务器接入邀请",
-    "acceptInviteBody": "粘贴租户 owner 提供给你的邀请令牌。账号必须先完成邮箱验证。令牌只会随此表单提交，且不会出现在 URL 中。",
+    "acceptInviteBody": "把租户 owner 发给你的邀请令牌粘贴到这里。账号需要先完成邮箱验证；令牌只随这次提交发送，不会出现在网址里。",
     "acceptInviteToken": "邀请令牌",
     "acceptInviteSubmit": "接受邀请",
     "acceptInviteBusy": "接受中…",
@@ -652,7 +652,7 @@
     "serverName": "服务器名称",
     "status": "状态",
     "member": "成员",
-    "serverCount": "{used} / {limit} 台",
+    "serverCount": "已用 {used} / {limit} 台",
     "publicId": "服务器标识",
     "createdAt": "创建时间",
     "actions": "操作",
@@ -663,15 +663,15 @@
     "policy": "接入策略",
     "whitelistEnabled": "启用白名单",
     "premiumFallback": "允许 Premium 回退",
-    "fallbackHint": "仅在本服策略与平台全局开关都允许时，真实本地未命中才会回退官方验证；白名单开启时不会回退。",
-    "proxyHint": "URL secret 适合 authlib-injector。Bearer Header 可交给自己的代理或可选的 verify-proxy 命令。",
+    "fallbackHint": "本地查不到玩家时，是否允许去 Mojang 官方验证正版身份；本服和平台两处都开启才生效，开了白名单就不会回退。",
+    "proxyHint": "两种接入方式：URL 密钥（推荐，零组件）——游戏服装上 authlib-injector 后直接指向「本站地址/v/密钥」；Bearer 请求头——适合已有自建代理的服主。先选模式，再创建凭据。",
     "dataLifecycle": "租户数据与删除",
     "exportData": "导出租户数据",
-    "exportHint": "下载 JSON 附件，包含本租户的服务器配置、策略、白名单、封禁、进服结果与凭据元数据；不包含凭据明文或全局玩家资料。",
+    "exportHint": "下载本租户的 JSON 备份：服务器、策略、白名单、封禁、进服结果与凭据信息（不含密钥明文与全局玩家资料）。删除租户前先导出要保留的数据。",
     "exportSuccess": "导出已就绪",
     "requestDeletion": "请求删除租户",
     "deleteTenantTitle": "在宽限期后删除此租户？",
-    "deleteTenantHint": "请求删除会立即暂停全部服务器并吊销全部凭据。服务端会固定一个宽限期截止时间，平台超管只能在截止时间到达后删除租户数据；全局账号、角色与皮肤保留。",
+    "deleteTenantHint": "请求删除后会立即暂停所有服务器并吊销全部凭据；数据保留到截止时间，到期后平台超管才会真正删除。全局账号、角色与皮肤不受影响。",
     "deleteConfirmationHint": "输入 {name} 以确认。",
     "confirmDeletion": "确认删除",
     "deletionRequested": "已请求删除",
@@ -691,7 +691,7 @@
     "confirmRotate": "轮换会创建新凭据，并保留旧凭据 24 小时。确认继续？",
     "confirmRevoke": "吊销后使用此凭据的服务器将立即失去访问能力。确认继续？",
     "secretTitle": "凭据密钥",
-    "secretHint": "只显示这一次。关闭或隐藏后无法再次查看，请立即安全保存。",
+    "secretHint": "这串密钥只显示这一次，关闭后无法找回。把它当密码对待：只通过受控渠道交给服务器管理员。",
     "copy": "复制",
     "copied": "已复制",
     "hide": "隐藏并丢弃",
@@ -701,7 +701,7 @@
     "inviteRole": "受邀角色",
     "invite": "邀请",
     "inviteToken": "邀请令牌",
-    "inviteTokenHint": "请将令牌交给受邀者；只显示这一次。",
+    "inviteTokenHint": "把这串令牌交给受邀者（只显示这一次）；对方用已完成邮箱验证的账号登录后接受。",
     "invitations": "邀请记录",
     "removeMember": "移除成员",
     "confirmRemoveMember": "确认移除 #{uid}？该成员将立即失去门户访问权限。",
@@ -738,8 +738,8 @@
     "statusMap": {
       "active": "已启用",
       "disabled": "已停用",
-      "suspended": "平台已暂停",
-      "deleting": "等待删除",
+      "suspended": "平台暂停中",
+      "deleting": "等待删除（宽限期）",
       "revoked": "已吊销"
     },
     "roleMap": {
@@ -748,8 +748,8 @@
       "viewer": "只读成员"
     },
     "sourceMode": {
-      "url_secret": "URL secret",
-      "header": "Bearer Header"
+      "url_secret": "URL 密钥（零组件）",
+      "header": "Bearer 请求头（自建代理）"
     },
     "outcome": {
       "allow": "允许",
@@ -758,21 +758,26 @@
     },
     "reasonCode": {
       "allowed": "验证通过",
-      "tenant_banned": "租户已暂停",
-      "whitelist_unknown_player": "白名单玩家未绑定本地账号",
+      "tenant_banned": "租户被平台暂停",
+      "whitelist_unknown_player": "白名单玩家还没绑定角色",
       "not_whitelisted": "不在白名单",
-      "quota_exceeded": "验证配额已用尽",
-      "concurrent_limit": "并发验证已达上限"
-    }
+      "quota_exceeded": "验证次数已用完",
+      "concurrent_limit": "同时验证的人太多"
+    },
+    "guideTitle": "三步让服务器接入本站",
+    "guideStep1": "① 创建服务器，在「管理凭据」里生成 URL 密钥（只显示一次）。",
+    "guideStep2": "② 在游戏服务器上启用 authlib-injector，验证地址填「本站地址/v/密钥」，并保持 online-mode=false。",
+    "guideStep3": "③ 让玩家用本站账号进服，在「进服时间线」里看到「允许」即接入成功。",
+    "guideNote": "已有自建代理的服主可以改用 Bearer 请求头模式；详见帮助中心与部署文档。"
   },
   "adminServerAccess": {
     "title": "服务器接入平台管理",
-    "hint": "仅超级管理员网页会话可操作；不使用管理员机器令牌。",
+    "hint": "只有网页登录的超级管理员能操作；管理员机器令牌在这里无效。",
     "globalFallback": "全局 Premium 回退",
-    "fallbackHint": "关闭后所有服务器立即禁止官方回退；各服策略仍须同时开启。",
+    "fallbackHint": "关掉后所有服务器立刻失去正版兜底；各服自己的开关也必须开启才生效。",
     "tenants": "租户与配额",
     "createTenant": "创建租户与首位 owner",
-    "createTenantHint": "租户与首位 owner 会同时创建。owner 不能已属于其他启用中的租户。",
+    "createTenantHint": "一次创建租户和第一位 owner。owner 必须是本站已有账号（填数字 UID），且没有加入其他启用中的租户。",
     "tenantName": "租户名称",
     "serverLimit": "服务器配额",
     "ownerUid": "Owner UID",
@@ -799,11 +804,11 @@
     "unchanged": "不变",
     "currentValue": "当前：{value}",
     "quotaFields": {
-      "verifyRateLimit": "验证速率限制",
-      "verifyBurst": "验证突发额度",
-      "maxConcurrent": "并发验证上限",
-      "whitelistLimit": "白名单上限",
-      "eventRetentionDays": "事件保留天数"
+      "verifyRateLimit": "每分钟验证次数（默认 120）",
+      "verifyBurst": "每秒突发次数（默认 20）",
+      "maxConcurrent": "同时验证上限（默认 8）",
+      "whitelistLimit": "白名单人数上限（默认 1000）",
+      "eventRetentionDays": "进服事件保留天数（默认 30）"
     },
     "confirmServerSuspend": "确认紧急暂停服务器 #{id}？",
     "confirmServerActivate": "确认恢复服务器 #{id}？",
@@ -1578,7 +1583,14 @@
     "nameTitle": "名字规则",
     "nameBody": "昵称：2–24 位，字母、数字、下划线或中文，只用于登录本站与显示。角色名：默认 3–16 位字母、数字、下划线（管理员可放宽），它就是你在游戏里的名字；改名不改变 UUID，也不会让已有授权失效。",
     "passwordTitle": "忘记或想改密码",
-    "passwordBody": "登录页的「忘记密码」走邮件重置（需站点已配置邮件服务），链接半小时有效。改密码会使所有启动器授权失效，下次启动需重新登录。收不到邮件先查垃圾箱，再联系站点管理员。"
+    "passwordBody": "登录页的「忘记密码」走邮件重置（需站点已配置邮件服务），链接半小时有效。改密码会使所有启动器授权失效，下次启动需重新登录。收不到邮件先查垃圾箱，再联系站点管理员。",
+    "serverTitle": "我是服主：怎么让服务器接入本站",
+    "serverLead": "站点开启「服务器接入」后，服主按三步把服务器接上；租户由站点超管先创建。",
+    "serverStep1": "① 在「服务器」页面创建服务器，再生成一条 URL 密钥凭据——它只显示一次，请保存好。",
+    "serverStep2": "② 在游戏服务器上加 authlib-injector（javaagent），验证地址填「本站地址/v/密钥」，server.properties 保持 online-mode=false。",
+    "serverStep3": "③ 玩家仍用本站账号登录启动器；进服时游戏服会向本站核对身份，通过即可进入。",
+    "serverStep4": "④ 需要限制玩家时用白名单；封禁会立即拒绝该账号进服。",
+    "serverTip": "进不去先看「进服时间线」里的拒绝原因；玩家侧先按上面的顺序检查启动器与角色名。"
   },
   "settings": {
     "site_name": {

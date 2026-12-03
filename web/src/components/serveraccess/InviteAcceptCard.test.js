@@ -209,7 +209,7 @@ test('the invitation card renders complete Chinese copy', async () => {
   const { app, container } = await mountCard({}, 'zh-CN')
   try {
     assert.match(text(container), /接受服务器接入邀请/)
-    assert.match(text(container), /不会出现在 URL 中/)
+    assert.ok(text(container).includes(zhCN.serverAccess.acceptInviteBody), 'invite body sentence renders verbatim')
     assert.ok(button(container, '接受邀请'))
     assert.equal(byId(container, 'sa-accept-invite-token').props.placeholder, '邀请令牌')
   } finally {
