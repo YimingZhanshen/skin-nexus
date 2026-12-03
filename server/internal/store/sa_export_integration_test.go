@@ -4,7 +4,6 @@ package store
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
 	"testing"
@@ -29,7 +28,7 @@ func TestIntegrationServerAccessExportBatchingAndLimits(t *testing.T) {
 		if err := st.AddSAServerWhitelist(ctx, tenant, serverID, int64(3000+i), "note", 1); err != nil {
 			t.Fatal(err)
 		}
-		if err := st.AddSAServerBan(ctx, tenant, serverID, int64(3000+i), "reason", sql.NullTime{}, 1); err != nil {
+		if err := st.AddSAServerBan(ctx, tenant, serverID, int64(3000+i), "reason", NullTime{}, 1); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := st.CreateSAServerCredential(ctx, tenant, serverID, SACredential{
