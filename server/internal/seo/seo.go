@@ -419,8 +419,10 @@ func (e *Engine) RenderHeadWith(ctx context.Context, indexHTML string, pm PageMe
 	}
 	// A page whose language came from a cookie or a header is not a URL a
 	// crawler can be pointed at, so a locale-served page canonicalises to its
-	// `?hl=` form and names the other language as an alternate. x-default stays
-	// the bare URL: that is the one serving the visitor's own preference.
+	// `?hl=` form and names the other language as an alternate. x-default points
+	// at the default locale's ?hl= form as well: every hreflang target must be a
+	// URL that is canonical for itself, and the bare URL canonicalises to
+	// whichever locale was negotiated.
 	noindex := s.NoIndex || pm.NoIndex
 	selfCanonical, other, bareCanonical := "", "", canonical
 	if pm.Lang != "" && !noindex {
@@ -445,7 +447,7 @@ func (e *Engine) RenderHeadWith(ctx context.Context, indexHTML string, pm PageMe
 		if selfCanonical != "" {
 			sb.WriteString(`<link rel="alternate" hreflang="` + esc(pm.Lang) + `" href="` + esc(selfCanonical) + `">` + "\n")
 			sb.WriteString(`<link rel="alternate" hreflang="` + esc(other) + `" href="` + esc(localeURL(bareCanonical, other)) + `">` + "\n")
-			sb.WriteString(`<link rel="alternate" hreflang="x-default" href="` + esc(bareCanonical) + `">` + "\n")
+			sb.WriteString(`<link rel="alternate" hreflang="x-default" href="` + esc(localeURL(bareCanonical, langZhCN)) + `">` + "\n")
 		}
 	}
 	sb.WriteString(`<meta property="og:title" content="` + esc(title) + `">` + "\n")
@@ -545,7 +547,7 @@ func SitemapXML(canonical, baseURL string, entries []SitemapEntry) string {
 				sb.WriteString(`<xhtml:link rel="alternate" hreflang="` + alt +
 					`" href="` + esc(localeURL(bare, alt)) + `"/>`)
 			}
-			sb.WriteString(`<xhtml:link rel="alternate" hreflang="x-default" href="` + esc(bare) + `"/>`)
+			sb.WriteString(`<xhtml:link rel="alternate" hreflang="x-default" href="` + esc(localeURL(bare, langZhCN)) + `"/>`)
 			sb.WriteString("</url>\n")
 		}
 	}

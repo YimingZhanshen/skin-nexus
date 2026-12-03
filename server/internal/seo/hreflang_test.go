@@ -31,7 +31,7 @@ func TestLocalePageDeclaresBothLanguages(t *testing.T) {
 		`rel="canonical" href="https://skin.test/skinlib/42?hl=en"`,
 		`rel="alternate" hreflang="en" href="https://skin.test/skinlib/42?hl=en"`,
 		`rel="alternate" hreflang="zh-CN" href="https://skin.test/skinlib/42?hl=zh-CN"`,
-		`rel="alternate" hreflang="x-default" href="https://skin.test/skinlib/42"`,
+		`rel="alternate" hreflang="x-default" href="https://skin.test/skinlib/42?hl=zh-CN"`,
 		`property="og:locale" content="en"`,
 		`property="og:locale:alternate" content="zh-CN"`,
 	} {
@@ -45,8 +45,10 @@ func TestLocalePageDeclaresBothLanguages(t *testing.T) {
 	}
 }
 
-// A Chinese page is the mirror image: the served locale is the self-canonical,
-// the other one is an alternate, and x-default stays the bare url.
+// A Chinese page is the mirror image: the served locale is the self-canonical
+// and the other one is an alternate. x-default points at the default locale's
+// ?hl= URL (a bare URL canonicalises elsewhere, and every hreflang target must
+// be canonical for itself).
 func TestLocalePageDeclaresChineseAsServed(t *testing.T) {
 	e := localeEngine()
 	html := e.RenderHeadWith(context.Background(), "<!--skin-seo-->", PageMeta{

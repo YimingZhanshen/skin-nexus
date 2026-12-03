@@ -9,6 +9,15 @@ description: "SkinNexus 变更日志：按日期倒序的迭代历史，只记�
 > 相称——只记「改了什么 / 为什么 / 行为变化」，验证过程一句话。开发细节见对应 commit；
 > README 状态行只留一句话摘要。
 
+## 2026-12-03 · 收录信号收尾：docs sitemap 与 hreflang x-default
+
+- docs 站 sitemap 不再收录 `/404`（构建期排除），并为每页补 `<lastmod>`：取 VitePress `lastUpdated`
+  的 git 逐页时间，取不到的页省略——不拿构建时间冒充新鲜度。
+- 皮肤站 hreflang：`x-default` 从裸 URL 改指默认语言版 `?hl=zh-CN`。裸 URL 的 canonical 是语言
+  协商后的 `?hl=` 形式，而 hreflang 目标必须自身 canonical；站点 sitemap 的 x-default 同步。
+- 验证：`go test ./internal/seo/ ./internal/webapi/ ./internal/publicapi/` 全绿；docs 本地构建
+  sitemap 93 条、`/404` 0 条、lastmod 93 条。
+
 ## 2026-11-26 · 服务器接入安全与体验修复
 
 - 服务器接入控制面统一服务端分页：服主默认 50/最大 200 并返回 `total`、`page`、`size` 与服务器 `quotaUsed`，平台默认 20/最大 200；补齐邀请接受卡片、viewer 玩家查询 403、owner/平台精确且不 trim 的租户名称删除确认，以及模块开关读取失败/空值/非法值的 fail-closed 行为。

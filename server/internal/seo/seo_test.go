@@ -122,17 +122,16 @@ func TestSitemapXML(t *testing.T) {
 		{Path: "/skinlib/43"},
 	})
 	// The sitemap lists the URLs that are their own canonical: one per shipped
-	// language. The bare path only appears as hreflang="x-default", because a
-	// visit to it canonicalises to whichever locale the negotiation picked — a
-	// <loc> for it would be a third copy of the same page, which is exactly the
-	// duplicate cluster the search engines ask us to consolidate.
+	// language. The bare path is never a <loc> — a visit to it canonicalises to
+	// whichever locale the negotiation picked — and it is not the x-default
+	// target either, for the same reason: hreflang targets must be canonical.
 	for _, want := range []string{
 		"<loc>https://skin.test/?hl=zh-CN</loc>",
 		"<loc>https://skin.test/?hl=en</loc>",
 		"<loc>https://skin.test/skinlib/42?hl=zh-CN</loc>",
 		"<loc>https://skin.test/skinlib/42?hl=en</loc>",
 		"<loc>https://skin.test/skinlib/43?hl=en</loc>",
-		`hreflang="x-default" href="https://skin.test/skinlib/42"`,
+		`hreflang="x-default" href="https://skin.test/skinlib/42?hl=zh-CN"`,
 		"<lastmod>2026-10-01</lastmod>",
 	} {
 		if !strings.Contains(xml, want) {

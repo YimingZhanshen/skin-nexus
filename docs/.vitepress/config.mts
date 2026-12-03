@@ -13,6 +13,8 @@ const HOST = 'https://docs.skin.yimingzhanshen.cn'
 const DOCS_ROOT = fileURLToPath(new URL('../', import.meta.url))
 const REPOSITORY_ROOT = fileURLToPath(new URL('../..', import.meta.url))
 const REPOSITORY_SOURCE = 'https://github.com/YimingZhanshen/skin-nexus/blob/main/'
+// sitemap lastmod 的真源：transformPageData 拿到的 git 逐页时间，buildEnd 里查。
+const pageLastmod = new Map<string, string>()
 
 export default withMermaid(
   defineConfig({
@@ -124,6 +126,15 @@ export default withMermaid(
         ])
       }
       return head
+    },
+    // lastmod 是爬虫的新鲜度信号：VitePress 的 lastUpdated 已按 git 历史给出
+    // 每页时间，这里只做转存，buildEnd 写进 sitemap。取不到就省略——错的
+    // lastmod 比没有更糟。
+    transformPageData(pageData) {
+      if (typeof pageData.lastUpdated === 'number' && pageData.lastUpdated > 0) {
+        const rel = pageData.relativePath.replace(/\.md$/, '').replace(/(^|\/)index$/, '$1')
+        pageLastmod.set('/' + rel, new Date(pageData.lastUpdated).toISOString().slice(0, 10))
+      }
     },
     markdown: {
       lineNumbers: false,
@@ -347,7 +358,10 @@ export default withMermaid(
           else if (e.endsWith('.html')) {
             let u = '/' + relative(outDir, p).split('\\').join('/').replace(/\.html$/, '')
             u = u.replace(/\/index$/, '/')
-            urls.push(`  <url><loc>${HOST}${encodeURI(u)}</loc></url>`)
+            // 404 是错误页不是内容页：进 sitemap 等于请爬虫收录一个空壳。
+            if (u === '/404') continue
+            const mod = pageLastmod.get(u)
+            urls.push(`  <url><loc>${HOST}${encodeURI(u)}</loc>${mod ? `<lastmod>${mod}</lastmod>` : ''}</url>`)
           }
         }
       }
