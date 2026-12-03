@@ -2,9 +2,44 @@ package store
 
 import (
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"time"
 )
+
+// NullTime is sql.NullTime with the JSON shape the API promises: null or an
+// RFC3339 string. The raw struct leaks {Time,Valid} into every response and
+// the portal rendered each such timestamp as "[object Object]".
+type NullTime struct{ sql.NullTime }
+
+// NullTimeOf is the constructor for a present value.
+func NullTimeOf(t time.Time) NullTime { return NullTime{sql.NullTime{Time: t, Valid: true}} }
+
+func (n NullTime) MarshalJSON() ([]byte, error) {
+	if !n.Valid {
+		return []byte("null"), nil
+	}
+	return json.Marshal(n.Time.UTC().Format(time.RFC3339))
+}
+
+// UnmarshalJSON completes the round trip; tests decode API fixtures straight
+// into these structs.
+func (n *NullTime) UnmarshalJSON(b []byte) error {
+	if string(b) == "null" {
+		n.NullTime = sql.NullTime{}
+		return nil
+	}
+	var s string
+	if err := json.Unmarshal(b, &s); err != nil {
+		return err
+	}
+	t, err := time.Parse(time.RFC3339, s)
+	if err != nil {
+		return err
+	}
+	n.NullTime = sql.NullTime{Time: t, Valid: true}
+	return nil
+}
 
 var (
 	ErrLastOwner            = errors.New("store: last tenant owner")
@@ -15,14 +50,14 @@ var (
 )
 
 type SATenant struct {
-	ID                  int64        `json:"id"`
-	Name                string       `json:"name"`
-	Status              string       `json:"status"`
-	ServerLimit         int          `json:"serverLimit"`
-	CreatedAt           time.Time    `json:"createdAt"`
-	DeletedAt           sql.NullTime `json:"deletedAt,omitempty"`
-	DeletionRequestedAt *time.Time   `json:"deletionRequestedAt"`
-	DeletionDueAt       *time.Time   `json:"deletionDueAt"`
+	ID                  int64      `json:"id"`
+	Name                string     `json:"name"`
+	Status              string     `json:"status"`
+	ServerLimit         int        `json:"serverLimit"`
+	CreatedAt           time.Time  `json:"createdAt"`
+	DeletedAt           NullTime   `json:"deletedAt,omitempty"`
+	DeletionRequestedAt *time.Time `json:"deletionRequestedAt"`
+	DeletionDueAt       *time.Time `json:"deletionDueAt"`
 }
 
 type SATenantMember struct {
@@ -34,13 +69,13 @@ type SATenantMember struct {
 }
 
 type SATenantInvite struct {
-	ID         int64        `json:"id"`
-	TenantID   int64        `json:"tenantId"`
-	Email      string       `json:"email"`
-	Role       string       `json:"role"`
-	ExpiresAt  time.Time    `json:"expiresAt"`
-	AcceptedAt sql.NullTime `json:"acceptedAt,omitempty"`
-	CreatedAt  time.Time    `json:"createdAt"`
+	ID         int64     `json:"id"`
+	TenantID   int64     `json:"tenantId"`
+	Email      string    `json:"email"`
+	Role       string    `json:"role"`
+	ExpiresAt  time.Time `json:"expiresAt"`
+	AcceptedAt NullTime  `json:"acceptedAt,omitempty"`
+	CreatedAt  time.Time `json:"createdAt"`
 }
 
 type SAServer struct {
@@ -64,16 +99,16 @@ type SAOwnerServerPatch struct {
 }
 
 type SACredential struct {
-	ID         int64        `json:"id"`
-	TenantID   int64        `json:"-"`
-	ServerID   int64        `json:"serverId"`
-	Mode       string       `json:"mode"`
-	SecretHash string       `json:"-"`
-	Scopes     string       `json:"scopes"`
-	Status     string       `json:"status"`
-	ExpiresAt  sql.NullTime `json:"expiresAt,omitempty"`
-	LastUsedAt sql.NullTime `json:"lastUsedAt,omitempty"`
-	CreatedAt  time.Time    `json:"createdAt"`
+	ID         int64     `json:"id"`
+	TenantID   int64     `json:"-"`
+	ServerID   int64     `json:"serverId"`
+	Mode       string    `json:"mode"`
+	SecretHash string    `json:"-"`
+	Scopes     string    `json:"scopes"`
+	Status     string    `json:"status"`
+	ExpiresAt  NullTime  `json:"expiresAt,omitempty"`
+	LastUsedAt NullTime  `json:"lastUsedAt,omitempty"`
+	CreatedAt  time.Time `json:"createdAt"`
 }
 
 type SAServerPolicy struct {
@@ -125,13 +160,13 @@ type SAServerWhitelist struct {
 }
 
 type SAServerBan struct {
-	ID        int64        `json:"id"`
-	ServerID  int64        `json:"-"`
-	UID       int64        `json:"uid"`
-	Reason    string       `json:"reason"`
-	ExpiresAt sql.NullTime `json:"expiresAt,omitempty"`
-	CreatedBy int64        `json:"createdBy"`
-	CreatedAt time.Time    `json:"createdAt"`
+	ID        int64     `json:"id"`
+	ServerID  int64     `json:"-"`
+	UID       int64     `json:"uid"`
+	Reason    string    `json:"reason"`
+	ExpiresAt NullTime  `json:"expiresAt,omitempty"`
+	CreatedBy int64     `json:"createdBy"`
+	CreatedAt time.Time `json:"createdAt"`
 }
 
 type SAJoinEvent struct {

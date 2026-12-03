@@ -52,6 +52,20 @@ test('tenant portal loads membership and invitation state without hiding failure
   assert.equal(failed.tenant.value, null)
 })
 
+test('a deleting tenant keeps the portal state without calling active-only member APIs', async () => {
+  let memberReads = 0
+  const portal = useServerTenant({
+    tenantMe: async () => ({ tenant: { ...tenant, status: 'deleting' }, role: 'owner' }),
+    members: async () => { memberReads++; return { members: [] } },
+    invites: async () => { throw new Error('must not load invitations during the grace period') },
+  })
+  assert.equal(await portal.load(), true)
+  assert.equal(portal.forbidden.value, false)
+  assert.equal(portal.tenant.value.status, 'deleting')
+  assert.equal(portal.role.value, 'owner')
+  assert.equal(memberReads, 0)
+})
+
 test('accepting an invitation exposes busy state and reloads the newly joined tenant', async () => {
   let joined = false
   let releaseAccept

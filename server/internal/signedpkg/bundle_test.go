@@ -177,7 +177,8 @@ func TestReadBundleMetaMissingErrorPreserved(t *testing.T) {
 
 func TestValidateEntryName(t *testing.T) {
 	ok := []string{"plugin.json", "ui/a.html", "a/b-c.js"}
-	bad := []string{"../x", "/abs", `a\b`, "CON.txt", "a/./b", "a//b", "a/..", "a.", "a ", "x:y"}
+	bad := []string{"../x", "/abs", `a\b`, "CON.txt", "a/./b", "a//b", "a/..", "a.", "a ", "x:y",
+		"com1.tar.gz", "lpt9.backup.json", "aux.d/x.js"}
 	for _, n := range ok {
 		if err := ValidateEntryName(n); err != nil {
 			t.Fatalf("valid %q: %v", n, err)

@@ -3,7 +3,6 @@ package signedpkg
 import (
 	"fmt"
 	"path"
-	"path/filepath"
 	"strings"
 )
 
@@ -40,7 +39,13 @@ func ValidateEntryName(name string) error {
 		if strings.HasSuffix(seg, ".") || strings.HasSuffix(seg, " ") {
 			return fmt.Errorf("unsafe zip entry %q", name)
 		}
-		base := strings.ToLower(strings.TrimSuffix(seg, filepath.Ext(seg)))
+		// Windows resolves the device name from the part before the FIRST dot:
+		// "com1.tar.gz" still opens COM1, so stripping only the last extension
+		// would let it through.
+		base := strings.ToLower(seg)
+		if i := strings.IndexByte(base, '.'); i >= 0 {
+			base = base[:i]
+		}
 		if windowsReserved[base] {
 			return fmt.Errorf("reserved zip entry %q", name)
 		}

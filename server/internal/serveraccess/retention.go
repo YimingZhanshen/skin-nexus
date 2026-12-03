@@ -131,7 +131,11 @@ func (w *RetentionWorker) RunOnce(ctx context.Context) error {
 			slog.Error("serveraccess.retention invalid_policy", "server_id", policy.ServerID)
 			continue
 		}
-		cutoff := now.Add(-time.Duration(policy.EventRetentionDays) * 24 * time.Hour)
+		// AddDate, not a Duration product: days are validated up to 1,000,000,
+		// and 1e6 days overflows time.Duration into the past-negative range —
+		// the cutoff would land in the future and the worker would delete
+		// every event the server has.
+		cutoff := now.AddDate(0, 0, -policy.EventRetentionDays)
 		if err := w.purgeServer(ctx, policy.ServerID, cutoff); err != nil {
 			if ctx.Err() == nil {
 				metrics.ServerAccessRetentionCleanupFailures.Inc()

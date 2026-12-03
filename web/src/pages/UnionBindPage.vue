@@ -212,22 +212,25 @@ async function doBindTo() {
   loading.value = true; error.value = ''; success.value = ''
   try {
     const d = await union.bindto(playerUUID(p), bindtoToken.value.trim())
+    if (disposed) return
     if (d.error) { error.value = d.error; return }
     success.value = t('union.bindSuccess')
     bindtoToken.value = ''
-  } catch (e) { if (!guard401(e)) error.value = e.message } finally { loading.value = false }
+  } catch (e) { if (!disposed && !guard401(e)) error.value = e.message } finally { if (!disposed) loading.value = false }
 }
 
 async function doUnbind() {
   const p = selectedPlayer.value
   if (!p) return
   if (!(await confirmDialog(t('union.unbindConfirm', { name: playerName(p) }), { danger: true }))) return
+  if (disposed) return
   loading.value = true; error.value = ''; success.value = ''
   try {
     const d = await union.unbind(playerUUID(p))
+    if (disposed) return
     if (d.error) { error.value = d.error; return }
     success.value = t('union.unbindDone')
-  } catch (e) { if (!guard401(e)) error.value = e.message } finally { loading.value = false }
+  } catch (e) { if (!disposed && !guard401(e)) error.value = e.message } finally { if (!disposed) loading.value = false }
 }
 
 async function doRemap() {
@@ -237,13 +240,15 @@ async function doRemap() {
   if (target === normUUID(playerUUID(p))) { error.value = t('union.remapSelf'); return }
   if (!isHex32(target)) { error.value = t('union.remapTargetInvalid'); return }
   if (!(await confirmDialog(t('union.remapConfirm', { name: playerName(p), target: target.slice(0, 16) + '…' }), { danger: true }))) return
+  if (disposed) return
   loading.value = true; error.value = ''; success.value = ''
   try {
     const d = await union.remapuuid(playerUUID(p), target)
+    if (disposed) return
     if (d.error) { error.value = d.error; return }
     success.value = t('union.remapDone')
     remapTarget.value = ''
-  } catch (e) { if (!guard401(e)) error.value = e.message } finally { loading.value = false }
+  } catch (e) { if (!disposed && !guard401(e)) error.value = e.message } finally { if (!disposed) loading.value = false }
 }
 
 watch(selectedPID, loadRemapSuggestions) // reload suggestions per source profile

@@ -178,6 +178,10 @@ func Load() (*Config, error) {
 	if err != nil {
 		return nil, err
 	}
+	indexNowEnabled, err := envBool("SKIN_INDEXNOW_ENABLED")
+	if err != nil {
+		return nil, err
+	}
 	serverAccessDeletionGraceHours := 168
 	if raw := strings.TrimSpace(os.Getenv("SKIN_SERVERACCESS_DELETION_GRACE_HOURS")); raw != "" {
 		hours, parseErr := strconv.Atoi(raw)
@@ -205,7 +209,7 @@ func Load() (*Config, error) {
 
 		OIDCEnabled:         getenv("SKIN_OIDC_ENABLED", "false") == "true",
 		RequireVerification: getenv("SKIN_REQUIRE_VERIFICATION", "false") == "true",
-		IndexNowEnabled:     getenv("SKIN_INDEXNOW_ENABLED", "false") == "true",
+		IndexNowEnabled:     indexNowEnabled,
 		IndexNowKey:         strings.TrimSpace(getenv("SKIN_INDEXNOW_KEY", "")),
 		RequireInvite:       getenv("SKIN_INVITE_REQUIRED", "false") == "true",
 		RateLimitAuth:       atoiDefault(getenv("SKIN_RATE_LIMIT_AUTH", "120"), 120),
@@ -259,17 +263,21 @@ func getenv(k, def string) string {
 }
 
 // envBool validates opt-in switches instead of silently treating a typo as off.
-// An unset or empty value preserves the documented default.
+// An unset or empty value preserves the documented default. The accepted
+// spellings are the same six the settings panel normalizes (on/off, yes/no,
+// true/false, 1/0), so an operator who saw "on" accepted in the panel does not
+// meet a startup error for writing the same word in the environment.
 func envBool(k string) (bool, error) {
-	v := strings.TrimSpace(os.Getenv(k))
-	if v == "" {
+	switch strings.ToLower(strings.TrimSpace(os.Getenv(k))) {
+	case "":
 		return false, nil
+	case "1", "true", "on", "yes":
+		return true, nil
+	case "0", "false", "off", "no":
+		return false, nil
+	default:
+		return false, fmt.Errorf("config: %s must be a boolean (1/0, true/false, on/off, yes/no)", k)
 	}
-	on, err := strconv.ParseBool(v)
-	if err != nil {
-		return false, fmt.Errorf("config: %s must be a boolean: %w", k, err)
-	}
-	return on, nil
 }
 
 func atoiDefault(s string, def int) int {

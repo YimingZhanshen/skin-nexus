@@ -226,7 +226,14 @@ func requestPathSafe(p string) bool {
 		return false
 	}
 	for _, segment := range strings.Split(p, "/") {
-		if segment == "." || segment == ".." {
+		// Matrix parameters ("..;x") are stripped by servlet-style upstreams,
+		// which would turn the segment back into a parent reference after this
+		// check has approved the prefix.
+		base := segment
+		if i := strings.IndexByte(base, ';'); i >= 0 {
+			base = base[:i]
+		}
+		if base == "." || base == ".." {
 			return false
 		}
 	}

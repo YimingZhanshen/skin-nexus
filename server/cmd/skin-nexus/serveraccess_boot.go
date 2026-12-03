@@ -115,10 +115,15 @@ func (s *serverAccessStack) guard(next http.Handler) http.Handler {
 // check rejects unknown descendants, and all disabled module APIs stay non-SPA 404s.
 func mountServerAccess(root *http.ServeMux, s *serverAccessStack) {
 	notFound := s.guard(http.NotFoundHandler())
+	// One Handler for every prefix: Stack.Handler builds the verifier (and its
+	// per-server concurrency map and fallback breaker), so mounting each prefix
+	// with a fresh call would double the real concurrent cap and split the
+	// breaker into one instance per credential entry point.
+	handler := s.guard(s.stack.Handler())
 	root.Handle("/api/serveraccess", notFound)
-	root.Handle("/api/serveraccess/", s.guard(s.stack.Handler()))
+	root.Handle("/api/serveraccess/", handler)
 	root.Handle("/api/admin/v1/serveraccess", notFound)
-	root.Handle("/api/admin/v1/serveraccess/", s.guard(s.stack.Handler()))
+	root.Handle("/api/admin/v1/serveraccess/", handler)
 	root.Handle("/v", notFound)
-	root.Handle("/v/", s.guard(s.stack.Handler()))
+	root.Handle("/v/", handler)
 }

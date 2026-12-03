@@ -65,7 +65,7 @@ func TestServerAccessAPITenantExportUsesStrictFieldAllowlist(t *testing.T) {
 	expires := f.now.Add(36 * time.Hour)
 	revokedID, err := f.st.CreateSAServerCredential(ctx, f.tenant, f.server, store.SACredential{
 		Mode: "header", SecretHash: revokedHash, Scopes: `["verify:join"]`, Status: "revoked",
-		ExpiresAt: sql.NullTime{Time: expires, Valid: true},
+		ExpiresAt: store.NullTimeOf(expires),
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -73,7 +73,7 @@ func TestServerAccessAPITenantExportUsesStrictFieldAllowlist(t *testing.T) {
 	if err := f.st.AddSAServerWhitelist(ctx, f.tenant, f.server, f.outsider, "allowed note", f.owner); err != nil {
 		t.Fatal(err)
 	}
-	if err := f.st.AddSAServerBan(ctx, f.tenant, f.server, f.outsider, "ban reason", sql.NullTime{Time: expires, Valid: true}, f.owner); err != nil {
+	if err := f.st.AddSAServerBan(ctx, f.tenant, f.server, f.outsider, "ban reason", store.NullTimeOf(expires), f.owner); err != nil {
 		t.Fatal(err)
 	}
 	if err := f.st.InsertSAJoinEvent(ctx, store.SAJoinEvent{
@@ -225,7 +225,7 @@ func TestServerAccessAPITenantExportRowLimitsReturnExplicit413(t *testing.T) {
 		}},
 		{"bans", store.SAExportLimits{MaxBans: 1}, func(t *testing.T, f *saFixture) {
 			for i := int64(0); i < 2; i++ {
-				if err := f.st.AddSAServerBan(context.Background(), f.tenant, f.server, 1000+i, "reason", sql.NullTime{}, f.owner); err != nil {
+				if err := f.st.AddSAServerBan(context.Background(), f.tenant, f.server, 1000+i, "reason", store.NullTime{}, f.owner); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -325,7 +325,7 @@ func TestServerAccessAPITenantExportBatchesMultipleServersWithoutMixingRows(t *t
 		if err := f.st.AddSAServerWhitelist(ctx, f.tenant, serverID, uid, fmt.Sprintf("note-%d", i), f.owner); err != nil {
 			t.Fatal(err)
 		}
-		if err := f.st.AddSAServerBan(ctx, f.tenant, serverID, uid, fmt.Sprintf("reason-%d", i), sql.NullTime{}, f.owner); err != nil {
+		if err := f.st.AddSAServerBan(ctx, f.tenant, serverID, uid, fmt.Sprintf("reason-%d", i), store.NullTime{}, f.owner); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := f.st.CreateSAServerCredential(ctx, f.tenant, serverID, store.SACredential{
@@ -442,6 +442,22 @@ func TestServerAccessAPIDeleteRequestAtomicallySuspendsAndRevokes(t *testing.T) 
 	}
 	if document.Tenant.Status != "deleting" || len(document.Servers) != 1 || document.Servers[0].Status != "suspended" {
 		t.Fatalf("grace export lost deletion state: %+v", document)
+	}
+	// The portal renders the export action from this read; a 403 here hides the
+	// only path the grace period exists to keep reachable.
+	rec = f.request(t, f.owner, http.MethodGet, "/api/serveraccess/v1/tenants/me", "", "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("tenant me during deletion grace = %d %s, want 200", rec.Code, rec.Body.String())
+	}
+	var me struct {
+		Tenant store.SATenant `json:"tenant"`
+		Role   string         `json:"role"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &me); err != nil {
+		t.Fatalf("decode tenant me: %v", err)
+	}
+	if me.Tenant.Status != "deleting" || me.Role != "owner" {
+		t.Fatalf("tenant me during grace = %+v", me)
 	}
 	rec = f.request(t, f.viewer, http.MethodGet, "/api/serveraccess/v1/tenants/me/export", "", "")
 	if rec.Code != http.StatusForbidden {
@@ -697,7 +713,7 @@ func TestServerAccessAPIPlatformDeletionEnforcesGraceAndPreservesGlobalIdentity(
 	if err := f.st.AddSAServerWhitelist(ctx, f.tenant, f.server, f.owner, "note", f.owner); err != nil {
 		t.Fatal(err)
 	}
-	if err := f.st.AddSAServerBan(ctx, f.tenant, f.server, f.owner, "reason", sql.NullTime{}, f.owner); err != nil {
+	if err := f.st.AddSAServerBan(ctx, f.tenant, f.server, f.owner, "reason", store.NullTime{}, f.owner); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := f.st.CreateSATenantInvite(ctx, f.tenant, "invitee@example.com", "viewer", strings.Repeat("e", 64), f.now.Add(time.Hour)); err != nil {

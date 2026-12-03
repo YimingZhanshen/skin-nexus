@@ -170,3 +170,45 @@ func TestServerAccessEnabledDefaultsOffAndValidatesEnv(t *testing.T) {
 		t.Fatalf("invalid enable value must fail validation, got %v", err)
 	}
 }
+
+// The environment accepts the same boolean spellings the settings panel
+// normalizes. "on"/"yes" in the deploy notes must not be a startup error, and
+// IndexNow must not silently ignore "1".
+func TestBooleanEnvAcceptsPanelSpellings(t *testing.T) {
+	t.Setenv("SKIN_DATABASE_DSN", "u:p@tcp(localhost:3306)/x")
+	t.Setenv("SKIN_DATA_DIR", t.TempDir())
+	load := func() *Config {
+		t.Helper()
+		c, err := Load()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return c
+	}
+	for _, v := range []string{"1", "true", "on", "yes", "ON", " yes "} {
+		t.Setenv("SKIN_SERVERACCESS_ENABLED", v)
+		if !load().ServerAccessEnabled {
+			t.Fatalf("SKIN_SERVERACCESS_ENABLED=%q did not enable", v)
+		}
+	}
+	for _, v := range []string{"0", "false", "off", "no", "OFF"} {
+		t.Setenv("SKIN_SERVERACCESS_ENABLED", v)
+		if load().ServerAccessEnabled {
+			t.Fatalf("SKIN_SERVERACCESS_ENABLED=%q did not disable", v)
+		}
+	}
+	for _, v := range []string{"1", "on", "yes"} {
+		t.Setenv("SKIN_INDEXNOW_ENABLED", v)
+		if !load().IndexNowEnabled {
+			t.Fatalf("SKIN_INDEXNOW_ENABLED=%q did not enable", v)
+		}
+	}
+	t.Setenv("SKIN_INDEXNOW_ENABLED", "off")
+	if load().IndexNowEnabled {
+		t.Fatal("SKIN_INDEXNOW_ENABLED=off left the feature on")
+	}
+	t.Setenv("SKIN_INDEXNOW_ENABLED", "maybe")
+	if _, err := Load(); err == nil || !strings.Contains(err.Error(), "SKIN_INDEXNOW_ENABLED") {
+		t.Fatalf("invalid IndexNow boolean must fail validation, got %v", err)
+	}
+}

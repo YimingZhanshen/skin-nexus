@@ -35,7 +35,10 @@ func TestParseAcceptsTheFormsPacksActuallyUse(t *testing.T) {
 // A version this package cannot order must be refused, not read as zero —
 // every caller turns an error into a closed gate.
 func TestParseRejectsWhatItCannotOrder(t *testing.T) {
-	for _, in := range []string{"", "   ", "0-rc1", "1.2.3-beta", "1.2.3+build", "1.2.3.4", "1.x", "1.2.", "abc", "1,2", "-1.2.3", "1.2.3rc1"} {
+	for _, in := range []string{"", "   ", "0-rc1", "1.2.3-beta", "1.2.3+build", "1.2.3.4", "1.x", "1.2.", "abc", "1,2", "-1.2.3", "1.2.3rc1",
+		// Digits that do not fit an int must not saturate into MaxInt and
+		// compare equal to every other oversized version.
+		"999999999999999999999.0.0", "1.99999999999999999999999.0"} {
 		if got, err := Parse(in); err == nil {
 			t.Fatalf("Parse(%q) = %+v, want an error", in, got)
 		}

@@ -698,9 +698,9 @@ func main() {
 	pub := publicapi.New(st, ts)
 	pub.TextureURL = pluginHost.TextureURL
 	admin := adminapi.New(st, yggSvc)
+	admin.IndexNow = indexNow       // event, strike/delete and manual settings-panel pushes share the web path's client
 	admin.Account = backend.Account // deletion runs through the same guards/events as the user path
 	admin.Jobs = jobs.New(st.DBX())
-	admin.IndexNow = indexNow // manual settings-panel push shares the web path's client
 	// The panel asks the *same* question the user centre asks, about the same
 	// account. Handing over webapi's method is deliberate: a second
 	// implementation of "still pending?" is how the panel ends up answering
@@ -1171,13 +1171,13 @@ func main() {
 	select {
 	case err := <-serveErr:
 		if err != nil && !errors.Is(err, http.ErrServerClosed) {
-			logx.Fatal("err")
+			logx.Fatal("server: listen failed", "addr", addr, "error", err)
 		}
 	case sig := <-stop:
 		// Docker/systemd stop sends SIGTERM: drain in-flight requests instead
 		// of dropping uploads and texture downloads mid-response. 8s stays
 		// inside Docker's default 10s stop timeout before SIGKILL.
-		slog.Info("received , shutting down", "sig", sig)
+		slog.Info("received signal, shutting down", "sig", sig)
 		unionCancel()
 		_ = pluginHost.Close()
 		sastack.stopRetention()
@@ -1339,6 +1339,10 @@ func spaHandler(dir string, seoEng *seo.Engine, appearEng *appearance.Engine, si
 			if p == "" && landing != nil {
 				html := renderLanding(r, seoEng, appearEng, landing(r))
 				w.Header().Set("Content-Type", "text/html; charset=utf-8")
+				// The landing hero varies by session (login CTA, unread badge);
+				// a shared cache must not hand one visitor another's state.
+				w.Header().Set("Cache-Control", "private")
+				w.Header().Set("Vary", "Cookie")
 				_, _ = w.Write([]byte(html))
 				return
 			}

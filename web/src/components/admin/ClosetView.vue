@@ -4,7 +4,7 @@
 // what a player cannot fix (orphan legacy rows, a stuck alias) and for
 // checking what a report is about without asking the account to log in.
 // The uid lives in the path, never in a query the handler would trust.
-import { ref, computed, onMounted } from 'vue'
+import { ref, computed, onBeforeUnmount } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { fetchJSON } from '../../adminApi.js'
 import { confirmDialog, promptDialog } from '../../dialog.js'
@@ -23,10 +23,12 @@ const perPage = 20
 const error = ref('')
 const loaded = ref(false) // a list has been requested at least once
 let seq = 0
+let disposed = false
 
 const pages = computed(() => Math.max(1, Math.ceil(total.value / perPage)))
 
 async function load() {
+  if (disposed) return
   const id = Number(uid.value)
   if (!Number.isInteger(id) || id <= 0) {
     rows.value = []
@@ -41,12 +43,12 @@ async function load() {
     if (q.value.trim()) qs.set('q', q.value.trim())
     if (typ.value) qs.set('typ', typ.value)
     const d = await fetchJSON(`/api/admin/v1/users/${id}/closet?${qs}`)
-    if (my !== seq) return
+    if (disposed || my !== seq) return
     rows.value = d.closet || []
     total.value = d.total || 0
     loaded.value = true
   } catch (e) {
-    if (my === seq) error.value = e.message
+    if (!disposed && my === seq) error.value = e.message
   }
 }
 
@@ -93,7 +95,7 @@ function label(row) {
   return row.description || ('#' + row.textureId)
 }
 
-onMounted(() => { if (uid.value) load() })
+onBeforeUnmount(() => { disposed = true; seq++; clearTimeout(qTimer) })
 </script>
 
 <template>

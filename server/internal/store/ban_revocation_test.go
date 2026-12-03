@@ -2,12 +2,63 @@ package store
 
 import (
 	"context"
+	"strconv"
 	"testing"
 	"time"
 
 	"skin-nexus/server/internal/oidc"
 	"skin-nexus/server/internal/ygg"
 )
+
+// A ban must reach the OIDC device grants too: an approved device code left
+// behind can mint a fresh token pair after the ban, and those tokens are not
+// ygg tokens, so the ygg-side revocation never sees them.
+func TestSQLiteBanUserRevokesDeviceGrantsAndAuthRequests(t *testing.T) {
+	st := openSQLiteStore(t)
+	ctx := context.Background()
+	uid, err := st.CreateUser(ctx, "device@example.test", "Device", "hash", 3, "")
+	if err != nil {
+		t.Fatalf("create user: %v", err)
+	}
+	otherUID, err := st.CreateUser(ctx, "other-device@example.test", "Other", "hash", 3, "")
+	if err != nil {
+		t.Fatalf("create other user: %v", err)
+	}
+	now := time.Now().UTC()
+	for _, row := range []struct {
+		code string
+		uid  int64
+	}{
+		{"banned-device", uid},
+		{"other-device", otherUID},
+	} {
+		if _, err := st.DB().Exec(
+			`INSERT INTO oidc_device_auth (device_code,user_code,client_id,scopes,expires_at,done,uid)
+			 VALUES (?,?,?,?,?,?,?)`,
+			row.code, "u-"+row.code, "client", `["openid"]`, now.Add(time.Hour), 1, row.uid); err != nil {
+			t.Fatalf("seed device grant: %v", err)
+		}
+	}
+	if _, err := st.DB().Exec(
+		`INSERT INTO oidc_auth_requests (id,client_id,subject,scopes) VALUES (?,?,?,?)`,
+		"banned-request", "client", strconv.FormatInt(uid, 10), `["openid"]`); err != nil {
+		t.Fatalf("seed auth request: %v", err)
+	}
+
+	if err := st.BanUser(ctx, uid); err != nil {
+		t.Fatalf("BanUser: %v", err)
+	}
+	var count int
+	if err := st.DB().QueryRow(`SELECT COUNT(*) FROM oidc_device_auth WHERE uid = ?`, uid).Scan(&count); err != nil || count != 0 {
+		t.Fatalf("banned user's device grants = %d, err = %v; want 0", count, err)
+	}
+	if err := st.DB().QueryRow(`SELECT COUNT(*) FROM oidc_auth_requests WHERE subject = ?`, strconv.FormatInt(uid, 10)).Scan(&count); err != nil || count != 0 {
+		t.Fatalf("banned user's auth requests = %d, err = %v; want 0", count, err)
+	}
+	if err := st.DB().QueryRow(`SELECT COUNT(*) FROM oidc_device_auth WHERE uid = ?`, otherUID).Scan(&count); err != nil || count != 1 {
+		t.Fatalf("other user's device grants = %d, err = %v; want 1", count, err)
+	}
+}
 
 func TestSQLiteBanUserRevokesAllWebSessions(t *testing.T) {
 	st := openSQLiteStore(t)

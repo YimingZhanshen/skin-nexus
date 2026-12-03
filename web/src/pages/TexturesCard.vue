@@ -7,7 +7,7 @@
 // highlights the new row). Errors are emitted, not rendered here: the page's
 // banner above the cards is where this surface has always shown them, so a
 // failed 入柜 lands in the same place it did before.
-import { ref, computed, onMounted } from 'vue'
+import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { api } from '../api.js'
 import { confirmDialog } from '../dialog.js'
@@ -57,6 +57,7 @@ const setRowBusy = (id, on) => {
 }
 let texTimer = 0
 let texSeq = 0
+let disposed = false
 
 function searchTextures() {
   clearTimeout(texTimer)
@@ -128,10 +129,11 @@ async function setModel(tx, model) {
   finally { setRowBusy(tx.id, false) }
 }
 async function load() {
+  if (disposed) return
   const mine = ++texSeq
   try {
     const tx = await api.textures(texPage.value, TEX_PAGE_SIZE, texQ.value.trim(), texType.value)
-    if (mine !== texSeq) return // 搜索连打时旧响应不能覆盖新结果
+    if (disposed || mine !== texSeq) return // 搜索连打时旧响应不能覆盖新结果
     textures.value = tx.textures || []
     texTotal.value = tx.total || 0
     // 删掉末页最后一条后停在一个空页，以前只剩「还没有上传过材质」——玩家会以为
@@ -141,10 +143,11 @@ async function load() {
       texPage.value = pages
       return load()
     }
-  } catch (e) { if (mine === texSeq && !guard401(e)) fail(e.message) } // 数据加载失败≠上传失败
+  } catch (e) { if (!disposed && mine === texSeq && !guard401(e)) fail(e.message) } // 数据加载失败≠上传失败
 }
 
 onMounted(() => reload())
+onBeforeUnmount(() => { disposed = true; texSeq++; clearTimeout(texTimer) })
 
 // After an upload: refetch and mark the row that just arrived.
 function reload(newId) {

@@ -58,6 +58,24 @@ test('a session-loss response from an older session epoch is ignored', () => {
   }
 })
 
+test('a transport-tagged error from an older session epoch is ignored', () => {
+  const notifications = []
+  setUnauthorizedHandler(() => notifications.push('unauthorized'))
+  try {
+    const first = captureSessionVersion()
+    const second = bumpSessionVersion()
+    const stale = responseError(401)
+    stale.sessionEpoch = first
+    assert.equal(guard401(stale), false)
+    const current = responseError(401)
+    current.sessionEpoch = second
+    assert.equal(guard401(current), true)
+    assert.deepEqual(notifications, ['unauthorized'])
+  } finally {
+    setUnauthorizedHandler(null)
+  }
+})
+
 test('notifyUnauthorized invokes only the currently registered handler', () => {
   const calls = []
   setUnauthorizedHandler(() => calls.push('first'))

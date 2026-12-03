@@ -183,6 +183,12 @@ func (f *Fallback) getResult(ctx context.Context, rawURL string) ([]byte, bool, 
 		return nil, false, true
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusTooManyRequests {
+		// Rate limiting is overload, not a verdict: counting it as a healthy
+		// denial kept the breaker closed exactly while the official provider
+		// was asking callers to back off.
+		return nil, false, true
+	}
 	if resp.StatusCode == http.StatusNoContent || resp.StatusCode >= 400 && resp.StatusCode < 500 {
 		return nil, false, false // a healthy upstream denial is not a breaker fault
 	}

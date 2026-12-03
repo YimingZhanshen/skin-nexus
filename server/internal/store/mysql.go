@@ -12,6 +12,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"strconv"
 	"strings"
 	"time"
 
@@ -331,6 +332,15 @@ func revokeUserAccess(ctx context.Context, db sqlExecer, uid int64, now time.Tim
 		return err
 	}
 	if _, err := db.ExecContext(ctx, `DELETE FROM web_sessions WHERE user_id = ?`, uid); err != nil {
+		return err
+	}
+	// Device grants outlive the ban unless they are deleted with everything
+	// else: an already-approved device code would still mint a fresh token
+	// pair (DeleteUser carries the same two statements for the same reason).
+	if _, err := db.ExecContext(ctx, `DELETE FROM oidc_device_auth WHERE uid = ?`, uid); err != nil {
+		return err
+	}
+	if _, err := db.ExecContext(ctx, `DELETE FROM oidc_auth_requests WHERE subject = ?`, strconv.FormatInt(uid, 10)); err != nil {
 		return err
 	}
 	// players has no uuid column; uuid_map is the persisted player identity.

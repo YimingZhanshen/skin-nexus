@@ -30,6 +30,31 @@ func TestObserveCountsEveryRequest(t *testing.T) {
 	}
 }
 
+// The method token is client-chosen: labelling series with it verbatim lets a
+// caller mint unlimited series. Unknown methods must fold into one bucket.
+func TestObserveBoundsMethodCardinality(t *testing.T) {
+	const other, ok = "OTHER", "204"
+	beforeOther := metrics.HTTPRequests.Value(other, ok)
+	beforeGET := metrics.HTTPRequests.Value("GET", ok)
+	h := Observe(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	for _, m := range []string{"FROBNICATE", "PROPFIND-X", "made-up"} {
+		h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(m, "/probe", nil))
+	}
+	if got := metrics.HTTPRequests.Value(other, ok); got < beforeOther+3 {
+		t.Fatalf("OTHER series = %d, want invented methods folded into it", got)
+	}
+	for _, m := range []string{"FROBNICATE", "PROPFIND-X", "made-up"} {
+		if got := metrics.HTTPRequests.Value(m, ok); got != 0 {
+			t.Fatalf("raw method %q became a series (%d); cardinality is unbounded", m, got)
+		}
+	}
+	if got := metrics.HTTPRequests.Value("GET", ok); got != beforeGET {
+		t.Fatalf("GET picked up invented methods: %d -> %d", beforeGET, got)
+	}
+}
+
 // A handler that never writes a header still ends the response with the
 // implicit 200 (net/http semantics), and the counter must see that code too.
 func TestObserveCountsImplicitOK(t *testing.T) {
