@@ -193,7 +193,7 @@ app 进程能看到哪些变量，取决于 compose 文件里 `environment:` 段
 | `SKIN_SKIN_DOMAINS` | 面板真源 | 空 | 皮肤域白名单，逗号分隔；不接联盟填本站域名，接入 MUA Union 以联盟公布清单为准（改动会破坏联盟互认） |
 | `SKIN_INVITE_REQUIRED` | 面板真源 | `false` | 注册强制邀请码（等价老站必填语义） |
 | `SKIN_REQUIRE_VERIFICATION` | 面板真源 | `false` | 邮箱验证门（面板可热切），**2026-11-12 起同时管两侧**：Minecraft 进服与网页身份操作一起拦，公开浏览不受影响；**permission=2 超管豁免**（发信坏了总得有人能修）。开之前先看部署自检的「邮箱验证门」一行；**迁移站先配好发信、留足宽限期再开**（导进来的老账号默认全未验证） |
-| `SKIN_INDEXNOW_ENABLED` | 面板真源 | `false` | IndexNow 收录通知开关（立即生效）。**默认关——开启等于把站点 URL 提交给微软 Bing 收录**：材质发布/删除/改公开性时提交 `/skinlib/{id}`（每批 ≤10，失败只记日志），并对外提供 `/{密钥}.txt` 校验文件 |
+| `SKIN_INDEXNOW_ENABLED` | 面板真源 | `false` | IndexNow 收录通知开关（立即生效）。**默认关——开启等于把站点 URL 提交给微软 Bing 收录**：材质发布/删除/改公开性时提交 `/skinlib/{id}`（每批 ≤10，失败只记日志），并对外提供 `/{密钥}.txt` 校验文件。面板「站点设置」另有「立即推送现有公开页面」动作：任意管理员会话一次性提交首页、`/skinlib` 与最多 5000 个公开详情页（单飞防连点，审计 `indexnow_manual_push`） |
 | `SKIN_INDEXNOW_KEY` | 环境变量 | 空 | IndexNow 校验密钥（8-128 位 `[a-zA-Z0-9-_]`）。留空或格式非法 = 不发送、校验文件不出门 |
 
 <details>
