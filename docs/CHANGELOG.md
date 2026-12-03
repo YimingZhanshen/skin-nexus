@@ -17,6 +17,9 @@ description: "SkinNexus 变更日志：按日期倒序的迭代历史，只记�
   协商后的 `?hl=` 形式，而 hreflang 目标必须自身 canonical；站点 sitemap 的 x-default 同步。
 - 验证：`go test ./internal/seo/ ./internal/webapi/ ./internal/publicapi/` 全绿；docs 本地构建
   sitemap 93 条、`/404` 0 条、lastmod 93 条。
+- **同日二轮（边缘缓存）**：`/sitemap.xml`、`/robots.txt` 此前无缓存头，CF 每次爬虫请求都回源、
+  sitemap 还要现查库重建；现补 `max-age` 与 `stale-while-revalidate=86400`，`/llms.txt` 同步加 SWR，
+  IndexNow 校验文件缓存 1 天。新增 `cache_headers_test.go` 钉住 robots/llms 行为与 sitemap 源码头。
 
 ## 2026-11-26 · 服务器接入安全与体验修复
 

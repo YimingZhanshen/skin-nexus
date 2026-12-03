@@ -1492,6 +1492,9 @@ func sitemapHandler(seoEng *seo.Engine, st *store.Mysql, baseURL string) http.Ha
 			}
 		}
 		w.Header().Set("Content-Type", "application/xml; charset=utf-8")
+		// Crawlers hit this on every visit; without a cache header Cloudflare
+		// passes each request through and the sitemap is rebuilt from the DB.
+		w.Header().Set("Cache-Control", "public, max-age=3600, stale-while-revalidate=86400")
 		_, _ = w.Write([]byte(seo.SitemapXML(s.Canonical, baseURL, entries)))
 	})
 }
@@ -1506,6 +1509,7 @@ func indexNowKeyHandler(c *indexnow.Client) http.Handler {
 			return
 		}
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		w.Header().Set("Cache-Control", "public, max-age=86400, stale-while-revalidate=86400")
 		_, _ = w.Write([]byte(key))
 	})
 }
@@ -1515,6 +1519,7 @@ func robotsHandler(seoEng *seo.Engine) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		s := seoEng.Settings(r.Context())
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		w.Header().Set("Cache-Control", "public, max-age=86400, stale-while-revalidate=86400")
 		_, _ = w.Write([]byte(s.Robots))
 	})
 }
@@ -1523,7 +1528,7 @@ func robotsHandler(seoEng *seo.Engine) http.Handler {
 func llmsHandler(seoEng *seo.Engine) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-		w.Header().Set("Cache-Control", "public, max-age=3600")
+		w.Header().Set("Cache-Control", "public, max-age=3600, stale-while-revalidate=86400")
 		_, _ = w.Write([]byte(seoEng.LLMSTxt(r.Context())))
 	})
 }
