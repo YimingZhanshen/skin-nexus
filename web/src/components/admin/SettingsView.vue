@@ -39,8 +39,9 @@ const textKeys = new Set([
 
 // Panel section grouping: the backend tags every whitelist key with a
 // `group`; this list is the display order (unknown ids fall to the end,
-// keeping the API forward-compatible).
-const GROUP_ORDER = ['basic', 'register', 'mail', 'security', 'oidc', 'ygg', 'texture', 'union', 'serveraccess']
+// keeping the API forward-compatible). Order: everyday knobs first, protocol
+// bridges next, one-off actions last.
+const GROUP_ORDER = ['basic', 'register', 'mail', 'texture', 'security', 'ygg', 'oidc', 'serveraccess', 'union', 'indexnow']
 const unionOn = computed(() => String(settings.value.find((s) => s.key === 'union_enabled')?.value || '0') === '1')
 // When Union is off, hide its configuration pages but keep the master switch
 // under its own heading so it reads as "Union 联盟 → 模块总开关", not an
@@ -67,6 +68,23 @@ const groupTitle = (g) => {
   const key = `admin.settingsGroup.${g}`
   const title = t(key)
   return title === key ? g : title
+}
+// A setting row is a short title (settings.<key>.label) over a full sentence
+// (settings.<key>.desc). The API only carries descKey; the label key follows
+// the same convention and falls back to the sentence for older payloads.
+const settingLabel = (s) => {
+  const key = `settings.${s.key}.label`
+  const title = t(key)
+  return title === key ? t(s.descKey) : title
+}
+// Narrow screens collapse the description under a "?" toggle instead of
+// stuffing title and sentence into one paragraph row.
+const descOpen = ref(new Set())
+function toggleDesc(key) {
+  const next = new Set(descOpen.value)
+  if (next.has(key)) next.delete(key)
+  else next.add(key)
+  descOpen.value = next
 }
 
 async function loadSettings() {
@@ -225,14 +243,23 @@ onBeforeUnmount(() => { disposed = true; settingsSeq++; appearanceSeq++; appeara
       <div class="success" role="status" v-if="setOk">{{ setOk }}</div>
       <template v-for="grp in groupedSettings" :key="grp.id">
         <h3 class="settings-group-title">{{ groupTitle(grp.id) }}</h3>
-        <div class="row" v-for="s in grp.items" :key="s.key" style="margin-top: 12px; align-items: center;">
-          <!-- The server sends a key, not a sentence: the panel's language is the
-               operator's, and the copy exists once per locale. The raw option key
-               stays below as the thing to grep for in the logs. -->
-          <label style="width: 240px; font-weight: 600; font-size: var(--fs-xs);">
-            {{ t(s.descKey) }}
-            <span class="muted" style="display: block; font-weight: 400; font-size: var(--fs-xs);">{{ s.key }}</span>
-          </label>
+        <div class="row setting-row" v-for="s in grp.items" :key="s.key">
+          <!-- Three layers, three jobs: the title is what an operator scans,
+               the sentence is what they read only when a choice is unclear,
+               and the raw option key is what they grep for in the logs.
+               Below 720px the sentence folds behind the "?" toggle. -->
+          <div class="setting-label">
+            <div class="setting-title-line">
+              <span class="setting-title" :title="t(s.descKey)">{{ settingLabel(s) }}</span>
+              <code class="setting-key">{{ s.key }}</code>
+              <button type="button" class="setting-help"
+                      :aria-expanded="descOpen.has(s.key) ? 'true' : 'false'"
+                      :aria-controls="`setting-desc-${s.key}`"
+                      :aria-label="t('admin.settings.descToggle', { title: settingLabel(s) })"
+                      @click="toggleDesc(s.key)">?</button>
+            </div>
+            <p class="setting-desc" :class="{ open: descOpen.has(s.key) }" :id="`setting-desc-${s.key}`">{{ t(s.descKey) }}</p>
+          </div>
           <input v-if="boolKeys.has(s.key)"
                  type="checkbox" v-model="s.value" true-value="1" false-value="0" />
           <textarea v-else-if="!s.secret && textKeys.has(s.key)"
@@ -253,15 +280,19 @@ onBeforeUnmount(() => { disposed = true; settingsSeq++; appearanceSeq++; appeara
           <button v-if="s.secret && s.set" class="secondary" @click="clearSetting(s)">{{ t('admin.settingsClear') }}</button>
           <span class="muted" style="font-size: var(--fs-xs);">{{ s.restart ? t('admin.settings.restartLater') : t('admin.settings.applyNow') }}</span>
         </div>
+        <!-- The manual push belongs to the switch that gates it: same section,
+             directly under the row, instead of a card-footer orphan. -->
+        <template v-if="grp.id === 'indexnow'">
+          <div class="row" v-if="indexnowOn" style="margin-top: 8px; align-items: center; flex-wrap: wrap;">
+            <button :disabled="indexnowBusy" @click="indexnowPush">
+              {{ indexnowBusy ? t('admin.settings.indexnowPushBusy') : t('admin.settings.indexnowPush') }}
+            </button>
+            <span class="muted" style="font-size: var(--fs-xs);">{{ t('admin.settings.indexnowPushHint') }}</span>
+          </div>
+          <div class="success" role="status" v-if="indexnowMsg">{{ indexnowMsg }}</div>
+          <div class="error" role="alert" v-if="indexnowErr">{{ indexnowErr }}</div>
+        </template>
       </template>
-      <div class="row" v-if="indexnowOn" style="margin-top: 16px; align-items: center; flex-wrap: wrap;">
-        <button :disabled="indexnowBusy" @click="indexnowPush">
-          {{ indexnowBusy ? t('admin.settings.indexnowPushBusy') : t('admin.settings.indexnowPush') }}
-        </button>
-        <span class="muted" style="font-size: var(--fs-xs);">{{ t('admin.settings.indexnowPushHint') }}</span>
-      </div>
-      <div class="success" role="status" v-if="indexnowMsg">{{ indexnowMsg }}</div>
-      <div class="error" role="alert" v-if="indexnowErr">{{ indexnowErr }}</div>
     </div>
 
     <SeoSection />
@@ -321,4 +352,26 @@ onBeforeUnmount(() => { disposed = true; settingsSeq++; appearanceSeq++; appeara
   border-top: 1px solid var(--border);
 }
 .settings-group-title:first-of-type { border-top: none; padding-top: 4px; margin-top: 16px; }
+
+/* one setting = title line (title + raw key) over a muted sentence; the
+   controls keep their own column on the right */
+.setting-row { margin-top: 12px; align-items: flex-start; }
+.setting-label { width: 320px; flex-shrink: 0; }
+.setting-title-line { display: flex; align-items: baseline; gap: 6px; flex-wrap: wrap; }
+.setting-title { font-weight: 600; font-size: var(--fs-xs); }
+.setting-key { font-family: var(--mono, monospace); font-size: 10px; color: var(--muted); opacity: 0.75; }
+.setting-desc { margin: 4px 0 0; font-size: var(--fs-xs); font-weight: 400; color: var(--muted); line-height: 1.55; max-width: 72ch; }
+.setting-help {
+  display: none; align-items: center; justify-content: center;
+  width: 18px; height: 18px; padding: 0; border-radius: 50%;
+  border: 1px solid var(--border); background: transparent; color: var(--muted);
+  font-size: 11px; line-height: 1; cursor: pointer;
+}
+@media (max-width: 720px) {
+  .setting-row { flex-wrap: wrap; }
+  .setting-label { width: 100%; }
+  .setting-desc { display: none; }
+  .setting-desc.open { display: block; }
+  .setting-help { display: inline-flex; }
+}
 </style>

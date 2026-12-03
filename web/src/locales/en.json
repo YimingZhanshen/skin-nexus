@@ -735,10 +735,27 @@
     "noEvents": "No join events in the last 24 hours",
     "loadMore": "Load more",
     "noMore": "No more events",
-    "statusMap": { "active": "Enabled", "disabled": "Disabled", "suspended": "Suspended by platform", "deleting": "Deletion pending", "revoked": "Revoked" },
-    "roleMap": { "owner": "Owner", "admin": "Admin", "viewer": "Read-only member" },
-    "sourceMode": { "url_secret": "URL secret", "header": "Bearer Header" },
-    "outcome": { "allow": "Allowed", "deny": "Denied", "error": "Error" },
+    "statusMap": {
+      "active": "Enabled",
+      "disabled": "Disabled",
+      "suspended": "Suspended by platform",
+      "deleting": "Deletion pending",
+      "revoked": "Revoked"
+    },
+    "roleMap": {
+      "owner": "Owner",
+      "admin": "Admin",
+      "viewer": "Read-only member"
+    },
+    "sourceMode": {
+      "url_secret": "URL secret",
+      "header": "Bearer Header"
+    },
+    "outcome": {
+      "allow": "Allowed",
+      "deny": "Denied",
+      "error": "Error"
+    },
     "reasonCode": {
       "allowed": "Verification allowed",
       "tenant_banned": "Tenant suspended",
@@ -842,11 +859,12 @@
       "restartLater": "Applies after a restart",
       "applyNow": "Applies immediately",
       "indexnowPush": "Push current public pages now",
-      "indexnowPushHint": "Submits the home page, the skin library and every public texture detail page (up to 5000) to search engines once. Available only while the switch above is on.",
+      "indexnowPushHint": "Up to 5000 pages are submitted; this notifies engines, it does not guarantee indexing.",
       "indexnowPushBusy": "Pushing…",
       "indexnowPushDone": "Submitted {urls} page(s) in {batches} batch(es), all accepted",
       "indexnowPushPartial": "{failed} of {batches} batch(es) failed (HTTP {status})",
-      "indexnowPushNetworkFail": "{failed} of {batches} batch(es) failed (network or timeout)"
+      "indexnowPushNetworkFail": "{failed} of {batches} batch(es) failed (network or timeout)",
+      "descToggle": "Show the description for {title}"
     },
     "seo": {
       "title": "SEO settings",
@@ -925,12 +943,13 @@
       "basic": "Site Basics",
       "register": "Registration & Verification",
       "mail": "Mail Service (SMTP)",
-      "oidc": "OIDC & Device Codes",
-      "security": "Security & Rate Limits",
-      "ygg": "Yggdrasil Service",
       "texture": "Profiles & Textures",
+      "security": "Security & Rate Limits",
+      "ygg": "Launcher Sign-in (Yggdrasil)",
+      "oidc": "OIDC Sign-in",
+      "serveraccess": "Server Access",
       "union": "Union Federation",
-      "serveraccess": "Server Access"
+      "indexnow": "Search Engines"
     },
     "accessTitle": "Access & Communication Logs",
     "accessHint": "Web/launcher logins, MC server Yggdrasil traffic, Union in/outbound — all recorded here (90-day retention).",
@@ -1563,136 +1582,180 @@
   },
   "settings": {
     "site_name": {
-      "desc": "Site name (header and page titles)"
+      "label": "Site name",
+      "desc": "The site name shown in the page header and browser titles."
     },
     "server_name": {
-      "desc": "Server name"
+      "label": "Server name",
+      "desc": "Display name of this Minecraft server shown to players."
     },
     "site_url": {
-      "desc": "Site address (absolute http(s) URL) — the shared base for page links, the sitemap, and texture/preview/avatar URLs; applies on restart. The OIDC issuer comes only from SKIN_OIDC_ISSUER / SKIN_BASE_URL, not from this field."
+      "label": "Site URL",
+      "desc": "Public address players use to reach this site (http/https); texture, preview and page links are built on it. OIDC sign-in reads SKIN_OIDC_ISSUER and SKIN_BASE_URL instead."
     },
     "announcement": {
-      "desc": "Site announcement (Markdown: headings, bold, links, lists; sanitized twice, hidden when empty)"
+      "label": "Announcement",
+      "desc": "Markdown notice on the home page (headings, bold, links, lists); sanitised before rendering, empty hides it."
     },
     "invite_required": {
-      "desc": "Require an invite code to register (applies immediately)"
+      "label": "Require invitation code",
+      "desc": "New registrations must use a valid invitation code; existing accounts are unaffected."
     },
     "require_verification": {
-      "desc": "Email verification gate (applies immediately): an address is required at signup, and once the grace window ends an unverified account is refused Minecraft join, the web user centre and the admin panel alike. Super admins are exempt, so a broken mail transport can still be repaired."
-    },
-    "indexnow_enabled": {
-      "desc": "IndexNow change ping (applies immediately): when on, publishing, deleting or flipping a texture's visibility submits its detail-page URL to Microsoft Bing for indexing (at most 10 per batch), and the /key.txt validation file is served. Off by default — turning it on hands site URLs to a search engine. A well-formed 8-128 character SKIN_INDEXNOW_KEY is required before anything is submitted. The settings panel also offers a one-click push of all current public pages."
+      "label": "Require email verification",
+      "desc": "Registration must supply an email; after the grace period unverified accounts are blocked from joining servers, the user centre and the admin panel. The super admin is exempt so broken mail cannot lock everyone out."
     },
     "email_verify_grace_days": {
-      "desc": "Email-verification grace period in days: for N days after signup an unverified account still passes, 0 = enforce at once (applies immediately)"
+      "label": "Verification grace period",
+      "desc": "Days after sign-up before verification becomes mandatory, 0 = immediately; default 0."
     },
     "regs_per_ip": {
-      "desc": "Maximum accounts per IP address (0 = unlimited, applies immediately)"
+      "label": "Accounts per IP",
+      "desc": "Maximum accounts registrable from one IP, default 3; 0 = unlimited."
     },
     "smtp_host": {
-      "desc": "SMTP server (empty = mail disabled; smtp_user or smtp_from must also be set as the sender, or mail counts as unconfigured; applies immediately)"
+      "label": "SMTP server",
+      "desc": "Outgoing mail server (e.g. smtp.qq.com); empty disables all email. Also set a sender (SMTP user or From address)."
     },
     "smtp_port": {
-      "desc": "SMTP port (465 = implicit TLS; any other port upgrades with STARTTLS when offered; default 465)"
+      "label": "SMTP port",
+      "desc": "Default 465 (implicit TLS); other ports upgrade via STARTTLS automatically."
     },
     "smtp_user": {
-      "desc": "SMTP username (most providers expect the full email address)"
+      "label": "SMTP user",
+      "desc": "Account name for the mail server; most providers want the full email address."
     },
     "smtp_pass": {
-      "desc": "SMTP password or app token (QQ and 163 want an app token, not the login password); never echoed back, and empty keeps the stored value"
+      "label": "SMTP password / app code",
+      "desc": "Provider-issued app password or authorisation code (QQ/163 is not the login password); never echoed back, empty keeps the current value."
     },
     "smtp_from": {
-      "desc": "Sender address (empty = use smtp_user; accepts the Name <a{'@'}b.c> form)"
-    },
-    "oidc_device_lifetime": {
-      "desc": "Device code lifetime in seconds (default 600), applies immediately"
-    },
-    "oidc_device_poll_secs": {
-      "desc": "Launcher poll interval in seconds (default 5), applies immediately"
-    },
-    "rate_limit_auth": {
-      "desc": "Auth-endpoint requests per IP per 10 minutes (0 = off; applies on restart)"
-    },
-    "login_fail_limit": {
-      "desc": "Consecutive failures that lock an account (0 = off; applies on restart)"
-    },
-    "cdn_enabled": {
-      "desc": "CDN mode: read the real client IP from the header order below. Enable only when Nginx or your CDN overwrites those headers (applies immediately)"
-    },
-    "cdn_headers": {
-      "desc": "Real-client-IP headers, tried in order, comma-separated (default CF-Connecting-IP, True-Client-IP, Ali-CDN-Real-IP, X-Real-IP, X-Forwarded-For)"
-    },
-    "access_detail_retention_days": {
-      "desc": "Days the diagnostic window keeps access-log detail rows (default 90); the sweeper deletes older access_log_details rows (applies immediately)"
-    },
-    "skin_domains": {
-      "desc": "Skin domains (CSV) allowed as texture sources in yggdrasil metadata"
-    },
-    "ygg_token_expire_1": {
-      "desc": "yggdrasil soft token window in seconds (default 259200 = 3 days): how long validate/join accepts a token; after it, refresh still works"
-    },
-    "ygg_token_expire_2": {
-      "desc": "yggdrasil hard token window in seconds (default 604800 = 7 days): how long refresh is accepted; after it the launcher must log in again"
-    },
-    "ygg_tokens_limit": {
-      "desc": "yggdrasil tokens per user (default 10, 0 = unlimited): over the limit the oldest are invalidated and audited"
-    },
-    "ygg_search_profile_max": {
-      "desc": "Profiles per batch lookup (default 5, 1-100)"
-    },
-    "ygg_rate_limit": {
-      "desc": "Minimum interval in milliseconds between authentications of the same name (default 1000, 0 = off)"
-    },
-    "ygg_mojang_fallback": {
-      "desc": "Mojang fallback: query the official service when profile/hasJoined misses locally (on by default, applies immediately)"
+      "label": "Sender address",
+      "desc": "From address recipients see; empty falls back to the SMTP user. A display name may precede the address."
     },
     "max_upload_file_size": {
-      "desc": "Texture upload size cap in KB (never above the server’s hard limit; applies immediately)"
+      "label": "Upload size limit",
+      "desc": "Maximum texture file size per upload in KB, default 1024; capped by the server hard limit."
     },
     "player_name_rule": {
-      "desc": "Player-name rule: official / cjk / utf8 / custom (guards new writes only, applies immediately)"
+      "label": "Profile name rule",
+      "desc": "official: letters, digits, underscore; cjk: Chinese allowed; utf8: any script; custom: use the regexp below. New names only."
     },
     "custom_player_name_regexp": {
-      "desc": "Custom player-name regexp (used when the rule is custom)"
+      "label": "Custom name regexp",
+      "desc": "Used when the name rule is custom; empty means no extra restriction."
     },
     "player_name_length_min": {
-      "desc": "Minimum player-name length in characters"
+      "label": "Min name length",
+      "desc": "Lower bound in characters for new profile names, default 3."
     },
     "player_name_length_max": {
-      "desc": "Maximum player-name length in characters"
+      "label": "Max name length",
+      "desc": "Upper bound in characters for new profile names, default 16."
     },
     "texture_name_regexp": {
-      "desc": "Texture-note naming regexp (empty = unlimited; guards uploads and renames alike)"
+      "label": "Texture name regexp",
+      "desc": "Every texture name must match this regexp (upload and rename); empty means no restriction."
     },
-    "union_enabled": {
-      "desc": "Module switch (hot toggle: off means every union route answers 404 and signing falls back to the local key)"
+    "rate_limit_auth": {
+      "label": "Auth rate limit",
+      "desc": "Requests per IP to sign-in endpoints in any 10 minutes, default 120; 0 = off."
+    },
+    "login_fail_limit": {
+      "label": "Lockout threshold",
+      "desc": "Consecutive sign-in failures before an account locks temporarily, default 5; 0 = off."
+    },
+    "cdn_enabled": {
+      "label": "Trust client-IP headers",
+      "desc": "Turn on when a CDN or reverse proxy fronts the site, otherwise rate limiting sees every player as one IP. Reads the headers below in order."
+    },
+    "cdn_headers": {
+      "label": "Client-IP headers",
+      "desc": "Comma-separated header names tried in order; only enable the switch above when your CDN or proxy overwrites them."
+    },
+    "access_detail_retention_days": {
+      "label": "Access-log retention",
+      "desc": "Days diagnostic access-log details are kept, default 90; expired rows are pruned automatically."
+    },
+    "skin_domains": {
+      "label": "Skin domains",
+      "desc": "Comma-separated domains allowed to serve textures from this site; written into the Yggdrasil metadata."
+    },
+    "ygg_token_expire_1": {
+      "label": "Sign-in token lifetime",
+      "desc": "Seconds a launcher token stays usable, default 259200 (3 days); launchers renew it silently after expiry."
+    },
+    "ygg_token_expire_2": {
+      "label": "Token renew deadline",
+      "desc": "Seconds before a token can no longer be renewed and the player signs in again, default 604800 (7 days)."
+    },
+    "ygg_tokens_limit": {
+      "label": "Tokens per player",
+      "desc": "Maximum stored sign-in tokens per player, default 10; the oldest is evicted, 0 = unlimited."
+    },
+    "ygg_search_profile_max": {
+      "label": "Batch profile limit",
+      "desc": "Maximum profiles returned by one lookup, default 5, range 1-100."
+    },
+    "ygg_rate_limit": {
+      "label": "Join verify interval",
+      "desc": "Minimum milliseconds between two verifications for the same player name, default 1000; 0 = off."
+    },
+    "ygg_mojang_fallback": {
+      "label": "Mojang fallback",
+      "desc": "Verify unknown players against Mojang when the local lookup misses; on by default. Disabling fails players this site has never seen."
+    },
+    "oidc_device_lifetime": {
+      "label": "Device code lifetime",
+      "desc": "Seconds a launcher device code stays valid, default 600 (10 minutes)."
+    },
+    "oidc_device_poll_secs": {
+      "label": "Device poll interval",
+      "desc": "Seconds between launcher checks for confirmation, default 5; larger saves requests, smaller confirms sooner."
     },
     "serveraccess_enabled": {
-      "desc": "Server access module switch (off by default; when enabled, only health and an empty server list are exposed)"
+      "label": "Open server-access portal",
+      "desc": "Lets server owners manage their server access, whitelist and bans under Servers; when off that page says so and existing data is kept."
+    },
+    "union_enabled": {
+      "label": "Enable Union alliance",
+      "desc": "Join the Union alliance to share accounts and skins with member sites; off disables every union endpoint."
     },
     "union_api_root": {
-      "desc": "Union hub API root (default https://skin.mualliance.ltd/api/union, applies immediately)"
+      "label": "Union hub API root",
+      "desc": "API base of the Union hub, default is the official alliance; point it at the partner hub to join theirs."
     },
     "union_member_key": {
-      "desc": "Union member key issued by the hub; never echoed back, empty keeps the stored value, applies immediately"
+      "label": "Union member key",
+      "desc": "Identity key issued by the hub; never echoed back, empty keeps the current value."
     },
     "union_enable_update": {
-      "desc": "Allow the hub to rotate the member key remotely (updatebackendkey; applies on restart)"
+      "label": "Allow hub key rotation",
+      "desc": "Let the hub rotate this site member key via the updatebackendkey endpoint."
     },
     "union_enable_oauth2": {
-      "desc": "Union OAuth2 federated login (applies on restart)"
+      "label": "Union OAuth2 sign-in",
+      "desc": "Allow signing in to this site with Union OAuth2."
     },
     "union_queryemail_mode": {
-      "desc": "Union email query mode: full / off (applies on restart)"
+      "label": "Union email lookup",
+      "desc": "full: query member emails from the hub; off: never."
     },
     "union_resolve_names": {
-      "desc": "Read each member site's name from its own discovery endpoint, in the background and through the guarded outbound client (the hub stores no names; off also hides names already read)"
+      "label": "Member site names",
+      "desc": "Show member sites by their own names instead of ids; off hides names already resolved."
     },
     "union_oauth2_sig_private_key": {
-      "desc": "Private key that signs Union OAuth2 user info (PEM; never echoed back, empty keeps the stored value, generated on first boot, applies on restart)"
+      "label": "Union signing key",
+      "desc": "Signs user-info payloads (PEM format); never echoed back, empty keeps the current value, generated on first start."
     },
     "union_oauth2_sig_public_key": {
-      "desc": "Public key that verifies Union OAuth2 user info (PEM; generated on first boot when empty, applies on restart)"
+      "label": "Union public key",
+      "desc": "Public verification key shared with peers (PEM format); generated on first start when empty."
+    },
+    "indexnow_enabled": {
+      "label": "Submit to search engines",
+      "desc": "Notifies Bing when textures are published, unpublished or deleted; off by default because it publishes site URLs. Needs a well-formed 8-128 character SKIN_INDEXNOW_KEY environment value. Use the button below to submit existing pages."
     }
   }
 }

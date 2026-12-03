@@ -82,7 +82,7 @@
       "admin_not_configured": "站点还没有配置发信账号，请先在设置里填好 SMTP",
       "not_configured": "站点未配置邮件服务，请联系管理员",
       "send_failed": "测试邮件没能发出去，请核对 SMTP 设置并查看服务日志",
-    "recipient_placeholder": "这个邮箱地址收不到信（例如 admin{'@'}localhost）。请先在个人资料里填一个真实邮箱。"
+      "recipient_placeholder": "这个邮箱地址收不到信（例如 admin{'@'}localhost）。请先在个人资料里填一个真实邮箱。"
     },
     "market": {
       "upstream_error": "市场暂时不可用，请稍后重试"
@@ -735,10 +735,27 @@
     "noEvents": "最近 24 小时没有进服事件",
     "loadMore": "加载更多",
     "noMore": "没有更多事件",
-    "statusMap": { "active": "已启用", "disabled": "已停用", "suspended": "平台已暂停", "deleting": "等待删除", "revoked": "已吊销" },
-    "roleMap": { "owner": "所有者", "admin": "管理员", "viewer": "只读成员" },
-    "sourceMode": { "url_secret": "URL secret", "header": "Bearer Header" },
-    "outcome": { "allow": "允许", "deny": "拒绝", "error": "错误" },
+    "statusMap": {
+      "active": "已启用",
+      "disabled": "已停用",
+      "suspended": "平台已暂停",
+      "deleting": "等待删除",
+      "revoked": "已吊销"
+    },
+    "roleMap": {
+      "owner": "所有者",
+      "admin": "管理员",
+      "viewer": "只读成员"
+    },
+    "sourceMode": {
+      "url_secret": "URL secret",
+      "header": "Bearer Header"
+    },
+    "outcome": {
+      "allow": "允许",
+      "deny": "拒绝",
+      "error": "错误"
+    },
     "reasonCode": {
       "allowed": "验证通过",
       "tenant_banned": "租户已暂停",
@@ -842,11 +859,12 @@
       "restartLater": "重启后生效",
       "applyNow": "立即生效",
       "indexnowPush": "立即推送现有公开页面",
-      "indexnowPushHint": "把首页、皮肤库列表和全部公开材质详情页（最多 5000 条）一次性提交给搜索引擎。仅在上方开关开启时可执行。",
+      "indexnowPushHint": "最多 5000 条，提交给搜索引擎；只是通知，不保证立即收录。",
       "indexnowPushBusy": "推送中…",
       "indexnowPushDone": "已提交 {urls} 个页面（{batches} 批全部被接受）",
       "indexnowPushPartial": "{batches} 批中有 {failed} 批失败（HTTP {status}）",
-      "indexnowPushNetworkFail": "{batches} 批中有 {failed} 批失败（网络或超时）"
+      "indexnowPushNetworkFail": "{batches} 批中有 {failed} 批失败（网络或超时）",
+      "descToggle": "查看「{title}」的说明"
     },
     "seo": {
       "title": "SEO 配置",
@@ -925,12 +943,13 @@
       "basic": "站点基础",
       "register": "注册与验证",
       "mail": "邮件服务（SMTP）",
-      "oidc": "OIDC 与设备码",
-      "security": "安全与限流",
-      "ygg": "Yggdrasil 服务",
       "texture": "角色与材质",
-      "union": "Union 联盟",
-      "serveraccess": "服务器接入"
+      "security": "安全与限流",
+      "ygg": "启动器登录服务（Yggdrasil）",
+      "oidc": "OIDC 授权登录",
+      "serveraccess": "服务器接入",
+      "union": "皮肤站联盟（Union）",
+      "indexnow": "搜索引擎收录"
     },
     "accessTitle": "访问与通信日志",
     "accessHint": "网页/启动器登录、MC 服务器 Yggdrasil 通信、Union 联盟出入站均记录于此（保留 90 天）。",
@@ -1563,136 +1582,180 @@
   },
   "settings": {
     "site_name": {
-      "desc": "站点名称（页头/标题）"
+      "label": "站点名称",
+      "desc": "显示在页面页头与浏览器标题里的站点名。"
     },
     "server_name": {
-      "desc": "服务器名称"
+      "label": "服务器名称",
+      "desc": "展示给玩家的服务器名称。"
     },
     "site_url": {
-      "desc": "站点地址（http(s) 绝对地址；页面链接、sitemap 与纹理/预览/头像 URL 的共同基址，重启后一起生效。OIDC issuer 只认 SKIN_OIDC_ISSUER/SKIN_BASE_URL，不由此项决定）"
+      "label": "站点地址",
+      "desc": "玩家访问本站的公网地址（http/https 开头）；材质、预览与页面链接都以它为前缀。OIDC 登录地址不读此项，由 SKIN_OIDC_ISSUER 与 SKIN_BASE_URL 决定。"
     },
     "announcement": {
-      "desc": "站点公告（Markdown，支持标题/粗体/链接/列表；双层消毒渲染，留空隐藏）"
+      "label": "站点公告",
+      "desc": "首页顶部的公告，支持 Markdown（标题、粗体、链接、列表）；内容消毒后显示，留空则隐藏。"
     },
     "invite_required": {
-      "desc": "注册强制邀请码（立即生效）"
+      "label": "注册需要邀请码",
+      "desc": "开启后新用户必须使用有效邀请码才能注册；已有账号不受影响。"
     },
     "require_verification": {
-      "desc": "邮箱验证门（立即生效）：注册必须填邮箱，宽限期一过，未点验证链接的账号会被同时挡在 Minecraft 进服、网页用户中心与管理面板之外（超管不受限，以免发信坏了没人能修）"
-    },
-    "indexnow_enabled": {
-      "desc": "IndexNow 收录通知（立即生效）：开启后，材质发布/删除/改公开性会把详情页 URL 提交给微软 Bing 收录（每批不超过 10 条），并对外提供 /密钥.txt 校验文件。默认关闭——开启等于把站点 URL 交给搜索引擎；需在环境变量 SKIN_INDEXNOW_KEY 配好 8-128 位密钥后才会真正生效。面板另提供「立即推送现有公开页面」按钮，可一次性通知全部存量页面。"
+      "label": "注册须验证邮箱",
+      "desc": "注册时必须填写邮箱；宽限期过后仍未验证的账号会被挡在进服、用户中心与管理面板之外。站长账号豁免，避免发信故障时无人能修。"
     },
     "email_verify_grace_days": {
-      "desc": "邮箱验证宽限期（天；注册后 N 天内即使未验证也放行，0=立即执行门禁；立即生效）"
+      "label": "邮箱验证宽限期",
+      "desc": "注册后多少天内未验证仍可正常使用，单位天，默认 0（立即执行门禁）。"
     },
     "regs_per_ip": {
-      "desc": "每 IP 可注册账号数上限（0=不限制，立即生效）"
+      "label": "每 IP 注册上限",
+      "desc": "同一 IP 最多能注册的账号数，默认 3，0 表示不限制。"
     },
     "smtp_host": {
-      "desc": "SMTP 服务器地址（留空=关闭邮件功能；须同时配 smtp_user 或 smtp_from 作为发件人，否则视为未配置；立即生效）"
+      "label": "邮件服务器地址",
+      "desc": "发信服务器地址（如 smtp.qq.com）；留空则关闭所有邮件功能。需同时配置发件人（邮箱账号或发件人地址）。"
     },
     "smtp_port": {
-      "desc": "SMTP 端口（465=隐式 TLS 直连；其它端口自动 STARTTLS 升级；默认 465）"
+      "label": "邮件服务器端口",
+      "desc": "默认 465（SSL 直连）；其它端口会自动尝试 STARTTLS 加密。"
     },
     "smtp_user": {
-      "desc": "SMTP 用户名（多数服务商填完整邮箱地址）"
+      "label": "邮箱账号",
+      "desc": "登录发信服务器的账号，多数服务商要求填完整邮箱地址。"
     },
     "smtp_pass": {
-      "desc": "SMTP 密码/授权码（QQ/163 等填授权码，不是登录密码；不回显，留空=保持原值）"
+      "label": "邮箱密码 / 授权码",
+      "desc": "邮箱服务商提供的授权码（QQ/163 等不是登录密码）；不回显，留空表示保持原值。"
     },
     "smtp_from": {
-      "desc": "发件人（留空=用 smtp_user；可写 Name <a{'@'}b.c> 形式）"
-    },
-    "oidc_device_lifetime": {
-      "desc": "设备码有效期（秒，默认 600），立即生效"
-    },
-    "oidc_device_poll_secs": {
-      "desc": "启动器轮询设备码的间隔（秒，默认 5），立即生效"
-    },
-    "rate_limit_auth": {
-      "desc": "认证端点每 IP 每 10 分钟请求数上限（0=关闭；重启后生效）"
-    },
-    "login_fail_limit": {
-      "desc": "同账号连续失败锁定阈值（0=关闭；重启后生效）"
-    },
-    "cdn_enabled": {
-      "desc": "CDN 加速开关（启用后按下方头顺序解析真实客户端 IP；仅当 Nginx/CDN 会覆盖这些头时开启，立即生效）"
-    },
-    "cdn_headers": {
-      "desc": "CDN 真实 IP 头（按顺序匹配，逗号分隔；默认 CF-Connecting-IP,True-Client-IP,Ali-CDN-Real-IP,X-Real-IP,X-Forwarded-For）"
-    },
-    "access_detail_retention_days": {
-      "desc": "访问日志诊断明细保留天数（默认 90；清扫器据此删除过期的 access_log_details 行；立即生效）"
-    },
-    "skin_domains": {
-      "desc": "皮肤域名（CSV，ygg metadata 皮肤来源）"
-    },
-    "ygg_token_expire_1": {
-      "desc": "ygg 令牌软窗口（秒，默认 259200=3 天）：validate/join 有效期，过后可 refresh 换新"
-    },
-    "ygg_token_expire_2": {
-      "desc": "ygg 令牌硬窗口（秒，默认 604800=7 天）：refresh 有效期，过后须重新登录"
-    },
-    "ygg_tokens_limit": {
-      "desc": "每用户 ygg 令牌数上限（默认 10，0=不限）：超限淘汰最旧令牌并留审计"
-    },
-    "ygg_search_profile_max": {
-      "desc": "批量查角色单次上限（默认 5，1-100）"
-    },
-    "ygg_rate_limit": {
-      "desc": "同名认证最小间隔（毫秒，默认 1000，0=关闭）"
-    },
-    "ygg_mojang_fallback": {
-      "desc": "Mojang 官方兜底（profile/hasJoined 本地未命中时向官方查询；默认开，立即生效）"
+      "label": "发件人地址",
+      "desc": "显示给收件人的发件人；留空则使用邮箱账号；可写成「名字 加 邮箱地址」的形式。"
     },
     "max_upload_file_size": {
-      "desc": "材质上传大小上限（KB，不超过服务端硬顶，立即生效）"
+      "label": "材质大小上限",
+      "desc": "单次上传的材质文件最大体积，单位 KB，默认 1024；不能超过服务端硬顶。"
     },
     "player_name_rule": {
-      "desc": "角色名规则：official/cjk/utf8/custom（仅拦新写入，立即生效）"
+      "label": "角色命名规则",
+      "desc": "official=仅英文数字下划线；cjk=允许中文；utf8=任意文字；custom=使用下方自定义正则。仅影响新建的角色名。"
     },
     "custom_player_name_regexp": {
-      "desc": "自定义角色名正则（player_name_rule=custom 时生效）"
+      "label": "自定义角色名正则",
+      "desc": "命名规则选 custom 时使用；留空表示不额外限制。"
     },
     "player_name_length_min": {
-      "desc": "角色名最小长度（字符）"
+      "label": "角色名最短长度",
+      "desc": "新建角色名的字符数下限，默认 3。"
     },
     "player_name_length_max": {
-      "desc": "角色名最大长度（字符）"
+      "label": "角色名最长长度",
+      "desc": "新建角色名的字符数上限，默认 16。"
     },
     "texture_name_regexp": {
-      "desc": "材质备注命名正则（空=不限制，上传与改名同受此规则）"
+      "label": "材质命名正则",
+      "desc": "材质名称必须匹配的正则；上传与改名都受此限制，留空表示不限制。"
     },
-    "union_enabled": {
-      "desc": "模块总开关（热切换：关=全路由 404、签名回本地密钥）"
+    "rate_limit_auth": {
+      "label": "登录接口限流",
+      "desc": "同一 IP 每 10 分钟最多请求登录相关接口的次数，默认 120；0 表示关闭。"
+    },
+    "login_fail_limit": {
+      "label": "登录失败锁定阈值",
+      "desc": "同一账号连续登录失败多少次后临时锁定，默认 5；0 表示关闭。"
+    },
+    "cdn_enabled": {
+      "label": "识别真实客户端 IP",
+      "desc": "站点前面有 CDN 或反向代理时开启；否则限流会把所有玩家当成同一个 IP。开启后按下方顺序读取请求头。"
+    },
+    "cdn_headers": {
+      "label": "真实 IP 请求头",
+      "desc": "按先后顺序尝试的请求头列表，逗号分隔；仅当 CDN/反代会覆盖这些头时才开启上方的开关。"
+    },
+    "access_detail_retention_days": {
+      "label": "访问日志保留天数",
+      "desc": "访问日志诊断明细的保留时长，单位天，默认 90；到期由后台任务自动清理。"
+    },
+    "skin_domains": {
+      "label": "皮肤域名列表",
+      "desc": "允许多个域名使用本站皮肤，逗号分隔；会写进 Yggdrasil 元数据。"
+    },
+    "ygg_token_expire_1": {
+      "label": "登录令牌有效期",
+      "desc": "启动器令牌多少秒内可用于进服与校验，默认 259200（3 天）；过期后启动器会自动续期，玩家无感。"
+    },
+    "ygg_token_expire_2": {
+      "label": "令牌续期截止线",
+      "desc": "令牌最迟多少秒后必须重新登录一次，默认 604800（7 天）。"
+    },
+    "ygg_tokens_limit": {
+      "label": "每人令牌数量上限",
+      "desc": "每个玩家最多保留的登录令牌数，默认 10；超限会淘汰最旧的令牌，0 表示不限制。"
+    },
+    "ygg_search_profile_max": {
+      "label": "批量查角色上限",
+      "desc": "一次请求最多返回多少个角色档案，默认 5，范围 1-100。"
+    },
+    "ygg_rate_limit": {
+      "label": "同名验证最小间隔",
+      "desc": "同一角色名两次验证之间的最小间隔，单位毫秒，默认 1000；0 表示关闭。"
+    },
+    "ygg_mojang_fallback": {
+      "label": "正版玩家官方兜底",
+      "desc": "本地查不到玩家时是否向 Mojang 官方验证；默认开启。关闭后本站从未见过的玩家会验证失败。"
+    },
+    "oidc_device_lifetime": {
+      "label": "设备码有效期",
+      "desc": "启动器设备码登录的有效期，单位秒，默认 600（10 分钟）。"
+    },
+    "oidc_device_poll_secs": {
+      "label": "设备码轮询间隔",
+      "desc": "启动器查询「是否已确认登录」的间隔，单位秒，默认 5；调大省请求，调小确认更快。"
     },
     "serveraccess_enabled": {
-      "desc": "服务器接入模块开关（默认关；热切换后仅开放健康检查与空服务器列表）"
+      "label": "开放服务器接入门户",
+      "desc": "让服主在「服务器」页面管理自己服务器的接入、白名单与封禁；关闭时该页显示未开放，已有数据保留。"
+    },
+    "union_enabled": {
+      "label": "启用皮肤站联盟",
+      "desc": "加入 Union 联盟，与其他成员站互通账号与皮肤；关闭时联盟相关接口全部不可用。"
     },
     "union_api_root": {
-      "desc": "Union hub API 根（默认 https://skin.mualliance.ltd/api/union，立即生效）"
+      "label": "联盟中心地址",
+      "desc": "Union hub 的 API 根地址，默认官方联盟；加入其它联盟时改成对方提供的地址。"
     },
     "union_member_key": {
-      "desc": "Union 成员密钥（联盟下发；不回显，留空=保持原值，立即生效）"
+      "label": "联盟成员密钥",
+      "desc": "联盟中心下发给本站的身份密钥；不回显，留空表示保持原值。"
     },
     "union_enable_update": {
-      "desc": "允许 hub 远程轮换成员密钥（updatebackendkey，重启后生效）"
+      "label": "允许联盟远程换密钥",
+      "desc": "允许联盟中心通过 updatebackendkey 接口轮换本站的成员密钥。"
     },
     "union_enable_oauth2": {
-      "desc": "Union OAuth2 联合登录（重启后生效）"
+      "label": "启用联盟联合登录",
+      "desc": "允许使用联盟 OAuth2 登录本站。"
     },
     "union_queryemail_mode": {
-      "desc": "Union 查询邮箱模式：full/off（重启后生效）"
+      "label": "联盟邮箱查询模式",
+      "desc": "full=向联盟查询成员邮箱；off=不查询。"
     },
     "union_resolve_names": {
-      "desc": "向各成员站自己的发现接口读取站名，后台进行且只走受控出站（hub 不存站名；关掉后已读到的名字也不再显示）"
+      "label": "显示成员站名称",
+      "desc": "向各成员站查询并显示其站点名称；关闭后只显示成员站编号。"
     },
     "union_oauth2_sig_private_key": {
-      "desc": "Union OAuth2 用户信息签名私钥（PEM；不回显，留空=保持原值，首启自动生成，重启后生效）"
+      "label": "联合登录签名私钥",
+      "desc": "用于给用户信息签名（PEM 格式）；不回显，留空表示保持原值；首次启动自动生成。"
     },
     "union_oauth2_sig_public_key": {
-      "desc": "Union OAuth2 用户信息签名公钥（PEM；留空首启自动生成，重启后生效）"
+      "label": "联合登录签名公钥",
+      "desc": "对外公开的验签公钥（PEM 格式）；留空时首次启动自动生成。"
+    },
+    "indexnow_enabled": {
+      "label": "把站点提交给搜索引擎",
+      "desc": "材质发布、下架或删除时通知 Bing 收录或撤下对应页面；默认关闭——开启等于对外公布站点 URL，需要先在环境变量 SKIN_INDEXNOW_KEY 配好 8-128 位密钥。存量页面可用下方按钮一次性补推。"
     }
   }
 }
