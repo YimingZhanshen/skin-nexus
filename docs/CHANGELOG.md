@@ -20,6 +20,10 @@ description: "SkinNexus 变更日志：按日期倒序的迭代历史，只记�
 - **同日二轮（边缘缓存）**：`/sitemap.xml`、`/robots.txt` 此前无缓存头，CF 每次爬虫请求都回源、
   sitemap 还要现查库重建；现补 `max-age` 与 `stale-while-revalidate=86400`，`/llms.txt` 同步加 SWR，
   IndexNow 校验文件缓存 1 天。新增 `cache_headers_test.go` 钉住 robots/llms 行为与 sitemap 源码头。
+- **同日三轮（管理面板设置分组）**：Union 总开关在 Union 关闭时不再被挪进「安全与限流」——行文案
+  去掉「Union 联盟」前缀后它一度成了无上下文的「模块总开关」；现在始终留在「Union 联盟」分组下。
+  服务器接入开关从 Union 分组独立为「服务器接入」分组（后端 group 标记改 `serveraccess`，前端补
+  分组顺序与中英文标题），不再出现「Union 联盟」标题下只挂服务器接入开关的错位。
 
 ## 2026-11-26 · 服务器接入安全与体验修复
 

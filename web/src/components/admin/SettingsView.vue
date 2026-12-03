@@ -40,17 +40,18 @@ const textKeys = new Set([
 // Panel section grouping: the backend tags every whitelist key with a
 // `group`; this list is the display order (unknown ids fall to the end,
 // keeping the API forward-compatible).
-const GROUP_ORDER = ['basic', 'register', 'mail', 'security', 'oidc', 'ygg', 'texture', 'union']
+const GROUP_ORDER = ['basic', 'register', 'mail', 'security', 'oidc', 'ygg', 'texture', 'union', 'serveraccess']
 const unionOn = computed(() => String(settings.value.find((s) => s.key === 'union_enabled')?.value || '0') === '1')
-// When Union is off, hide its configuration pages; keep the enable switch
-// under Security so it can be turned back on.
+// When Union is off, hide its configuration pages but keep the master switch
+// under its own heading so it reads as "Union 联盟 → 模块总开关", not an
+// orphaned row in an unrelated section.
 const visibleSettings = computed(() => settings.value.filter((s) =>
   unionOn.value || s.key === 'union_enabled' || !s.key.startsWith('union_')
 ))
 const groupedSettings = computed(() => {
   const buckets = new Map()
   for (const s of visibleSettings.value) {
-    const g = s.key === 'union_enabled' && !unionOn.value ? 'security' : (s.group || 'other')
+    const g = s.group || 'other'
     if (!buckets.has(g)) buckets.set(g, [])
     buckets.get(g).push(s)
   }

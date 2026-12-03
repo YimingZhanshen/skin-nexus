@@ -98,9 +98,9 @@ var settingsWhitelist = []settingSpec{
 	{"union_resolve_names", false, "union", false},
 	{"union_oauth2_sig_private_key", true, "union", true},
 	{"union_oauth2_sig_public_key", true, "union", false},
-	// Optional server-access module shares the existing optional-module section;
-	// S1 has no frontend portal, only this hot module switch.
-	{"serveraccess_enabled", false, "union", false},
+	// Optional server-access module gets its own section (id matches its admin
+	// nav entry); this hot switch is the only knob it contributes to 站点设置.
+	{"serveraccess_enabled", false, "serveraccess", false},
 }
 
 func (b *Backend) settingValue(ctx context.Context, key, def string) string {

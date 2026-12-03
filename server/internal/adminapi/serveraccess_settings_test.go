@@ -20,8 +20,8 @@ func TestServerAccessSettingIsHotBoolean(t *testing.T) {
 	if spec == nil {
 		t.Fatal("serveraccess_enabled is not whitelisted")
 	}
-	if spec.restart || spec.secret || spec.group != "union" {
-		t.Fatalf("serveraccess_enabled metadata = %+v, want hot non-secret optional-module setting", spec)
+	if spec.restart || spec.secret || spec.group != "serveraccess" {
+		t.Fatalf("serveraccess_enabled metadata = %+v, want hot non-secret setting in its own panel section", spec)
 	}
 
 	b := newDiagBackend(t)

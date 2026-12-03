@@ -919,7 +919,8 @@
       "security": "安全与限流",
       "ygg": "Yggdrasil 服务",
       "texture": "角色与材质",
-      "union": "Union 联盟"
+      "union": "Union 联盟",
+      "serveraccess": "服务器接入"
     },
     "accessTitle": "访问与通信日志",
     "accessHint": "网页/启动器登录、MC 服务器 Yggdrasil 通信、Union 联盟出入站均记录于此（保留 90 天）。",

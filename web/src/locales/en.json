@@ -919,7 +919,8 @@
       "security": "Security & Rate Limits",
       "ygg": "Yggdrasil Service",
       "texture": "Profiles & Textures",
-      "union": "Union Federation"
+      "union": "Union Federation",
+      "serveraccess": "Server Access"
     },
     "accessTitle": "Access & Communication Logs",
     "accessHint": "Web/launcher logins, MC server Yggdrasil traffic, Union in/outbound — all recorded here (90-day retention).",
