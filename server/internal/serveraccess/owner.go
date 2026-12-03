@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
-	"database/sql"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
@@ -331,14 +330,14 @@ func (c *control) addBan(w http.ResponseWriter, r *http.Request) {
 		writeSAError(w, http.StatusBadRequest, i18n.MsgServerAccessInvalid, "A positive uid is required")
 		return
 	}
-	var expires sql.NullTime
+	var expires store.NullTime
 	if body.ExpiresAt != "" {
 		at, err := time.Parse(time.RFC3339, body.ExpiresAt)
 		if err != nil || !at.After(c.now()) {
 			writeSAError(w, http.StatusBadRequest, i18n.MsgServerAccessInvalid, "Ban expiry must be a future RFC3339 time")
 			return
 		}
-		expires = sql.NullTime{Time: at.UTC(), Valid: true}
+		expires = store.NullTimeOf(at.UTC())
 	}
 	id, ok := saID(r, "id")
 	if !ok {

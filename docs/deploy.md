@@ -261,6 +261,8 @@ app 进程能看到哪些变量，取决于 compose 文件里 `environment:` 段
 | `SKIN_OIDC_SIGN_KEY` | 可选 | `<data>/oidc-key.pem` / `/data/oidc-key.pem` | OIDC JWT 签名私钥，**需备份** |
 | `SKIN_OIDC_SHARED_CLIENT_ID` | 可选 | `2` | 站内共享 OAuth client id，一般不动 |
 
+> 升级提示：本版本对 access token 启用了 audience 校验。升级前签发的 access token 会失效，启动器用 refresh token 换新即可（refresh token 是不透明库表记录，不受影响）；用户无需重新登录。
+
 **MUA Union 联盟模块**（真源在「管理 → 站点设置」；env 仅作首次初始值 / 面板为空时回退）
 
 | 变量 | 必填性 | 默认（源码 / 镜像内） | 说明 |

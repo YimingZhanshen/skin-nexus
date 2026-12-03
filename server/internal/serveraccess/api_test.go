@@ -262,7 +262,7 @@ func TestServerAccessAPICrossTenantEveryFamilyReturns404(t *testing.T) {
 	if err := f.st.AddSAServerWhitelist(context.Background(), f.otherTenant, f.otherServer, f.owner, "x", f.outsider); err != nil {
 		t.Fatal(err)
 	}
-	if err := f.st.AddSAServerBan(context.Background(), f.otherTenant, f.otherServer, f.owner, "x", sql.NullTime{}, f.outsider); err != nil {
+	if err := f.st.AddSAServerBan(context.Background(), f.otherTenant, f.otherServer, f.owner, "x", store.NullTime{}, f.outsider); err != nil {
 		t.Fatal(err)
 	}
 	base := fmt.Sprintf("/api/serveraccess/v1/servers/%d", f.otherServer)
@@ -561,7 +561,7 @@ func TestServerAccessAPIPaginationOverflowUsesParseFailureDefaults(t *testing.T)
 	if err := f.st.AddSAServerWhitelist(ctx, f.tenant, f.server, f.viewer, "overflow", f.owner); err != nil {
 		t.Fatal(err)
 	}
-	if err := f.st.AddSAServerBan(ctx, f.tenant, f.server, f.admin, "overflow", sql.NullTime{}, f.owner); err != nil {
+	if err := f.st.AddSAServerBan(ctx, f.tenant, f.server, f.admin, "overflow", store.NullTime{}, f.owner); err != nil {
 		t.Fatal(err)
 	}
 
@@ -840,7 +840,7 @@ func TestServerAccessAPIPlatformServersExposeCurrentPolicyAndCredentialSummaries
 	expires := f.now.Add(48 * time.Hour)
 	revokedID, err := f.st.CreateSAServerCredential(context.Background(), f.tenant, f.server, store.SACredential{
 		Mode: "url_secret", SecretHash: revokedHash, Scopes: `["verify:join"]`, Status: "revoked",
-		ExpiresAt: sql.NullTime{Time: expires, Valid: true},
+		ExpiresAt: store.NullTimeOf(expires),
 	})
 	if err != nil {
 		t.Fatal(err)

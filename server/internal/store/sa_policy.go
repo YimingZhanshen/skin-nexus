@@ -244,7 +244,7 @@ func (m *Mysql) RemoveSAServerWhitelist(ctx context.Context, tenantID, serverID,
 	return saAffected(res, err)
 }
 
-func (m *Mysql) AddSAServerBan(ctx context.Context, tenantID, serverID, uid int64, reason string, expiresAt sql.NullTime, createdBy int64) error {
+func (m *Mysql) AddSAServerBan(ctx context.Context, tenantID, serverID, uid int64, reason string, expiresAt NullTime, createdBy int64) error {
 	res, err := m.db.ExecContext(ctx,
 		`INSERT INTO sa_server_bans (server_id,uid,reason,expires_at,created_by,created_at)
 		 SELECT ?,?,?,?,?,? FROM sa_servers WHERE id=? AND tenant_id=?`,

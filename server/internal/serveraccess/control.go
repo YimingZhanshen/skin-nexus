@@ -37,7 +37,10 @@ func (s *Stack) controlHandler() http.Handler {
 	mux.HandleFunc("GET /api/serveraccess/v1/health", func(w http.ResponseWriter, _ *http.Request) {
 		writeSAJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 	})
-	mux.Handle("GET /api/serveraccess/v1/tenants/me", c.owner(http.HandlerFunc(c.tenantMe)))
+	// /me stays readable through the deletion grace period: the portal needs
+	// the tenant row (status + due date) to render the lifecycle panel that
+	// carries the export and deletion-request actions.
+	mux.Handle("GET /api/serveraccess/v1/tenants/me", c.ownerLifecycle(http.HandlerFunc(c.tenantMe)))
 	mux.Handle("GET /api/serveraccess/v1/tenants/me/export", c.ownerLifecycle(http.HandlerFunc(c.tenantExport), "admin", "owner"))
 	mux.Handle("POST /api/serveraccess/v1/tenants/me/delete-request", c.ownerLifecycle(http.HandlerFunc(c.tenantDeleteRequest), "owner"))
 	mux.Handle("GET /api/serveraccess/v1/tenants/me/members", c.owner(http.HandlerFunc(c.members)))

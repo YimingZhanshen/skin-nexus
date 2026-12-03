@@ -42,14 +42,21 @@ func Parse(s string) (Version, error) {
 	if m == nil {
 		return Version{}, fmt.Errorf("invalid version %q", s)
 	}
-	segment := func(p string) int {
+	var segments [3]int
+	for i, p := range []string{m[1], m[2], m[3]} {
 		if p == "" {
-			return 0
+			continue
 		}
-		n, _ := strconv.Atoi(p) // the regex proved every byte is a digit
-		return n
+		// The regex proves digits, but not that they fit an int: an oversized
+		// segment must be an error, not a saturated MaxInt that compares equal
+		// to every other oversized version.
+		n, err := strconv.Atoi(p)
+		if err != nil {
+			return Version{}, fmt.Errorf("invalid version %q", s)
+		}
+		segments[i] = n
 	}
-	return Version{segment(m[1]), segment(m[2]), segment(m[3])}, nil
+	return Version{segments[0], segments[1], segments[2]}, nil
 }
 
 // Compare orders numerically, segment by segment: 2.0.0 sorts before

@@ -7,7 +7,6 @@ import (
 	"crypto/sha1"
 	"crypto/sha256"
 	"crypto/x509"
-	"database/sql"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
@@ -69,7 +68,7 @@ func (f *verifyFixture) credential(t *testing.T, mode string) int64 {
 	sum := sha256.Sum256([]byte(f.secret))
 	id, err := f.st.CreateSAServerCredential(context.Background(), f.tenant, f.server, store.SACredential{
 		Mode: mode, SecretHash: hex.EncodeToString(sum[:]), Scopes: `["verify:join"]`, Status: "active",
-		ExpiresAt: sql.NullTime{Time: f.now.Add(time.Hour), Valid: true},
+		ExpiresAt: store.NullTimeOf(f.now.Add(time.Hour)),
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -133,7 +132,7 @@ func TestServerAccessURLSecretServesAuthlibMetadata(t *testing.T) {
 	sum := sha256.Sum256([]byte(headerSecret))
 	if _, err := f.st.CreateSAServerCredential(context.Background(), f.tenant, f.server, store.SACredential{
 		Mode: "header", SecretHash: hex.EncodeToString(sum[:]), Scopes: `["verify:join"]`, Status: "active",
-		ExpiresAt: sql.NullTime{Time: f.now.Add(time.Hour), Valid: true},
+		ExpiresAt: store.NullTimeOf(f.now.Add(time.Hour)),
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -198,7 +197,7 @@ func TestServerAccessPlatformBanPrecedesTenantBanAndWhitelist(t *testing.T) {
 	if err := f.st.UpdateSAServerOwnerPolicy(context.Background(), f.tenant, f.server, &enabled, nil); err != nil {
 		t.Fatal(err)
 	}
-	if err := f.st.AddSAServerBan(context.Background(), f.tenant, f.server, f.owner, "tenant", sql.NullTime{}, f.owner); err != nil {
+	if err := f.st.AddSAServerBan(context.Background(), f.tenant, f.server, f.owner, "tenant", store.NullTime{}, f.owner); err != nil {
 		t.Fatal(err)
 	}
 	if err := f.st.SetUserPermission(context.Background(), f.owner, -1); err != nil {
@@ -231,7 +230,7 @@ func TestServerAccessTenantBanAndKnownWhitelistDenyPrecedeFallback(t *testing.T)
 				t.Fatal(err)
 			}
 			if tc.ban {
-				if err := f.st.AddSAServerBan(context.Background(), f.tenant, f.server, f.owner, "tenant", sql.NullTime{}, f.owner); err != nil {
+				if err := f.st.AddSAServerBan(context.Background(), f.tenant, f.server, f.owner, "tenant", store.NullTime{}, f.owner); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -712,7 +711,7 @@ func TestServerAccessInvalidExpiredRevokedAndRotatedCredentialsReturn404(t *test
 				}
 			case "rotated-expired":
 				sum := sha256.Sum256([]byte("replacement-only-secret-0123456789abcdef"))
-				fresh := store.SACredential{Mode: "url_secret", SecretHash: hex.EncodeToString(sum[:]), Scopes: `["verify:join"]`, Status: "active", ExpiresAt: sql.NullTime{Time: f.now.Add(48 * time.Hour), Valid: true}}
+				fresh := store.SACredential{Mode: "url_secret", SecretHash: hex.EncodeToString(sum[:]), Scopes: `["verify:join"]`, Status: "active", ExpiresAt: store.NullTimeOf(f.now.Add(48 * time.Hour))}
 				if _, err := f.st.RotateSAServerCredential(context.Background(), f.tenant, f.server, id, fresh, 24*time.Hour, f.now); err != nil {
 					t.Fatal(err)
 				}

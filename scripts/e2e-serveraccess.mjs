@@ -779,7 +779,9 @@ try {
   r = await admin.request('/api/serveraccess/v1/tenants/me/delete-request', { method: 'POST', body: { confirmation: `${tenantA.name} ` } })
   expectStatus(r, 400, 'delete-request replay requires exact name', 'serveraccess.invalid')
   r = await admin.request('/api/serveraccess/v1/tenants/me')
-  expectStatus(r, 403, 'deleting tenant owner membership read', 'serveraccess.forbidden')
+  expectStatus(r, 200, 'deleting tenant owner reads the row that renders the lifecycle panel')
+  assert(r.json.tenant.status === 'deleting' && r.json.tenant.deletionDueAt === deletionDueAt,
+    `deleting tenant lifecycle read: ${r.text}`)
   r = await admin.request('/api/serveraccess/v1/servers')
   expectStatus(r, 403, 'deleting tenant owner server list', 'serveraccess.forbidden')
   r = await fetchE2E(`${base}/v/${secretA}/`)

@@ -354,6 +354,9 @@ async function doEmailVerify() {
   try {
     await api.confirmEmailVerification(verifyToken.value)
     verifyState.value = 'done'
+    // The gate reads user.verifyRequired from the last /me. Without this the
+    // "done" card's button leads back into the pending block it just cleared.
+    if (user.value) await refreshMe()
   } catch (e) {
     verifyState.value = 'invalid'
   }

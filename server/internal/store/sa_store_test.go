@@ -866,7 +866,7 @@ func TestServerAccessCredentialRotationRevokeAndScope(t *testing.T) {
 	}
 	now := time.Now().UTC()
 	oldHash := saTestHash("old-secret")
-	oldID, err := st.CreateSAServerCredential(ctx, tenant, server.ID, SACredential{Mode: "url_secret", SecretHash: oldHash, Scopes: `["verify:join"]`, Status: "active", ExpiresAt: sql.NullTime{Time: now.Add(48 * time.Hour), Valid: true}})
+	oldID, err := st.CreateSAServerCredential(ctx, tenant, server.ID, SACredential{Mode: "url_secret", SecretHash: oldHash, Scopes: `["verify:join"]`, Status: "active", ExpiresAt: NullTimeOf(now.Add(48 * time.Hour))})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -878,7 +878,7 @@ func TestServerAccessCredentialRotationRevokeAndScope(t *testing.T) {
 		t.Fatalf("expired credential err = %v", err)
 	}
 	newHash := saTestHash("new-secret")
-	newID, err := st.RotateSAServerCredential(ctx, tenant, server.ID, oldID, SACredential{Mode: "url_secret", SecretHash: newHash, Scopes: `["verify:join"]`, Status: "active", ExpiresAt: sql.NullTime{Time: now.Add(48 * time.Hour), Valid: true}}, 24*time.Hour, now)
+	newID, err := st.RotateSAServerCredential(ctx, tenant, server.ID, oldID, SACredential{Mode: "url_secret", SecretHash: newHash, Scopes: `["verify:join"]`, Status: "active", ExpiresAt: NullTimeOf(now.Add(48 * time.Hour))}, 24*time.Hour, now)
 	if err != nil || newID <= 0 {
 		t.Fatalf("rotate = %d %v", newID, err)
 	}
@@ -1298,7 +1298,7 @@ func TestServerAccessPolicyWhitelistBanConstraintsAndScope(t *testing.T) {
 	if err := st.RemoveSAServerWhitelist(ctx, tenant, otherServer.ID, uid); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("cross-tenant whitelist remove err = %v", err)
 	}
-	expires := sql.NullTime{Time: time.Now().UTC().Add(time.Hour), Valid: true}
+	expires := NullTimeOf(time.Now().UTC().Add(time.Hour))
 	if err := st.AddSAServerBan(ctx, tenant, server.ID, uid, "reason", expires, uid); err != nil {
 		t.Fatal(err)
 	}
@@ -1498,7 +1498,7 @@ func TestServerAccessVerificationEventsAndAtomicQuota(t *testing.T) {
 	if banned, err := st.SAActiveBan(ctx, tenant, server.ID, uid, now); err != nil || banned {
 		t.Fatalf("missing ban = %v, %v", banned, err)
 	}
-	if err := st.AddSAServerBan(ctx, tenant, server.ID, uid, "ban", sql.NullTime{Time: now.Add(time.Minute), Valid: true}, uid); err != nil {
+	if err := st.AddSAServerBan(ctx, tenant, server.ID, uid, "ban", NullTimeOf(now.Add(time.Minute)), uid); err != nil {
 		t.Fatal(err)
 	}
 	if banned, err := st.SAActiveBan(ctx, tenant, server.ID, uid, now); err != nil || !banned {

@@ -86,6 +86,29 @@ func TestRetentionRunOnceUsesEachPolicyAndContinuesAfterFailure(t *testing.T) {
 	}
 }
 
+// A day count near the platform's 1,000,000 cap overflows a time.Duration
+// product into the negative range; the cutoff then lands in the future and the
+// worker deletes every event instead of none.
+func TestRetentionRunOnceDoesNotOverflowHugeDayCounts(t *testing.T) {
+	now := time.Date(2026, 11, 24, 12, 0, 0, 0, time.UTC)
+	var cutoff time.Time
+	stub := &retentionStoreStub{policies: []store.SAServerPolicy{{ServerID: 1, EventRetentionDays: 1_000_000}}}
+	stub.purge = func(_ context.Context, _ int64, c time.Time, _ int) (int64, error) {
+		cutoff = c
+		return 0, nil
+	}
+	worker := NewRetentionWorker(stub, func() time.Time { return now }, time.Hour)
+	if err := worker.RunOnce(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if want := now.AddDate(0, 0, -1_000_000); !cutoff.Equal(want) {
+		t.Fatalf("cutoff = %s, want %s (a future cutoff deletes the whole server)", cutoff, want)
+	}
+	if !cutoff.Before(now) {
+		t.Fatalf("cutoff %s is not in the past of %s", cutoff, now)
+	}
+}
+
 func TestRetentionWorkerDrainsBatchesAndHonorsCancellation(t *testing.T) {
 	calls := 0
 	secondBatch := make(chan struct{})

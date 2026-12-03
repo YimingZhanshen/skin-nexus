@@ -218,6 +218,15 @@ func (b *Backend) handleSettingsPut(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		val = strconv.Itoa(n)
+	case "oidc_device_lifetime", "oidc_device_poll_secs":
+		// The provider falls back to its default on any non-positive value;
+		// storing one would make the panel disagree with what it enforces.
+		n, err := strconv.Atoi(val)
+		if err != nil || n < 1 || n > 1000000 {
+			writeErrCode(w, http.StatusBadRequest, "value must be a positive integer (seconds)", i18n.MsgInvalidValue)
+			return
+		}
+		val = strconv.Itoa(n)
 	case "ygg_search_profile_max":
 		n, err := strconv.Atoi(val)
 		if err != nil || n < 1 || n > 100 {

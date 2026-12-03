@@ -309,3 +309,31 @@ func breakerResponse(status int) *http.Response {
 	}
 	return &http.Response{StatusCode: status, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(body))}
 }
+
+// A 429 is the official provider asking for backoff; treating it as a healthy
+// denial kept the breaker closed under sustained throttling.
+func TestServerAccessFallbackThrottlingOpensBreaker(t *testing.T) {
+	f := newVerifyFixture(t)
+	f.credential(t, "url_secret")
+	on := true
+	if err := f.st.UpdateSAServerOwnerPolicy(context.Background(), f.tenant, f.server, nil, &on); err != nil {
+		t.Fatal(err)
+	}
+	calls := 0
+	f.api.SetFallback(&ygg.Fallback{BaseURL: "https://official.example", Enabled: func(context.Context) bool { return true }, Client: &http.Client{Transport: verifyFallback(func(*http.Request) (*http.Response, error) {
+		calls++
+		return breakerResponse(http.StatusTooManyRequests), nil
+	})}})
+	before := metrics.ServerAccessFallbackBreakerOpen.Value()
+	for i := 0; i < 5; i++ {
+		if rec := f.verify(t, "url_secret", "Unknown", "server-id", ""); rec.Code != http.StatusNoContent {
+			t.Fatalf("throttled upstream %d = %d %s", i, rec.Code, rec.Body.String())
+		}
+	}
+	if rec := f.verify(t, "url_secret", "Unknown", "server-id", ""); rec.Code != http.StatusNoContent || calls != 5 {
+		t.Fatalf("open circuit under 429 = %d calls=%d", rec.Code, calls)
+	}
+	if got := metrics.ServerAccessFallbackBreakerOpen.Value(); got != before+1 {
+		t.Fatalf("breaker metric = %d, want %d", got, before+1)
+	}
+}

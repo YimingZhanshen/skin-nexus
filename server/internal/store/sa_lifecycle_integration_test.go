@@ -4,7 +4,6 @@ package store
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"testing"
 	"time"
@@ -43,7 +42,7 @@ func TestIntegrationServerAccessLifecycleMigrationAndScopedCascade(t *testing.T)
 	if err := m.AddSAServerWhitelist(ctx, tenant, server.ID, uid, "note", uid); err != nil {
 		t.Fatal(err)
 	}
-	if err := m.AddSAServerBan(ctx, tenant, server.ID, uid, "reason", sql.NullTime{}, uid); err != nil {
+	if err := m.AddSAServerBan(ctx, tenant, server.ID, uid, "reason", NullTime{}, uid); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := m.CreateSATenantInvite(ctx, tenant, "lifecycle@example.com", "viewer", saTestHash("lifecycle-invite"), now.Add(time.Hour)); err != nil {

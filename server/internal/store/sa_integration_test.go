@@ -341,7 +341,7 @@ func TestIntegrationServerAccessControlPlane(t *testing.T) {
 	hash := saTestHash("integration-secret")
 	cid, err := m.CreateSAServerCredential(ctx, tenant, server.ID, SACredential{
 		Mode: "url_secret", SecretHash: hash, Scopes: `["verify:join"]`, Status: "active",
-		ExpiresAt: sql.NullTime{Time: now.Add(time.Hour), Valid: true},
+		ExpiresAt: NullTimeOf(now.Add(time.Hour)),
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -353,7 +353,7 @@ func TestIntegrationServerAccessControlPlane(t *testing.T) {
 	if err := m.AddSAServerWhitelist(ctx, tenant, server.ID, uid, "integration", uid); err != nil {
 		t.Fatal(err)
 	}
-	if err := m.AddSAServerBan(ctx, tenant, server.ID, uid, "integration", sql.NullTime{}, uid); err != nil {
+	if err := m.AddSAServerBan(ctx, tenant, server.ID, uid, "integration", NullTime{}, uid); err != nil {
 		t.Fatal(err)
 	}
 	inviteHash := saTestHash("integration-invite")

@@ -2,7 +2,6 @@ package serveraccess
 
 import (
 	"bytes"
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -231,7 +230,7 @@ func (c *control) platformTenantDelete(w http.ResponseWriter, r *http.Request) {
 	writeSAJSON(w, http.StatusOK, map[string]any{"deleted": true})
 }
 
-func saTimePointer(value sql.NullTime) *time.Time {
+func saTimePointer(value store.NullTime) *time.Time {
 	if !value.Valid {
 		return nil
 	}

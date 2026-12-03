@@ -178,7 +178,10 @@ export function useServerAccessPlatform(api) {
     }),
     updateTenant: (id, body) => mutate(() => api.updatePlatformTenant(id, body), loadTenants),
     deleteTenant: (id, confirmation) => mutate(() => api.deletePlatformTenant(id, confirmation), async () => {
-      await Promise.all([loadTenants(), loadAudit()])
+      // The platform server list still carries the deleted tenant's rows;
+      // refreshing it with the tenants keeps the revoke dropdown from
+      // offering servers that now answer 404.
+      await Promise.all([loadTenants(), loadServers(), loadAudit()])
     }),
     updateServer: (id, body) => mutate(() => api.updatePlatformServer(id, body), loadServers),
     setFallback: (enabled) => mutate(async () => {

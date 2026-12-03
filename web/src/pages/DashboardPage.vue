@@ -151,7 +151,12 @@ function onDragLauncher(e) {
 async function load() {
   // The texture rows live in TexturesCard now (it owns paging, search and the
   // row sequence guard); this half is the account the usage card renders.
-  try { me.value = await props.readMe() } catch (e) { pageErr.value = e.message }
+  // readMe returns null when a newer session read superseded this one — keep
+  // the last good account instead of blanking the usage card.
+  try {
+    const u = await props.readMe()
+    if (u) me.value = u
+  } catch (e) { pageErr.value = e.message }
 }
 
 async function loadAnnouncement() {  try {
@@ -176,6 +181,9 @@ async function doUpload() {
     if (!ok) { uploadErr.value = t('dashboard.sourceUrlRequired'); return }
   }
   uploadErr.value = ''; uploadOk.value = ''; uploadDup.value = null
+  // The visibility is decided when the request is sent; the success sentence
+  // must describe that decision, not whatever the checkbox says when it lands.
+  const isPrivate = uploadPrivate.value
   uploading.value = true; uploadProgress.value = 0
   try {
     const d = await uploadTexture(
@@ -183,13 +191,13 @@ async function doUpload() {
       name, uploadPluginData.value,
       {
         detail: uploadDetail.value, source: uploadSource.value,
-        sourceUrl: uploadSourceUrl.value.trim(), public: !uploadPrivate.value,
+        sourceUrl: uploadSourceUrl.value.trim(), public: !isPrivate,
         onProgress: (p) => { uploadProgress.value = p },
       },
     )
     uploadOk.value = d.created === false
       ? t('dashboard.uploadAlreadyOwned')
-      : (uploadPrivate.value ? t('dashboard.uploadPrivateSuccess') : t('dashboard.uploadSuccess'))
+      : (isPrivate ? t('dashboard.uploadPrivateSuccess') : t('dashboard.uploadSuccess'))
     uploadName.value = ''
     uploadDetail.value = ''
     uploadSource.value = 'original'
@@ -344,7 +352,7 @@ onBeforeUnmount(() => { if (previewURL.value) URL.revokeObjectURL(previewURL.val
         </div>
         <!-- 动作行：勾选居左、主按钮居右，进度紧随 -->
         <div class="row action-row">
-          <label class="check-line"><input type="checkbox" v-model="uploadPrivate" /> {{ t('dashboard.privateUpload') }}</label>
+          <label class="check-line"><input type="checkbox" v-model="uploadPrivate" :disabled="uploading" /> {{ t('dashboard.privateUpload') }}</label>
           <button class="upload-btn" :disabled="uploading || !uploadFile" @click="doUpload">
             {{ uploading ? t('dashboard.uploading') : t('dashboard.upload') }}
           </button>

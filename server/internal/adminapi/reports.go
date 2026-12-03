@@ -9,9 +9,25 @@ import (
 	"skin-nexus/server/internal/account"
 	"skin-nexus/server/internal/avatargen"
 	"skin-nexus/server/internal/i18n"
+	"skin-nexus/server/internal/siteurl"
 	"skin-nexus/server/internal/store"
 	"skin-nexus/server/internal/ygg"
 )
+
+// indexNowPush tells search engines the detail page left the public library —
+// the admin strike and delete paths change crawlability exactly like the
+// owner-side visibility flip in webapi.
+func (b *Backend) indexNowPush(tids ...int64) {
+	if b.IndexNow == nil || len(tids) == 0 {
+		return
+	}
+	base := strings.TrimRight(siteurl.Get(), "/")
+	urls := make([]string, 0, len(tids))
+	for _, tid := range tids {
+		urls = append(urls, base+"/skinlib/"+strconv.FormatInt(tid, 10))
+	}
+	b.IndexNow.PushAsync(urls)
+}
 
 // previewThumb is the server-rendered body view with the renderer's version
 // stamp, matching the player-facing lists (webapi's previewThumbURL) so both
@@ -159,6 +175,7 @@ func (b *Backend) handleTextureStrike(w http.ResponseWriter, r *http.Request) {
 	}
 	b.Store.InsertAudit(r.Context(), handledBy, "texture_strike", map[string]any{"texture": tid})
 	b.notifyTextureOwner(r.Context(), store.NotifTextureHidden, tid)
+	b.indexNowPush(tid)
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
@@ -217,6 +234,7 @@ func (b *Backend) handleTextureDelete(w http.ResponseWriter, r *http.Request) {
 	}
 	aerr := b.Account.DeleteTexture(r.Context(), actorUID(r), tid, 0, force, reason, account.CallMeta{IP: ygg.ClientIP(r)})
 	if aerr == nil {
+		b.indexNowPush(tid)
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 		return
 	}

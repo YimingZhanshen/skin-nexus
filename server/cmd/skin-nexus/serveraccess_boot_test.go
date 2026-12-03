@@ -220,3 +220,19 @@ func TestMainWiresServerAccessAssemblyHotToggleAndRoutes(t *testing.T) {
 		t.Fatal("main.go does not publish the live server-access capability to the SPA")
 	}
 }
+
+// Stack.Handler builds the per-server concurrency map and fallback breaker.
+// One mount call per prefix would give URL-secret and Bearer-header entry
+// points separate caps and separate breakers.
+func TestServerAccessMountSharesOneHandlerInstance(t *testing.T) {
+	raw, err := os.ReadFile("serveraccess_boot.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Count(string(raw), "s.stack.Handler()"); got != 1 {
+		t.Fatalf("mountServerAccess builds Stack.Handler %d times, want 1 shared instance", got)
+	}
+	if !strings.Contains(string(raw), "handler := s.guard(s.stack.Handler())") {
+		t.Fatal("mountServerAccess does not reuse one guarded handler")
+	}
+}

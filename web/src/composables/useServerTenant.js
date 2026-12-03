@@ -45,13 +45,24 @@ export function useServerTenant(api) {
     forbidden.value = false
     try {
       const me = await api.tenantMe()
+      if (current !== request) return false
+      tenant.value = me.tenant
+      role.value = me.role
+      // In the deletion grace period /me still answers (the lifecycle panel
+      // needs the due date) but member and invite management are active-tenant
+      // surfaces and answer 403; asking for them would swap the panel for the
+      // generic forbidden card and hide the export action.
+      if (me.tenant && me.tenant.status === 'deleting') {
+        members.value = []
+        invites.value = []
+        total.value = 0
+        return true
+      }
       const [memberData, inviteData] = await Promise.all([
         api.members(),
         me.role === 'owner' ? api.invites(page.value, size.value) : Promise.resolve({ invites: [], total: 0 }),
       ])
       if (current !== request) return false
-      tenant.value = me.tenant
-      role.value = me.role
       members.value = memberData.members || []
       invites.value = inviteData.invites || []
       total.value = inviteData.total || 0

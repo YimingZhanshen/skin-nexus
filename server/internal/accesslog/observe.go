@@ -174,7 +174,7 @@ func Observe(next http.Handler) http.Handler {
 		// The request counter rides the same finalizer the log line does, so
 		// what is counted is exactly what is logged — a route that skips this
 		// middleware is invisible to both, never to one of them.
-		method := r.Method
+		method := metricMethod(r.Method)
 		l.finalizers = append(l.finalizers, func(status int, _ int64) {
 			metrics.HTTPRequests.Inc(method, strconv.Itoa(status))
 		})
@@ -193,6 +193,20 @@ func Observe(next http.Handler) http.Handler {
 			r.WithContext(context.WithValue(r.Context(), liveContextKey{}, l)))
 		panicked = false
 	})
+}
+
+// metricMethod keeps the method label inside a closed set. The method token is
+// client-chosen, and every distinct value becomes a series that lives for the
+// process lifetime — an attacker feeding random methods would grow the registry
+// without bound even while /metrics itself is switched off.
+func metricMethod(m string) string {
+	switch m {
+	case http.MethodGet, http.MethodHead, http.MethodPost, http.MethodPut,
+		http.MethodPatch, http.MethodDelete, http.MethodOptions:
+		return m
+	default:
+		return "OTHER"
+	}
 }
 
 // statusWriter notes the first status written and forwards everything.

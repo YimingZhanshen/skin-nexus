@@ -5,7 +5,7 @@
 // never learn whether anything came of it. The list is scoped to the caller
 // server-side (ListMyReports); moderation internals stay out of the payload —
 // the outcome is the status and the handled time, not the operator's notes.
-import { ref, computed, onMounted } from 'vue'
+import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { api } from '../api.js'
 import { guard401 } from '../session.js'
@@ -39,14 +39,22 @@ const statuses = {
   dismissed: 'myreports.statusDismissed',
 }
 
+let seq = 0
+let disposed = false
+
 async function load() {
+  if (disposed) return
+  const mine = ++seq
   error.value = ''
   try {
     const d = await api.myReports(page.value, perPage)
+    if (disposed || mine !== seq) return // a slower earlier page must not overwrite the newer one
     rows.value = d.reports || []
     total.value = d.total || 0
-  } catch (e) { if (!guard401(e)) error.value = e.message }
+  } catch (e) { if (!disposed && mine === seq && !guard401(e)) error.value = e.message }
 }
+
+onBeforeUnmount(() => { disposed = true; seq++ })
 
 function reasonText(r) {
   return t(reasons[r.reason] || 'admin.reasonOther')

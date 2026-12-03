@@ -84,4 +84,14 @@ func TestIndexNowWiringCoversAllThreeEvents(t *testing.T) {
 	if total != 3 {
 		t.Fatalf("indexNowPush call sites = %d, want 3 (upload + visibility + delete)", total)
 	}
+	// The admin strike and delete remove the same pages from the public
+	// library; a missing call site means the crawl signal never fires for
+	// operator-driven takedowns.
+	admin, err := os.ReadFile("../adminapi/reports.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Count(string(admin), "b.indexNowPush("); got != 2 {
+		t.Fatalf("admin indexNowPush call sites = %d, want 2 (strike + delete)", got)
+	}
 }

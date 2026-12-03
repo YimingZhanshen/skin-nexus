@@ -504,7 +504,7 @@ func (a *API) handleInvalidate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.svc.Invalidate(r.Context(), req.AccessToken)
-	noContent(w) // always 204
+	noContent(w) // 204 for every under-cap body; an oversized body is rejected before this point
 }
 
 func (a *API) handleSignout(w http.ResponseWriter, r *http.Request) {
@@ -522,7 +522,8 @@ func (a *API) handleSignout(w http.ResponseWriter, r *http.Request) {
 	// B5.2 gap throttle applies upstream (routes.php:11-15 puts Throttle on
 	// signout too), but the frozen wire contract is "signout always 204" —
 	// a throttle hit DROPS the work (no password check = anti-brute-force
-	// preserved) and still answers 204.
+	// preserved) and still answers 204. The request-body cap is the one
+	// rejection that happens earlier (413 for a body over 64 KiB).
 	if ok, _ := a.svc.AuthGapAllow(r.Context(), strings.TrimSpace(req.Username)); ok {
 		a.svc.SignOut(r.Context(), req.Username, req.Password)
 	}

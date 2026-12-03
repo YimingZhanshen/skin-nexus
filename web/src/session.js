@@ -30,10 +30,14 @@ export function isSessionLoss(e) {
 }
 
 // Shared session-loss guard for page-level catch blocks: true when the error
-// invalidated the session (caller should stop its own error toast).
+// invalidated the session (caller should stop its own error toast). The epoch
+// is either passed explicitly (admin transports) or carried on the error by
+// api.js at send time, so a page that simply calls guard401(e) still cannot
+// sign out the account that replaced the one the request belonged to.
 export function guard401(e, epoch) {
   if (!isSessionLoss(e)) return false
-  if (epoch !== undefined && epoch !== sessionVersion) return false
+  const started = epoch !== undefined ? epoch : (e && e.sessionEpoch)
+  if (started !== undefined && started !== sessionVersion) return false
   notifyUnauthorized()
   return true
 }

@@ -2,7 +2,6 @@ package store
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
 	"strings"
@@ -32,7 +31,7 @@ func TestServerAccessExportRejectsRowLimitOverflowWithoutTruncation(t *testing.T
 		}},
 		{"bans", "MaxBans", func(t *testing.T, st *Mysql, tenant, server int64, count, offset int) {
 			for i := 0; i < count; i++ {
-				if err := st.AddSAServerBan(ctx, tenant, server, int64(10000+offset+i), "reason", sql.NullTime{}, 1); err != nil {
+				if err := st.AddSAServerBan(ctx, tenant, server, int64(10000+offset+i), "reason", NullTime{}, 1); err != nil {
 					t.Fatal(err)
 				}
 			}

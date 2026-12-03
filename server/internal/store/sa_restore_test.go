@@ -3,7 +3,6 @@ package store
 import (
 	"bytes"
 	"context"
-	"database/sql"
 	"errors"
 	"os"
 	"path/filepath"
@@ -76,7 +75,7 @@ func TestServerAccessSQLiteRestoreDrill(t *testing.T) {
 		t.Fatal(err)
 	}
 	banExpiry := time.Date(2031, 1, 2, 3, 4, 5, 0, time.UTC)
-	if err := st.AddSAServerBan(ctx, tenant, server.ID, uid, "restore reason", sql.NullTime{Time: banExpiry, Valid: true}, uid); err != nil {
+	if err := st.AddSAServerBan(ctx, tenant, server.ID, uid, "restore reason", NullTimeOf(banExpiry), uid); err != nil {
 		t.Fatal(err)
 	}
 	if err := st.InsertSAJoinEvent(ctx, SAJoinEvent{

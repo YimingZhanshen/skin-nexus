@@ -1,6 +1,7 @@
 // Thin fetch wrapper: same-origin cookies, JSON in/out.
 import { fetchWithTimeout } from './net.js'
 import { describe, transportError } from './errors.js'
+import { captureSessionVersion } from './session.js'
 
 async function req(method, path, body, timeoutMS = 15000) {
   const opts = { method, headers: {} }
@@ -8,6 +9,10 @@ async function req(method, path, body, timeoutMS = 15000) {
     opts.headers['Content-Type'] = 'application/json'
     opts.body = JSON.stringify(body)
   }
+  // The response belongs to the session that sent the request. Tagging the
+  // error here is what lets guard401 discard a late 401 from the previous
+  // account without every page having to thread an epoch by hand.
+  const sessionEpoch = captureSessionVersion()
   const res = await fetchWithTimeout(path, opts, timeoutMS)
   if (res.status === 204) return null
   const data = await res.json().catch(() => ({}))
@@ -17,6 +22,7 @@ async function req(method, path, body, timeoutMS = 15000) {
     const err = new Error(describe(data, res.status))
     err.status = res.status
     err.data = data
+    err.sessionEpoch = sessionEpoch
     // The verification gate can close underneath an open page: a grace window
     // expires, or the operator switches the option on mid-session. Components
     // should not each learn that code, so the transport tells the shell and
