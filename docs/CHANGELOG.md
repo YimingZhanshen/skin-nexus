@@ -9,6 +9,18 @@ description: "SkinNexus 变更日志：按日期倒序的迭代历史，只记�
 > 相称——只记「改了什么 / 为什么 / 行为变化」，验证过程一句话。开发细节见对应 commit；
 > README 状态行只留一句话摘要。
 
+## 2026-12-04 · 面板手动推送 IndexNow（存量公开页面）
+
+- 此前 IndexNow 只在材质生命周期事件时推送，开启开关本身不提交任何存量页面——首次开启、换域名、
+  长期未更新后补推都没有入口。设置页新增「立即推送现有公开页面」：把首页、`/skinlib` 与最多 5000
+  个公开材质详情页（与 sitemap 同源）按每批 1000 条一次性提交给搜索引擎。
+- 端点是会话专属的管理 API（机器 token 拒绝，审计必须有 actor）；开关关闭或密钥非法时按钮端返回
+  409 并给出「未生效」文案，已有推送在跑时再点返回 409「进行中」，不发第二批请求。
+- 结果如实回报：成功显示提交页数与批次数；部分失败显示失败批数与首个 HTTP 状态，传输层失败显示
+  「网络或超时」；审计记 `indexnow_manual_push`（URL 数 / 批次 / 接受 / 失败）。
+- 验证：`go test ./internal/indexnow/ ./internal/i18n/ ./internal/adminapi/ ./internal/webapi/` 全绿；
+  前端 `npm test`（205 通过）与 `npm run build` 通过；`check-locales` / `check-docs` 通过。
+
 ## 2026-12-03 · 收录信号收尾：docs sitemap 与 hreflang x-default
 
 - docs 站 sitemap 不再收录 `/404`（构建期排除），并为每页补 `<lastmod>`：取 VitePress `lastUpdated`

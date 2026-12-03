@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"sync"
 	"testing"
 	"time"
@@ -111,6 +112,137 @@ func TestPushFailureIsSilent(t *testing.T) {
 	activeClient(srv.URL).Push(context.Background(), urls)
 	if got := cap.urls(); len(got) != 2 {
 		t.Fatalf("batches attempted = %d, want 2 despite failures", len(got))
+	}
+}
+
+// statusSequence answers each request with the next status code and records
+// the URL list it received; once the codes run out it answers 200.
+type statusSequence struct {
+	mu    sync.Mutex
+	n     int
+	codes []int
+	body  [][]string
+}
+
+func (s *statusSequence) handler() http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var payload struct {
+			URLList []string `json:"urlList"`
+		}
+		b, _ := io.ReadAll(r.Body)
+		_ = json.Unmarshal(b, &payload)
+		s.mu.Lock()
+		s.body = append(s.body, payload.URLList)
+		code := http.StatusOK
+		if s.n < len(s.codes) {
+			code = s.codes[s.n]
+		}
+		s.n++
+		s.mu.Unlock()
+		w.WriteHeader(code)
+	})
+}
+
+func (s *statusSequence) urls() [][]string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([][]string(nil), s.body...)
+}
+
+func testURLs(n int) []string {
+	urls := make([]string, n)
+	for i := range urls {
+		urls[i] = "https://skins.example.com/skinlib/" + strconv.Itoa(i+1)
+	}
+	return urls
+}
+
+// Submit reports batch counts so a manual run can tell the operator what
+// actually left the box, unlike Push which is deliberately silent.
+func TestSubmitChunksAndCounts(t *testing.T) {
+	seq := &statusSequence{}
+	srv := httptest.NewServer(seq.handler())
+	defer srv.Close()
+	accepted, failed, first := activeClient(srv.URL).Submit(context.Background(), testURLs(25), 10)
+	if accepted != 3 || failed != 0 || first != 0 {
+		t.Fatalf("Submit = %d accepted, %d failed, first %d; want 3/0/0", accepted, failed, first)
+	}
+	got := seq.urls()
+	if len(got) != 3 || len(got[0]) != 10 || len(got[1]) != 10 || len(got[2]) != 5 {
+		t.Fatalf("batches = %v, want 10/10/5", got)
+	}
+}
+
+func TestSubmitContinuesAfterFailedChunk(t *testing.T) {
+	seq := &statusSequence{codes: []int{200, 500, 200}}
+	srv := httptest.NewServer(seq.handler())
+	defer srv.Close()
+	accepted, failed, first := activeClient(srv.URL).Submit(context.Background(), testURLs(25), 10)
+	if accepted != 2 || failed != 1 || first != 500 {
+		t.Fatalf("Submit = %d accepted, %d failed, first %d; want 2/1/500", accepted, failed, first)
+	}
+	if got := seq.urls(); len(got) != 3 {
+		t.Fatalf("batches attempted = %d, want 3 (a failed batch must not stop later ones)", len(got))
+	}
+}
+
+func TestSubmitReportsFirstFailStatus(t *testing.T) {
+	seq := &statusSequence{codes: []int{200, 429, 503}}
+	srv := httptest.NewServer(seq.handler())
+	defer srv.Close()
+	_, failed, first := activeClient(srv.URL).Submit(context.Background(), testURLs(25), 10)
+	if failed != 2 || first != 429 {
+		t.Fatalf("Submit failed=%d first=%d, want 2/429 (the first failure wins)", failed, first)
+	}
+}
+
+func TestSubmitTransportErrorCountsAsFailure(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+	endpoint := srv.URL
+	srv.Close()
+	accepted, failed, first := activeClient(endpoint).Submit(context.Background(), testURLs(1), 10)
+	if accepted != 0 || failed != 1 || first != 0 {
+		t.Fatalf("Submit = %d accepted, %d failed, first %d; want 0/1/0 for a transport error", accepted, failed, first)
+	}
+}
+
+func TestSubmitNoURLsSendsNothing(t *testing.T) {
+	seq := &statusSequence{}
+	srv := httptest.NewServer(seq.handler())
+	defer srv.Close()
+	accepted, failed, first := activeClient(srv.URL).Submit(context.Background(), nil, 10)
+	if accepted != 0 || failed != 0 || first != 0 || len(seq.urls()) != 0 {
+		t.Fatalf("empty Submit = %d/%d/%d with %d requests, want 0/0/0 and none",
+			accepted, failed, first, len(seq.urls()))
+	}
+}
+
+func TestSubmitZeroBatchFallsBackToMaxBatch(t *testing.T) {
+	seq := &statusSequence{}
+	srv := httptest.NewServer(seq.handler())
+	defer srv.Close()
+	accepted, failed, _ := activeClient(srv.URL).Submit(context.Background(), testURLs(15), 0)
+	if accepted != 2 || failed != 0 {
+		t.Fatalf("Submit = %d/%d, want 2/0", accepted, failed)
+	}
+	if got := seq.urls(); len(got) != 2 || len(got[0]) != MaxBatch || len(got[1]) != 5 {
+		t.Fatalf("batches = %v, want 10/5", got)
+	}
+}
+
+func TestReadyMirrorsActive(t *testing.T) {
+	c := activeClient("")
+	if !c.Ready() {
+		t.Fatal("well-formed active client should be ready")
+	}
+	c.Enabled = func() bool { return false }
+	if c.Ready() {
+		t.Fatal("disabled client must not be ready")
+	}
+	c.Enabled = func() bool { return true }
+	c.Key = "short"
+	if c.Ready() {
+		t.Fatal("malformed key must not be ready")
 	}
 }
 

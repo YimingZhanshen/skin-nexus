@@ -175,6 +175,37 @@ async function appearSave() {
 
 // OIDC clients
 
+// IndexNow manual push: one click submits every current public page. The
+// button only exists while the switch is on — with the feature off the
+// endpoint would just answer 409, so the panel does not offer it.
+const indexnowOn = computed(() =>
+  String(settings.value.find((s) => s.key === 'indexnow_enabled')?.value || '0') === '1')
+const indexnowBusy = ref(false)
+const indexnowMsg = ref('')
+const indexnowErr = ref('')
+async function indexnowPush() {
+  if (disposed || indexnowBusy.value) return
+  indexnowBusy.value = true
+  indexnowMsg.value = ''
+  indexnowErr.value = ''
+  try {
+    // 5000 detail pages at 1000 per batch can outlast the default 20s budget.
+    const d = await fetchJSON('/api/admin/v1/indexnow/push', { method: 'POST' }, 60000)
+    if (disposed) return
+    if (d.failedBatches > 0) {
+      indexnowMsg.value = d.firstFailStatus
+        ? t('admin.settings.indexnowPushPartial', { failed: d.failedBatches, batches: d.batches, status: d.firstFailStatus })
+        : t('admin.settings.indexnowPushNetworkFail', { failed: d.failedBatches, batches: d.batches })
+    } else {
+      indexnowMsg.value = t('admin.settings.indexnowPushDone', { urls: d.urls, batches: d.batches })
+    }
+  } catch (e) {
+    if (!disposed) indexnowErr.value = e.message
+  } finally {
+    if (!disposed) indexnowBusy.value = false
+  }
+}
+
 async function load() {
   // SEO and the OIDC clients fetch for themselves on mount — each owns its
   // own retry banner, so the settings screen does not serialize them.
@@ -223,6 +254,14 @@ onBeforeUnmount(() => { disposed = true; settingsSeq++; appearanceSeq++; appeara
           <span class="muted" style="font-size: var(--fs-xs);">{{ s.restart ? t('admin.settings.restartLater') : t('admin.settings.applyNow') }}</span>
         </div>
       </template>
+      <div class="row" v-if="indexnowOn" style="margin-top: 16px; align-items: center; flex-wrap: wrap;">
+        <button :disabled="indexnowBusy" @click="indexnowPush">
+          {{ indexnowBusy ? t('admin.settings.indexnowPushBusy') : t('admin.settings.indexnowPush') }}
+        </button>
+        <span class="muted" style="font-size: var(--fs-xs);">{{ t('admin.settings.indexnowPushHint') }}</span>
+      </div>
+      <div class="success" role="status" v-if="indexnowMsg">{{ indexnowMsg }}</div>
+      <div class="error" role="alert" v-if="indexnowErr">{{ indexnowErr }}</div>
     </div>
 
     <SeoSection />
