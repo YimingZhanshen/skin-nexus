@@ -45,6 +45,7 @@ features:
 ## 文档导航
 
 - [部署运维](deploy.md) —— Docker 或裸二进制上线、环境变量全表、反代与备份
+- [服务器接入](server-access.md) —— 服主三步接服：建凭据、配 authlib-injector、看进服时间线
 - [从 blessing-skin-server 迁移](migration.md) —— 三步迁移手册与回滚
 - [知识手册](handbook/index.md) —— 80 篇架构与模块文档（含架构图）
 - [插件规范](plugin-spec.md) · [主题规范](theme-spec.md) · [启动器 API](launcher-api.md)
