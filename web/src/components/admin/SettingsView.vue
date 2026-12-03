@@ -357,15 +357,15 @@ onBeforeUnmount(() => { disposed = true; settingsSeq++; appearanceSeq++; appeara
    controls keep their own column on the right */
 .setting-row { margin-top: 12px; align-items: flex-start; }
 .setting-label { width: 320px; flex-shrink: 0; }
-.setting-title-line { display: flex; align-items: baseline; gap: 6px; flex-wrap: wrap; }
+.setting-title-line { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
 .setting-title { font-weight: 600; font-size: var(--fs-xs); }
-.setting-key { font-family: var(--mono, monospace); font-size: 10px; color: var(--muted); opacity: 0.75; }
+.setting-key { font-family: var(--mono, monospace); font-size: 12px; color: var(--muted); opacity: 0.75; }
 .setting-desc { margin: 4px 0 0; font-size: var(--fs-xs); font-weight: 400; color: var(--muted); line-height: 1.55; max-width: 72ch; }
 .setting-help {
   display: none; align-items: center; justify-content: center;
-  width: 18px; height: 18px; padding: 0; border-radius: 50%;
+  width: 20px; height: 20px; padding: 0; border-radius: 50%;
   border: 1px solid var(--border); background: transparent; color: var(--muted);
-  font-size: 11px; line-height: 1; cursor: pointer;
+  font-size: 12px; line-height: 1; cursor: pointer;
 }
 @media (max-width: 720px) {
   .setting-row { flex-wrap: wrap; }
