@@ -55,8 +55,10 @@ func TestIndexNowPushBuildsDetailURLs(t *testing.T) {
 	if len(got) != 1 || len(got[0]) != 2 {
 		t.Fatalf("push batches = %v, want one batch of two", got)
 	}
-	if got[0][0] != "https://skin.test/skinlib/42" || got[0][1] != "https://skin.test/skinlib/7" {
-		t.Fatalf("urls = %v, want /skinlib/{tid} detail pages", got[0])
+	// The submitted URLs must be the x-default (`?hl=`) canonical variants the
+	// sitemap lists; the bare form would be discarded as an alternate.
+	if got[0][0] != "https://skin.test/skinlib/42?hl=zh-CN" || got[0][1] != "https://skin.test/skinlib/7?hl=zh-CN" {
+		t.Fatalf("urls = %v, want /skinlib/{tid}?hl=zh-CN detail pages", got[0])
 	}
 }
 

@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"skin-nexus/server/internal/i18n"
+	"skin-nexus/server/internal/seo"
 	"skin-nexus/server/internal/siteurl"
 	"skin-nexus/server/internal/store"
 )
@@ -59,9 +60,12 @@ func (b *Backend) handleIndexNowPush(w http.ResponseWriter, r *http.Request) {
 	}
 	base := strings.TrimRight(siteurl.Get(), "/")
 	urls := make([]string, 0, len(rows)+2)
-	urls = append(urls, base+"/", base+"/skinlib")
+	// Submit the x-default (`?hl=`) variants, the same URLs the sitemap lists:
+	// a bare URL canonicalises to its locale variant, so an engine crawls it,
+	// follows the canonical and drops the bare form as an alternate.
+	urls = append(urls, seo.XDefaultLocaleURL(base+"/"), seo.XDefaultLocaleURL(base+"/skinlib"))
 	for _, row := range rows {
-		urls = append(urls, base+"/skinlib/"+strconv.FormatInt(row.TID, 10))
+		urls = append(urls, seo.XDefaultLocaleURL(base+"/skinlib/"+strconv.FormatInt(row.TID, 10)))
 	}
 	accepted, failed, firstStatus := b.IndexNow.Submit(ctx, urls, indexNowManualBatch)
 	if accepted+failed == 0 {

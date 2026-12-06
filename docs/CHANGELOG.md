@@ -9,6 +9,16 @@ description: "SkinNexus 变更日志：按日期倒序的迭代历史，只记�
 > 相称——只记「改了什么 / 为什么 / 行为变化」，验证过程一句话。开发细节见对应 commit；
 > README 状态行只留一句话摘要。
 
+## 2026-12-06 · IndexNow 提交 URL 与 canonical 对齐
+
+- 问题：SSR 页面与 sitemap 的 canonical 都钉在 `?hl=` 变体（裸 URL 的语言由 cookie/Header
+  协商），但 IndexNow 的事件推送与「立即推送现有公开页面」提交的是裸 URL。Bing 实测：裸 URL
+  抓取成功后按其 canonical 判为「替代版本」不予索引——通知触发的抓取没有落到可收录的规范
+  URL 上，IndexNow 的价值被抵消。
+- 修复：两处 URL 构建改用 `seo.XDefaultLocaleURL`，提交与 sitemap 一致的 x-default
+  （`?hl=zh-CN`）规范变体：首页、`/skinlib`、各详情页。测试同步钉住新形态。
+- 验证：`go build` / `go vet` / 全量 `go test` 通过；线上效果待发布后在 Bing URL 检查复测。
+
 ## 2026-12-04 · v0.7.0 发布：设置页重排与服主上手
 
 - 版本号翻至 0.7.0。本版三件事：管理面板设置页分组重排与人话文案、服务器接入的服主上手引导与

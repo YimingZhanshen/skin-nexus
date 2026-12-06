@@ -17,6 +17,7 @@ import (
 	"skin-nexus/server/internal/account"
 	"skin-nexus/server/internal/avatargen"
 	"skin-nexus/server/internal/i18n"
+	"skin-nexus/server/internal/seo"
 	"skin-nexus/server/internal/siteurl"
 	"skin-nexus/server/internal/store"
 	"skin-nexus/server/internal/ugctext"
@@ -402,7 +403,7 @@ func (b *Backend) indexNowPush(tids ...int64) {
 	base := strings.TrimRight(siteurl.Get(), "/")
 	urls := make([]string, 0, len(tids))
 	for _, tid := range tids {
-		urls = append(urls, base+"/skinlib/"+strconv.FormatInt(tid, 10))
+		urls = append(urls, seo.XDefaultLocaleURL(base+"/skinlib/"+strconv.FormatInt(tid, 10)))
 	}
 	b.IndexNow.PushAsync(urls)
 }

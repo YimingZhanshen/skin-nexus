@@ -216,7 +216,7 @@ func TestIndexNowPushSubmitsPublicPagesThroughAdminSession(t *testing.T) {
 	if len(reqs) != 1 {
 		t.Fatalf("engine requests = %d, want 1", len(reqs))
 	}
-	want := []string{"https://skin.test/", "https://skin.test/skinlib", fmt.Sprintf("https://skin.test/skinlib/%d", publicTID)}
+	want := []string{"https://skin.test/?hl=zh-CN", "https://skin.test/skinlib?hl=zh-CN", fmt.Sprintf("https://skin.test/skinlib/%d?hl=zh-CN", publicTID)}
 	if strings.Join(reqs[0], ",") != strings.Join(want, ",") {
 		t.Fatalf("urlList = %v, want %v", reqs[0], want)
 	}

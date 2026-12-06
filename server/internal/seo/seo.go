@@ -268,6 +268,13 @@ func localeURL(u, lang string) string {
 	return u + "?hl=" + lang
 }
 
+// XDefaultLocaleURL is the self-canonical, addressable form of a page URL: the
+// x-default (`?hl=zh-CN`) variant the sitemap lists. Notification paths such
+// as IndexNow must submit this form — a bare URL canonicalises to its locale
+// variant, so a crawler follows the canonical and drops the bare URL as an
+// alternate.
+func XDefaultLocaleURL(u string) string { return localeURL(u, langZhCN) }
+
 // siteJSONLD builds the site-wide schema.org graph (WebSite + Organization).
 // It is emitted on every rendered page so search and AI crawlers can resolve
 // the site entity even before they reach a detail page.
