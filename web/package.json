@@ -10,14 +10,14 @@
     "test": "node --test"
   },
   "dependencies": {
-    "dompurify": "^3.5.0",
+    "dompurify": "^3.5.1",
     "markdown-it": "^15.0.3",
     "skinview3d": "^3.2.0",
-    "vue": "^3.5.46",
-    "vue-i18n": "^11.4.24"
+    "vue": "^3.5.47",
+    "vue-i18n": "^11.4.25"
   },
   "devDependencies": {
-    "@vitejs/plugin-vue": "^6.0.11",
-    "vite": "^8.4.0"
+    "@vitejs/plugin-vue": "^6.1.1",
+    "vite": "^8.4.1"
   }
 }
