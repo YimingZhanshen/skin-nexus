@@ -158,6 +158,16 @@ const (
 	MsgEmailLink            = "email.link_invalid"        // unknown / expired / used token
 	MsgEmailSendFailed      = "email.verification_failed" // mail transport failed
 
+	// captcha (M4): bot check on register, password login and forgot-password.
+	// Missing token is the visitor's 400, a rejected token 403, and every
+	// provider or configuration failure 503 (fail-closed).
+	MsgCaptchaRequired    = "captcha.required"
+	MsgCaptchaFailed      = "captcha.failed"
+	MsgCaptchaUnavailable = "captcha.unavailable"
+	// The admin test button refused before any network call: nothing usable
+	// is saved yet.
+	MsgCaptchaNotConfigured = "captcha.not_configured"
+
 	// indexnow (manual push from the settings panel)
 	// The operator pressed the button before the feature was usable: the
 	// sentence names the missing half so the fix is obvious.

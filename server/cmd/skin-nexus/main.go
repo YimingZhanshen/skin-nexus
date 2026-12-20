@@ -26,6 +26,7 @@ import (
 	"runtime/debug"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -35,6 +36,7 @@ import (
 	"skin-nexus/server/internal/appearance"
 	"skin-nexus/server/internal/auth"
 	"skin-nexus/server/internal/avatargen"
+	"skin-nexus/server/internal/captcha"
 	"skin-nexus/server/internal/config"
 	"skin-nexus/server/internal/indexnow"
 	"skin-nexus/server/internal/jobs"
@@ -249,6 +251,23 @@ func main() {
 		ygg.ConfigureClientIP(enabled, headers)
 	}
 	applyCDN()
+	// CAPTCHA provider origins widen the site CSP only while a provider is
+	// enabled (M4). Read at boot and re-evaluated when the captcha settings
+	// change; the header wrapper reads the atomic pointer per request, so the
+	// disabled state keeps the shipped policy byte for byte.
+	var captchaCSP atomic.Pointer[cspExtras]
+	applyCaptchaCSP := func() {
+		cfgCap := captcha.Load(func(key string) (string, bool) {
+			v, ok, err := st.GetOption(context.Background(), key)
+			return v, ok && err == nil
+		})
+		ex := cspExtras{}
+		if captcha.Enabled(cfgCap) {
+			ex.script, ex.style, ex.connect, ex.frame = captcha.CSPOrigins(cfgCap.Provider)
+		}
+		captchaCSP.Store(&ex)
+	}
+	applyCaptchaCSP()
 	if os.Getenv("SKIN_SKIN_DOMAINS") == "" {
 		if v, ok, err := st.GetOption(context.Background(), "skin_domains"); err == nil && ok && v != "" {
 			for _, d := range strings.Split(v, ",") {
@@ -781,6 +800,10 @@ func main() {
 		case "log_max_file_mb", "log_max_files":
 			applyLogSettings()
 			slog.Info("logs: limits updated", "key", key, "value", value)
+		case "captcha_provider", "captcha_site_key", "captcha_secret_key", "captcha_recaptcha_invisible":
+			// Only the key name is logged: captcha_secret_key's value is a credential.
+			applyCaptchaCSP()
+			slog.Info("captcha: csp sources refreshed", "key", key)
 		}
 	}
 	// Dashboard storage card: sum of texture files on disk (the textures
@@ -835,6 +858,11 @@ func main() {
 		// 日志文件轮换（M2.1）：单个文件上限（MB）与保留份数（含当前文件）。
 		"log_max_file_mb": strconv.Itoa(logx.DefaultMaxFileMB),
 		"log_max_files":   strconv.Itoa(logx.DefaultMaxFiles),
+		// 验证码（M4）：无 env，默认关闭；双钥填全才启用。
+		"captcha_provider":            captcha.Defaults["captcha_provider"],
+		"captcha_site_key":            captcha.Defaults["captcha_site_key"],
+		"captcha_secret_key":          captcha.Defaults["captcha_secret_key"],
+		"captcha_recaptcha_invisible": captcha.Defaults["captcha_recaptcha_invisible"],
 		// Union group (2026-10-24): option-first, env fallback, blessing 原名
 		"union_enabled":                boolStr(cfg.UnionEnabled),
 		"union_api_root":               cfg.UnionAPIRoot,
@@ -1197,7 +1225,9 @@ func main() {
 	// inside it: it notes the status code and a bounded body prefix for the
 	// diagnostic detail rows and forwards every byte (see internal/accesslog/
 	// observe.go — it persists nothing by itself).
-	srv := newHTTPServer(addr, securityHeaders(accesslog.Observe(maintGate.Wrap(pub.WrapRoot(gzipHandler(root)))), cspExtras{script: cspScript, connect: cspConnect}))
+	srv := newHTTPServer(addr, securityHeadersWith(accesslog.Observe(maintGate.Wrap(pub.WrapRoot(gzipHandler(root)))),
+		func(*http.Request) cspExtras { return *captchaCSP.Load() },
+		cspExtras{script: cspScript, connect: cspConnect}))
 	if err := sastack.startRetention(context.Background()); err != nil {
 		logx.Fatal("serveraccess retention", "error", err)
 	}

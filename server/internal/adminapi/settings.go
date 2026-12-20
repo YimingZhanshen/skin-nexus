@@ -8,6 +8,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"skin-nexus/server/internal/captcha"
 	"skin-nexus/server/internal/i18n"
 )
 
@@ -57,6 +58,12 @@ var settingsWhitelist = []settingSpec{
 	{"require_verification", false, "register", false},
 	{"email_verify_grace_days", false, "register", false},
 	{"regs_per_ip", false, "register", false},
+	// 验证码（M4）：注册、密码登录、找回密码每次都要；选了服务商且两个
+	// 密钥都填了才启用（半填 = 关）。没有 env，默认值见 captcha.Defaults。
+	{"captcha_provider", false, "captcha", false},
+	{"captcha_site_key", false, "captcha", false},
+	{"captcha_secret_key", false, "captcha", true},
+	{"captcha_recaptcha_invisible", false, "captcha", false},
 	{"smtp_host", false, "mail", false},
 	{"smtp_port", false, "mail", false},
 	{"smtp_user", false, "mail", false},
@@ -129,6 +136,7 @@ var boolSettingKeys = map[string]bool{
 	"cdn_enabled":                 true,
 	"maintenance_enabled":         true,
 	"maintenance_block_protocols": true,
+	"captcha_recaptcha_invisible": true,
 }
 
 func (b *Backend) settingValue(ctx context.Context, key, def string) string {
@@ -327,6 +335,16 @@ func (b *Backend) handleSettingsPut(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		val = strconv.Itoa(n)
+	case "captcha_provider":
+		if !captcha.ValidProvider(val) {
+			writeErrCode(w, http.StatusBadRequest, "captcha provider must be none/turnstile/hcaptcha/recaptcha", i18n.MsgInvalidValue)
+			return
+		}
+	case "captcha_site_key", "captcha_secret_key":
+		if len(val) > 255 {
+			writeErrCode(w, http.StatusBadRequest, "captcha keys are limited to 255 characters", i18n.MsgTooLong)
+			return
+		}
 	}
 	if err := b.Store.SetOption(r.Context(), req.Key, val); err != nil {
 		writeErrCode(w, http.StatusInternalServerError, "save failed", i18n.MsgOptionSaveFailed)

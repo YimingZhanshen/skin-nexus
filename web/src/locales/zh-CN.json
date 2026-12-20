@@ -63,6 +63,12 @@
       "not_set": "这个账号还没有填写邮箱，请先补充邮箱",
       "verification_failed": "验证邮件发送失败，请稍后重试"
     },
+    "captcha": {
+      "failed": "人机验证未通过，请重试",
+      "not_configured": "验证码尚未配置完整：请选择服务商并填好站点密钥和密钥后保存",
+      "required": "请先完成人机验证",
+      "unavailable": "人机验证服务暂时不可用，请稍后再试"
+    },
     "indexnow": {
       "busy": "已有一次手动推送在进行中，请等它结束",
       "not_configured": "IndexNow 还没生效：请在设置里打开开关，并确认 SKIN_INDEXNOW_KEY 已是合法密钥"
@@ -326,6 +332,9 @@
     "twoFactorUseBackup": "改用备用码",
     "twoFactorUseTotp": "改用验证器验证码",
     "twoFactorBack": "返回登录",
+    "captchaLoading": "正在加载人机验证…",
+    "captchaLoadFailed": "人机验证加载失败：请确认网络能访问 {provider}，然后重试。",
+    "captchaRequiredErr": "请先完成人机验证再提交。",
     "pwTitle": "修改密码",
     "pwCurrent": "当前密码",
     "pwNew": "新密码（≥8 位）",
@@ -948,6 +957,16 @@
       "indexnowPushDone": "已提交 {urls} 个页面（{batches} 批全部被接受）",
       "indexnowPushPartial": "{batches} 批中有 {failed} 批失败（HTTP {status}）",
       "indexnowPushNetworkFail": "{batches} 批中有 {failed} 批失败（网络或超时）",
+      "captchaProviderNone": "none（关闭）",
+      "captchaProviderTurnstile": "Cloudflare Turnstile",
+      "captchaProviderHCaptcha": "hCaptcha",
+      "captchaProviderRecaptcha": "reCAPTCHA v2",
+      "captchaTest": "测试验证码",
+      "captchaTestHint": "在上方完成验证，再点按钮让服务器按正式流程核对一遍。",
+      "captchaTestNotReady": "先选服务商、填好两个密钥并保存，才能测试验证码。",
+      "captchaTestBusy": "核对中…",
+      "captchaTestOk": "验证通过（服务商报告的主机名：{hostname}）",
+      "captchaTestFailed": "验证未通过（{category}，错误码 {code}，服务商报告的主机名 {hostname}）",
       "descToggle": "查看「{title}」的说明"
     },
     "seo": {
@@ -1032,6 +1051,7 @@
     "settingsGroup": {
       "basic": "站点基础",
       "register": "注册与验证",
+      "captcha": "验证码（人机验证）",
       "mail": "邮件服务（SMTP）",
       "texture": "角色与材质",
       "security": "安全与限流",
@@ -1567,6 +1587,7 @@
       "user_2fa_reset": "重置用户两步验证",
       "appearance_save": "保存外观设置",
       "cli_clear_custom_code": "命令行清空自定义代码",
+      "cli_disable_captcha": "命令行关闭验证码",
       "cli_disable_2fa": "命令行关闭两步验证",
       "cli_maintenance": "命令行切换维护模式",
       "cli_set_password": "命令行重置用户密码",
@@ -1863,6 +1884,22 @@
     "log_max_files": {
       "label": "日志文件保留份数",
       "desc": "最多保留几份日志文件（含当前正在写的那份），默认 5，可填 2 到 20；更旧的会被自动删除。"
+    },
+    "captcha_provider": {
+      "label": "验证码服务商",
+      "desc": "在注册、密码登录和找回密码时要求人机验证；选一家服务商，并填好下面两个密钥才会启用，半填或选 none 等于关闭。"
+    },
+    "captcha_site_key": {
+      "label": "站点密钥（site key）",
+      "desc": "服务商后台给这个站点的公开密钥，会下发给浏览器渲染验证挂件；最长 255 个字符。"
+    },
+    "captcha_secret_key": {
+      "label": "密钥（secret key）",
+      "desc": "服务商后台给这个站点的私密密钥，只在服务端核对令牌时使用，不回显；留空表示保持原值。"
+    },
+    "captcha_recaptcha_invisible": {
+      "label": "reCAPTCHA 使用隐形模式",
+      "desc": "只对 reCAPTCHA 有效：勾选后在提交表单时才弹出验证；需要和站点密钥的类型（复选框或隐形）一致。"
     },
     "oidc_device_lifetime": {
       "label": "设备码有效期",

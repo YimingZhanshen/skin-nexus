@@ -7,13 +7,14 @@
 // The gated-signup landing it hands off to lives in the shell: the landing is
 // a route (/email-verify), and its token handling is pinned by a source gate
 // that reads App.vue.
-import { inject, ref } from 'vue'
+import { computed, inject, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { api } from '../../api.js'
+import CaptchaWidget from '../CaptchaWidget.vue'
 import PluginSlot from '../plugin/PluginSlot.vue'
 import PluginFields from '../plugin/PluginFields.vue'
 
-const { t } = useI18n()
+const { t, locale } = useI18n()
 const auth = inject('authState')
 const goto = inject('gotoView')
 const {
@@ -21,13 +22,15 @@ const {
   setSessionUser, refreshMe,
   verifyGateEnabled, inviteIsRequired, inviteFieldShown, emailFieldShown,
   verifyPending, verifyMailTo, verifyMailNote, verifyState, forgotSent,
-  pluginFormData,
+  pluginFormData, siteConf,
 } = auth
 
 const email = ref('')
 const nickname = ref('')
 const password = ref('')
 const invitationCode = ref('')
+const captchaRef = ref(null)
+const captchaCfg = computed(() => (siteConf.value && siteConf.value.captcha) || null)
 
 async function doRegister() {
   authErr.value = ''
@@ -44,15 +47,29 @@ async function doRegister() {
     authErr.value = t('auth.inviteRequiredErr'); return
   }
   authBusy.value = true
+  let captchaToken = ''
+  let sent = false
   try {
-    const registered = await api.register(email.value, nickname.value, password.value, invitationCode.value.trim(), pluginFormData.value)
+    if (captchaCfg.value) {
+      captchaToken = (await (captchaRef.value ? captchaRef.value.getToken() : '')) || ''
+      if (!captchaToken) {
+        authErr.value = t('auth.captchaRequiredErr')
+        return
+      }
+    }
+    sent = true
+    const registered = await api.register(email.value, nickname.value, password.value, invitationCode.value.trim(), pluginFormData.value, captchaToken)
     setSessionUser(registered && registered.permission === undefined
       ? { ...registered, permission: 0 }
       : registered)
     // Same reason as in doLogin: the pending screen quotes the address, and the
     // signup response does not carry it.
     if (user.value && user.value.verifyRequired) await refreshMe()
-  } catch (e) { authErr.value = e.message; return } finally { authBusy.value = false }
+  } catch (e) { authErr.value = e.message; return } finally {
+    authBusy.value = false
+    // One token per submit: retry after any error needs a fresh one.
+    if (sent && captchaCfg.value && captchaRef.value) captchaRef.value.reset()
+  }
   if (!user.value) return
   // The server mailed the verification link as it created the account, and the
   // gate keeps the player off the server until that link is clicked. Dropping
@@ -91,6 +108,10 @@ async function doRegister() {
       <input id="f-invite" v-model="invitationCode" @keyup.enter="doRegister" />
     </template>
     <PluginFields form="auth.register" v-model="pluginFormData" />
+    <CaptchaWidget v-if="captchaCfg" ref="captchaRef"
+                   :key="captchaCfg.provider + '|' + captchaCfg.site_key + '|' + captchaCfg.invisible"
+                   :provider="captchaCfg.provider" :site-key="captchaCfg.site_key"
+                   :invisible="!!captchaCfg.invisible" :lang="locale" />
     <div class="error" role="alert" v-if="authErr">{{ authErr }}</div>
     <div class="row" style="margin-top: 16px;">
       <button :disabled="authBusy" @click="doRegister">{{ authBusy ? t('common.pleaseWait') : t('common.register') }}</button>

@@ -132,6 +132,9 @@ func (b *Backend) Handler() http.Handler {
 	// Test send (U17): web session only, recipient always the caller's own
 	// address — there is no `to` field to turn this into a relay.
 	mux.HandleFunc("POST /api/admin/v1/mail-test", b.auth(b.handleMailTest))
+	// Captcha self-test (M4): verifies a token from the settings panel's
+	// widget with the saved keys — the same check the player doors run.
+	mux.HandleFunc("POST /api/admin/v1/captcha/test", b.auth(b.handleCaptchaTest))
 	// IndexNow manual push (settings panel): seeds the existing public library
 	// when the feature is switched on. Web session only — it has an outward
 	// side effect and needs a human actor for the audit row.

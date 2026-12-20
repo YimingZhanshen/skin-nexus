@@ -26,6 +26,7 @@ func cliCommands() []cliCommand {
 		}},
 		{name: "set-password", summary: "reset a user's password (new password on stdin); revokes every session and token", run: runSetPassword},
 		{name: "disable-2fa", summary: "clear a user's two-factor enrollment and backup codes (lockout escape hatch)", run: runDisable2FA},
+		{name: "disable-captcha", summary: "turn the CAPTCHA requirement off (escape hatch when the provider or keys fail)", run: runDisableCaptcha},
 		{name: "clear-custom-code", summary: "clear the custom CSS / JS / head HTML injected into every page", run: runClearCustomCode},
 		{name: "maintenance", summary: "view or switch maintenance mode: maintenance [on|off|status]", run: runMaintenance},
 		{name: "backup", summary: "write a consistent SQLite snapshot now (pre-migrate snapshots are automatic)", run: runBackup},

@@ -167,6 +167,11 @@ func (b *Backend) handleForgotPassword(w http.ResponseWriter, r *http.Request) {
 		writeErrCode(w, http.StatusBadRequest, "email address is not valid", i18n.MsgEmailInvalid)
 		return
 	}
+	// Bot check before the mail limiter: this door can make the station send
+	// mail to any address, so it is guarded like register and login.
+	if !b.checkCaptcha(w, r) {
+		return
+	}
 	// Sliding-window limits in the shared limiter's key space: per IP stops
 	// one host spraying many addresses, per address stops one target being
 	// mailed repeatedly. (Allow only — Fail/lockout is for login guessing.)

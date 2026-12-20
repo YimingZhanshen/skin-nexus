@@ -6,6 +6,7 @@ import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { fetchJSON } from '../../adminApi.js'
 import { confirmDialog } from '../../dialog.js'
+import CaptchaWidget from '../CaptchaWidget.vue'
 import ThemeMarketSection from './ThemeMarketSection.vue'
 import SeoSection from './SeoSection.vue'
 import OidcClientsCard from './OidcClientsCard.vue'
@@ -13,7 +14,7 @@ import OidcClientsCard from './OidcClientsCard.vue'
 // t() and nothing else renders these, so the sentences must stay legal message
 // templates: check-locales rule 7 rejects a bare @ or | in settings.*.desc,
 // which is what took the whole settings screen down (the compiler threw).
-const { t } = useI18n()
+const { t, locale } = useI18n()
 const emit = defineEmits(['settings-changed'])
 
 // Settings panel: env-migrated site knobs
@@ -32,6 +33,7 @@ const boolKeys = new Set([
   'serveraccess_enabled',
   'ygg_mojang_fallback', 'cdn_enabled',
   'maintenance_enabled', 'maintenance_block_protocols',
+  'captcha_recaptcha_invisible',
 ])
 const textKeys = new Set([
   'skin_domains', 'announcement', 'custom_player_name_regexp', 'texture_name_regexp',
@@ -42,7 +44,7 @@ const textKeys = new Set([
 // `group`; this list is the display order (unknown ids fall to the end,
 // keeping the API forward-compatible). Order: everyday knobs first, protocol
 // bridges next, one-off actions last.
-const GROUP_ORDER = ['basic', 'register', 'mail', 'texture', 'security', 'logs', 'ygg', 'maintenance', 'oidc', 'serveraccess', 'union', 'indexnow']
+const GROUP_ORDER = ['basic', 'register', 'captcha', 'mail', 'texture', 'security', 'logs', 'ygg', 'maintenance', 'oidc', 'serveraccess', 'union', 'indexnow']
 const unionOn = computed(() => String(settings.value.find((s) => s.key === 'union_enabled')?.value || '0') === '1')
 // When Union is off, hide its configuration pages but keep the master switch
 // under its own heading so it reads as "Union 联盟 → 模块总开关", not an
@@ -231,6 +233,54 @@ async function load() {
   await loadSettings()
   await loadAppearance()
 }
+
+// Captcha self-test (M4): the widget renders from the saved settings (a
+// half-filled config reads as off on the server, so the button stays disabled
+// here too) and the button sends one token through the server's own check.
+const captchaCfg = computed(() => {
+  const m = Object.fromEntries(settings.value.map((s) => [s.key, s]))
+  const provider = String((m.captcha_provider && m.captcha_provider.value) || 'none')
+  const siteKey = String((m.captcha_site_key && m.captcha_site_key.value) || '').trim()
+  const secretSet = !!(m.captcha_secret_key && m.captcha_secret_key.set)
+  const ready = ['turnstile', 'hcaptcha', 'recaptcha'].includes(provider) && siteKey !== '' && secretSet
+  const invisible = provider === 'recaptcha' && String((m.captcha_recaptcha_invisible && m.captcha_recaptcha_invisible.value) || '0') === '1'
+  return { provider, siteKey, invisible, ready }
+})
+const captchaTestRef = ref(null)
+function setCaptchaTestRef(el) { captchaTestRef.value = el }
+const captchaTesting = ref(false)
+const captchaMsg = ref('')
+const captchaErr = ref('')
+async function captchaTest() {
+  if (disposed || captchaTesting.value || !captchaCfg.value.ready) return
+  captchaMsg.value = ''
+  captchaErr.value = ''
+  captchaTesting.value = true
+  try {
+    const token = (await (captchaTestRef.value ? captchaTestRef.value.getToken() : '')) || ''
+    if (!token) {
+      captchaErr.value = t('auth.captchaRequiredErr')
+      return
+    }
+    const d = await fetchJSON('/api/admin/v1/captcha/test', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ token }),
+    })
+    if (disposed) return
+    if (d.ok) {
+      captchaMsg.value = t('admin.settings.captchaTestOk', { hostname: d.hostname || '—' })
+    } else {
+      captchaMsg.value = t('admin.settings.captchaTestFailed', {
+        category: d.category || '', code: d.provider_code || '—', hostname: d.hostname || '—',
+      })
+    }
+  } catch (e) {
+    if (!disposed) captchaErr.value = e.message
+  } finally {
+    captchaTesting.value = false
+    if (captchaTestRef.value) captchaTestRef.value.reset()
+  }
+}
 onMounted(load)
 onBeforeUnmount(() => { disposed = true; settingsSeq++; appearanceSeq++; appearanceActionSeq++ })
 </script>
@@ -275,6 +325,12 @@ onBeforeUnmount(() => { disposed = true; settingsSeq++; appearanceSeq++; appeara
             <option value="full">{{ t('admin.settings.emailFull') }}</option>
             <option value="off">{{ t('admin.settings.emailOff') }}</option>
           </select>
+          <select v-else-if="s.key === 'captcha_provider'" v-model="s.value" style="max-width: 200px;">
+            <option value="none">{{ t('admin.settings.captchaProviderNone') }}</option>
+            <option value="turnstile">{{ t('admin.settings.captchaProviderTurnstile') }}</option>
+            <option value="hcaptcha">{{ t('admin.settings.captchaProviderHCaptcha') }}</option>
+            <option value="recaptcha">{{ t('admin.settings.captchaProviderRecaptcha') }}</option>
+          </select>
           <input v-else v-model="s.value" :type="s.secret ? 'password' : 'text'" style="max-width: 300px;"
                  :placeholder="secretHint(s)" autocomplete="new-password" />
           <button @click="saveSetting(s)">{{ t('common.save') }}</button>
@@ -292,6 +348,27 @@ onBeforeUnmount(() => { disposed = true; settingsSeq++; appearanceSeq++; appeara
           </div>
           <div class="success" role="status" v-if="indexnowMsg">{{ indexnowMsg }}</div>
           <div class="error" role="alert" v-if="indexnowErr">{{ indexnowErr }}</div>
+        </template>
+        <!-- Captcha self-test (M4): lives under the switch and keys that gate
+             it, like the IndexNow push above. Disabled until the saved config
+             actually enables the check. -->
+        <template v-if="grp.id === 'captcha'">
+          <div class="row" v-if="captchaCfg.ready" style="margin-top: 8px; align-items: center; flex-wrap: wrap;">
+            <CaptchaWidget :ref="setCaptchaTestRef"
+                           :key="captchaCfg.provider + '|' + captchaCfg.siteKey + '|' + captchaCfg.invisible"
+                           :provider="captchaCfg.provider" :site-key="captchaCfg.siteKey"
+                           :invisible="captchaCfg.invisible" :lang="locale" />
+          </div>
+          <div class="row" style="margin-top: 8px; align-items: center; flex-wrap: wrap;">
+            <button type="button" :disabled="!captchaCfg.ready || captchaTesting" @click="captchaTest">
+              {{ captchaTesting ? t('admin.settings.captchaTestBusy') : t('admin.settings.captchaTest') }}
+            </button>
+            <span class="muted" style="font-size: var(--fs-xs);">
+              {{ captchaCfg.ready ? t('admin.settings.captchaTestHint') : t('admin.settings.captchaTestNotReady') }}
+            </span>
+          </div>
+          <div class="success" role="status" v-if="captchaMsg">{{ captchaMsg }}</div>
+          <div class="error" role="alert" v-if="captchaErr">{{ captchaErr }}</div>
         </template>
       </template>
     </div>

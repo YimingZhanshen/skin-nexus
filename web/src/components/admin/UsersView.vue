@@ -248,9 +248,9 @@ onBeforeUnmount(() => { disposed = true; seq++ })
 .users-table th:nth-child(8), .users-table td:nth-child(8) { width: 9%; }
 .users-table th:nth-child(9), .users-table td:nth-child(9) { width: 23%; }
 .users-table td:nth-child(9) { white-space: nowrap; }
-.users-table td:nth-child(9) button { padding: 5px 8px; min-height: 34px; font-size: var(--fs-xs); }
+.users-table td:nth-child(9) button { padding: 4px 8px; min-height: 32px; font-size: var(--fs-xs); }
 .users-table td:nth-child(9) button + button { margin-left: 8px; }
-.users-table .cell-input { padding: 4px 5px; }
+.users-table .cell-input { padding: 4px; }
 .nowrap { white-space: nowrap; }
 /* inline edit: borderless until hover/focus — no more dark clipped boxes */
 .cell-input {

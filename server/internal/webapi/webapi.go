@@ -634,24 +634,32 @@ func (b *Backend) handleSiteConfig(w http.ResponseWriter, r *http.Request) {
 		}
 		return v
 	}
-	writeJSON(w, http.StatusOK, map[string]interface{}{
-		"site_name":       b.SiteName,
-		"invite_required": b.inviteRequired(r.Context()),
-		"mail_configured": b.smtpConfig(r.Context()) != nil,
-		"union_enabled":   b.union != nil && b.union.Enabled(),
-		"max_upload_kb":   b.Store.MaxUploadKB(r.Context(), texture.MaxUploadBytes>>10),
-		// The help page states the email-verification step only when the gate is
-		// actually on; without this it would either guess or stay silent on the
-		// one reason a player gets refused at the door.
-		"verify_gate_enabled":  b.Ygg != nil && b.Ygg.VerificationRequired(r.Context()),
-		"oidc_enabled":         b.OIDCEnabled,
-		"serveraccess_enabled": b.ServerAccessEnabled != nil && b.ServerAccessEnabled(),
-		"maintenance": map[string]bool{
-			"enabled":         maint.Truthy(optVal("maintenance_enabled")),
-			"block_protocols": maint.Truthy(optVal("maintenance_block_protocols")),
-		},
-		"footer": footer,
-	})
+	writeJSON(w, http.StatusOK, func() map[string]interface{} {
+		resp := map[string]interface{}{
+			"site_name":       b.SiteName,
+			"invite_required": b.inviteRequired(r.Context()),
+			"mail_configured": b.smtpConfig(r.Context()) != nil,
+			"union_enabled":   b.union != nil && b.union.Enabled(),
+			"max_upload_kb":   b.Store.MaxUploadKB(r.Context(), texture.MaxUploadBytes>>10),
+			// The help page states the email-verification step only when the gate is
+			// actually on; without this it would either guess or stay silent on the
+			// one reason a player gets refused at the door.
+			"verify_gate_enabled":  b.Ygg != nil && b.Ygg.VerificationRequired(r.Context()),
+			"oidc_enabled":         b.OIDCEnabled,
+			"serveraccess_enabled": b.ServerAccessEnabled != nil && b.ServerAccessEnabled(),
+			"maintenance": map[string]bool{
+				"enabled":         maint.Truthy(optVal("maintenance_enabled")),
+				"block_protocols": maint.Truthy(optVal("maintenance_block_protocols")),
+			},
+			"footer": footer,
+		}
+		// Captcha is exposed only while it is enabled: the frontend must not
+		// load a provider script for a half-filled or switched-off config.
+		if c := b.publicCaptcha(r.Context()); c != nil {
+			resp["captcha"] = c
+		}
+		return resp
+	}())
 }
 
 func (b *Backend) handleRegister(w http.ResponseWriter, r *http.Request) {
@@ -666,6 +674,9 @@ func (b *Backend) handleRegister(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeErrCode(w, http.StatusBadRequest, "invalid JSON", i18n.MsgBadBody)
+		return
+	}
+	if !b.checkCaptcha(w, r) {
 		return
 	}
 	if b.Limiter != nil && !b.Limiter.Allow("ip:"+ygg.ClientIP(r)) {
@@ -813,6 +824,11 @@ func (b *Backend) handleLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeErrCode(w, http.StatusBadRequest, "invalid JSON", i18n.MsgBadBody)
+		return
+	}
+	// Bot check before the password limiter: a failed or unavailable captcha
+	// must not consume a rate-limit slot or a login-failure count.
+	if !b.checkCaptcha(w, r) {
 		return
 	}
 	idKey := "id:" + strings.ToLower(strings.TrimSpace(req.Identifier))

@@ -11,17 +11,22 @@
 // answers `two_factor_required` instead of a session; the card swaps to a code
 // field (authenticator or backup code) and posts it to /login/2fa with the
 // scoped challenge cookie the server just set.
-import { inject, ref } from 'vue'
+//
+// Captcha (M4): when the site has one enabled, the widget sits above the
+// submit row; a submit without a token only shows the hint (no request), and
+// the widget is reset after every submit that was actually sent.
+import { computed, inject, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { api } from '../../api.js'
+import CaptchaWidget from '../CaptchaWidget.vue'
 import PluginSlot from '../plugin/PluginSlot.vue'
 
-const { t } = useI18n()
+const { t, locale } = useI18n()
 const auth = inject('authState')
 const goto = inject('gotoView')
 const {
   user, busy: authBusy, err: authErr, locked, waitText, startWait, finishAuth,
-  setSessionUser, refreshMe, mailEnabled, forgotSent,
+  setSessionUser, refreshMe, mailEnabled, forgotSent, siteConf,
 } = auth
 
 const identifier = ref('')
@@ -29,6 +34,8 @@ const password = ref('')
 const step = ref('login') // 'login' | '2fa'
 const code = ref('')
 const backupMode = ref(false)
+const captchaRef = ref(null)
+const captchaCfg = computed(() => (siteConf.value && siteConf.value.captcha) || null)
 
 async function afterLogin() {
   // New backends return `permission` on login; fall back to /me only for
@@ -58,8 +65,18 @@ async function doLogin() {
   authErr.value = ''
   if (locked.value) return
   authBusy.value = true
+  let captchaToken = ''
+  let sent = false
   try {
-    const res = await api.login(identifier.value, password.value)
+    if (captchaCfg.value) {
+      captchaToken = (await (captchaRef.value ? captchaRef.value.getToken() : '')) || ''
+      if (!captchaToken) {
+        authErr.value = t('auth.captchaRequiredErr')
+        return
+      }
+    }
+    sent = true
+    const res = await api.login(identifier.value, password.value, captchaToken)
     if (res && res.two_factor_required) {
       // No session yet: the scoped challenge cookie is the only credential.
       code.value = ''
@@ -73,7 +90,11 @@ async function doLogin() {
   } catch (e) {
     loginFailed(e)
     return
-  } finally { authBusy.value = false }
+  } finally {
+    authBusy.value = false
+    // One token per submit: a failed or 2FA-pending attempt needs a fresh one.
+    if (sent && captchaCfg.value && captchaRef.value) captchaRef.value.reset()
+  }
   if (!user.value) return
   finishAuth()
 }
@@ -126,6 +147,10 @@ function backToLogin() {
         <a href="/help" class="muted" @click.prevent="goto('help')">{{ t('nav.help') }}</a>
         <a href="/forgot-password" class="muted" v-if="mailEnabled" @click.prevent="forgotSent = false; goto('forgot')">{{ t('auth.forgotLink') }}</a>
       </div>
+      <CaptchaWidget v-if="captchaCfg" ref="captchaRef"
+                     :key="captchaCfg.provider + '|' + captchaCfg.site_key + '|' + captchaCfg.invisible"
+                     :provider="captchaCfg.provider" :site-key="captchaCfg.site_key"
+                     :invisible="!!captchaCfg.invisible" :lang="locale" />
       <div class="error" role="alert" v-if="authErr || locked">{{ locked ? waitText() : authErr }}</div>
       <div class="row" style="margin-top: 16px;">
         <button :disabled="authBusy || locked" @click="doLogin">{{ authBusy ? t('common.pleaseWait') : t('common.login') }}</button>

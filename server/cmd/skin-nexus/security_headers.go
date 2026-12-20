@@ -26,10 +26,13 @@ import (
 // SKIN_CSP_CONNECT_EXTRA_SOURCES). Empty means the shipped policy, byte for
 // byte — the default is still the closed one, and the values are validated here
 // rather than pasted through, because a CSP is delimited by exactly the
-// characters a hostile value would use.
+// characters a hostile value would use. The captcha widget adds its provider's
+// origins the same way, per request, only while a provider is enabled.
 type cspExtras struct {
 	script  []string
+	style   []string
 	connect []string
+	frame   []string
 }
 
 func appendSources(base string, sources []string) string {
@@ -39,6 +42,16 @@ func appendSources(base string, sources []string) string {
 	return base + " " + strings.Join(sources, " ")
 }
 
+func (e cspExtras) merged(o cspExtras) cspExtras {
+	out := cspExtras{script: append([]string(nil), e.script...), style: append([]string(nil), e.style...),
+		connect: append([]string(nil), e.connect...), frame: append([]string(nil), e.frame...)}
+	out.script = append(out.script, o.script...)
+	out.style = append(out.style, o.style...)
+	out.connect = append(out.connect, o.connect...)
+	out.frame = append(out.frame, o.frame...)
+	return out
+}
+
 // cspPolicy builds one policy from its directives. The order is the shipped
 // order; a caller that passes no extras gets the string the site has always
 // sent.
@@ -46,12 +59,12 @@ func cspPolicy(ancestors string, extras cspExtras) string {
 	return strings.Join([]string{
 		"default-src 'self'",
 		appendSources("script-src 'self' 'unsafe-inline'", extras.script),
-		"style-src 'self' 'unsafe-inline'",
+		appendSources("style-src 'self' 'unsafe-inline'", extras.style),
 		"img-src 'self' data: blob: http: https:",
 		"font-src 'self' data:",
 		"media-src 'self'",
 		appendSources("connect-src 'self'", extras.connect),
-		"frame-src 'self' blob:",
+		appendSources("frame-src 'self' blob:", extras.frame),
 		"base-uri 'self'",
 		"form-action 'self'",
 		"object-src 'none'",
@@ -129,22 +142,32 @@ func servedOverTLS(r *http.Request) bool {
 // baseline. The optional extras are the operator's declared analytics origins;
 // with none, every response carries the shipped policy unchanged.
 func securityHeaders(next http.Handler, extras ...cspExtras) http.Handler {
+	return securityHeadersWith(next, nil, extras...)
+}
+
+// securityHeadersWith is securityHeaders plus a per-request source list (the
+// captcha widget's provider origins, which change with a settings save). With
+// no dynamic function and no extras it produces the shipped policy unchanged.
+func securityHeadersWith(next http.Handler, dyn func(*http.Request) cspExtras, extras ...cspExtras) http.Handler {
 	var ex cspExtras
 	for _, e := range extras {
-		ex.script = append(ex.script, e.script...)
-		ex.connect = append(ex.connect, e.connect...)
+		ex = ex.merged(e)
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		cur := ex
+		if dyn != nil {
+			cur = cur.merged(dyn(r))
+		}
 		framed := isFramedAssetPath(r.URL.Path)
 		h := w.Header()
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("Referrer-Policy", "same-origin")
 		if framed {
 			h.Set("X-Frame-Options", "SAMEORIGIN")
-			h.Set("Content-Security-Policy", cspPolicy("frame-ancestors 'self'", ex))
+			h.Set("Content-Security-Policy", cspPolicy("frame-ancestors 'self'", cur))
 		} else {
 			h.Set("X-Frame-Options", "DENY")
-			h.Set("Content-Security-Policy", cspPolicy("frame-ancestors 'none'", ex))
+			h.Set("Content-Security-Policy", cspPolicy("frame-ancestors 'none'", cur))
 		}
 		h.Set("Permissions-Policy", "geolocation=(), microphone=(), camera=(), payment=(), usb=(), interest-cohort=()")
 		// Only over https: a station on plain http that is told to require https

@@ -92,6 +92,48 @@ description: "SkinNexus 变更日志：按日期倒序的迭代历史，只记�
   同码重放 403、refresh 200、signout 无码 204 不吊销 / 带码吊销 → 管理面板「重置两步验证」→
   页面关闭（密码复核）→ CLI `disable-2fa`（二次运行 nothing changed、未知用户非 0）→
   `doctor --json` 十一项；截图 `Temp/cdp-m3-*.png`。
+- **同日四轮（人机验证 CAPTCHA）**：
+  - **服务端校验**（`internal/captcha`）：支持 Cloudflare Turnstile、hCaptcha、reCAPTCHA v2
+    （可选隐形）；向各家 siteverify 端点提交令牌（10 秒超时、form 编码；remote IP 仅在可解析为
+    IP 时附带，hCaptcha 附带 sitekey），结果分 `ok` / `failed` / `unavailable`。失败即拒绝
+    （fail-closed）：空令牌、超长令牌不发网络请求；超时、非 200、响应形状异常、服务商内部错误、
+    本站密钥被拒（`invalid-input-secret` 等）一律 `unavailable`；`success=false`、主机名与
+    `site_url` 主机名不符（本地标记 `hostname-mismatch`）均为 `failed`。
+  - **接口与开关**：注册、密码登录、找回密码在解析请求体（找回密码在邮箱格式校验）之后、认证
+    限流与写库之前校验 `X-Captcha-Response` 请求头：缺失 400 `captcha.required`、验证失败 403
+    `captcha.failed`、服务不可用 503 `captcha.unavailable`。`/api/v1/site-config` 仅在启用时下发
+    `captcha: {provider, site_key, invisible}`（不带 secret）。设置白名单新增 `captcha_provider` /
+    `captcha_site_key` / `captcha_secret_key`（只写，读取只回 `set`，审计 `<redacted>`）/
+    `captcha_recaptcha_invisible`，面板新增「验证码（人机验证）」组；服务商与两个密钥全填才启用，
+    半填或选 none 等于关闭（默认关闭）。
+  - **CSP 热更新与自测**：启用或切换服务商时自动把所需源追加到 `script-src` / `style-src` /
+    `connect-src` / `frame-src`（Turnstile `challenges.cloudflare.com`；hCaptcha `hcaptcha.com`
+    与 `*.hcaptcha.com`；reCAPTCHA `www.recaptcha.net` 与 `www.gstatic.com`），面板保存即生效、
+    无需重启，关闭后策略逐字节恢复原样。新增 `POST /api/admin/v1/captcha/test`（走正式校验链路、
+    不写审计、日志只记 provider/category/code）：设置页验证码组内嵌挂件与「测试验证码」按钮，
+    返回通过/未通过及分类、错误码、服务商报告主机名。
+  - **前端**：`web/src/captcha.js` 按需加载服务商脚本（按 `provider|lang` 去重、12 秒超时、失败
+    清理缓存可重试）；`CaptchaWidget.vue` 显式渲染各服务商挂件（reCAPTCHA 隐形模式提交时
+    `execute`），提交后 `reset()` 重新取令牌；登录/注册/找回密码三张卡接入挂件——未启用不加载任何
+    第三方脚本，令牌为空时原地提示且不发请求，加载失败显示说明与重试；`api.js` 仅在取得令牌时附带
+    `X-Captcha-Response`。中英文错误码（`errors.captcha.*`）、卡片与设置文案同步补齐。
+  - **逃生口**：CLI `disable-captcha` 把 `captcha_provider` 置回 `none`，已保存的站点密钥与密钥
+    保留，写审计 `cli_disable_captcha`（detail 记 previous）；已是关闭时打印 nothing changed 且
+    不重复审计，多带参数退出码 1。`docs/deploy.md` 新增 §2.11 与命令表条目，`compat-matrix.md`
+    §4 记为人机验证加性行为。
+- 验证：`gofmt` / `go build` / `go vet` / 全量 `go test`（51 包，含新增 captcha、webapi 三入口
+  校验顺序与限流隔离、admin 设置校验/脱敏与自测端点、CLI、CSP 追加用例）通过；前端构建、单测
+  （211 项）与 `check-locales` / `check-docs` / `check-a11y` / `check-modal-chrome` /
+  `check-theme-contract` 通过；隔离 SQLite 实例 + headless Edge 真机（`Temp/m4_accept.mjs`，
+  Turnstile 测试密钥）走通：未启用不加载脚本且 site-config/CSP 无第三方源 → 管理 API 保存三项后
+  CSP 热追加（无重启）→ 登录卡挂件出令牌、提交带 `X-Captcha-Response`、错密码 401 后挂件 reset
+  再取令牌并登录成功 → 脚本被阻断时显示加载失败与重试、空令牌提示「请先完成人机验证再提交」且
+  不发请求 → 注册卡 201、找回卡按已配置邮件走防枚举 200 并切到已发送态 → 缺头 400、错误密钥
+  （2x）403 且不落库不耗限流（连续 403 后换回好密钥同一账号仍可登录）、坏密钥（全 0）503 →
+  管理面板验证码组自测分别显示「验证通过（example.com）」与「验证未通过（failed /
+  invalid-input-response）」→ CLI `disable-captcha`（二次运行 nothing changed、多带参数退出码 1，
+  密钥保留、审计脱敏核对）→ 重启后 site-config/CSP/页面均无第三方源、纯密码登录恢复 →
+  `doctor --json` 十一项；截图 `Temp/cdp-m4-*.png`。
 
 ## 2026-12-06 · IndexNow 提交 URL 与 canonical 对齐
 

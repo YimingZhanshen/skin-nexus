@@ -63,6 +63,12 @@
       "not_set": "This account has no email address, add one first",
       "verification_failed": "The verification mail could not be sent, try again later"
     },
+    "captcha": {
+      "failed": "Human verification did not pass, try again",
+      "not_configured": "Captcha is not configured yet: choose a provider and save both keys first",
+      "required": "Complete the human verification first",
+      "unavailable": "Human verification is temporarily unavailable, try again later"
+    },
     "indexnow": {
       "busy": "A manual IndexNow push is already running; wait for it to finish",
       "not_configured": "IndexNow is not ready: turn it on in Settings and make sure SKIN_INDEXNOW_KEY holds a valid key"
@@ -345,6 +351,9 @@
     "twoFactorUseBackup": "Use a backup code instead",
     "twoFactorUseTotp": "Use an authenticator code instead",
     "twoFactorBack": "Back to sign in",
+    "captchaLoading": "Loading human verification…",
+    "captchaLoadFailed": "Human verification could not load. Check that {provider} is reachable, then retry.",
+    "captchaRequiredErr": "Complete the human verification before submitting.",
     "nicknameRule": "2–24 characters: letters, digits, underscore or Chinese"
   },
   "dashboard": {
@@ -948,6 +957,16 @@
       "indexnowPushDone": "Submitted {urls} page(s) in {batches} batch(es), all accepted",
       "indexnowPushPartial": "{failed} of {batches} batch(es) failed (HTTP {status})",
       "indexnowPushNetworkFail": "{failed} of {batches} batch(es) failed (network or timeout)",
+      "captchaProviderNone": "none (off)",
+      "captchaProviderTurnstile": "Cloudflare Turnstile",
+      "captchaProviderHCaptcha": "hCaptcha",
+      "captchaProviderRecaptcha": "reCAPTCHA v2",
+      "captchaTest": "Test captcha",
+      "captchaTestHint": "Solve the challenge above, then press the button to run the server-side check once.",
+      "captchaTestNotReady": "Choose a provider, fill in both keys and save before testing the captcha.",
+      "captchaTestBusy": "Checking…",
+      "captchaTestOk": "Verified (hostname reported by the provider: {hostname})",
+      "captchaTestFailed": "Not verified ({category}, error code {code}, hostname reported by the provider: {hostname})",
       "descToggle": "Show the description for {title}"
     },
     "seo": {
@@ -1032,6 +1051,7 @@
     "settingsGroup": {
       "basic": "Site Basics",
       "register": "Registration & Verification",
+      "captcha": "Captcha (human verification)",
       "mail": "Mail Service (SMTP)",
       "texture": "Profiles & Textures",
       "security": "Security & Rate Limits",
@@ -1567,6 +1587,7 @@
       "user_2fa_reset": "User two-factor reset",
       "appearance_save": "Appearance saved",
       "cli_clear_custom_code": "Custom code cleared from the CLI",
+      "cli_disable_captcha": "Captcha disabled from the CLI",
       "cli_disable_2fa": "Two-factor disabled from the CLI",
       "cli_maintenance": "Maintenance mode switched from the CLI",
       "cli_set_password": "User password reset from the CLI",
@@ -1863,6 +1884,22 @@
     "log_max_files": {
       "label": "Log files kept",
       "desc": "How many log files are kept in total, the one being written included. Default 5, allowed 2 to 20; older files are deleted automatically."
+    },
+    "captcha_provider": {
+      "label": "Captcha provider",
+      "desc": "Require human verification for registration, password sign-in and password recovery. The check only turns on when a provider is chosen and both keys below are filled; a half-filled config or none leaves it off."
+    },
+    "captcha_site_key": {
+      "label": "Site key",
+      "desc": "The public key the provider dashboard issues for this site; handed to the browser to render the widget. Up to 255 characters."
+    },
+    "captcha_secret_key": {
+      "label": "Secret key",
+      "desc": "The private key the provider dashboard issues for this site; used only server-side when verifying a token, never echoed back. Leave blank to keep the stored value."
+    },
+    "captcha_recaptcha_invisible": {
+      "label": "Use invisible reCAPTCHA",
+      "desc": "Only applies to reCAPTCHA: when checked the challenge runs on submit; it must match the site key type (checkbox or invisible)."
     },
     "oidc_device_lifetime": {
       "label": "Device code lifetime",

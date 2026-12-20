@@ -877,6 +877,7 @@ docker compose logs --tail 50 db          # 内置库日志
 | `backup [--out <路径>]` | 手工写一份 SQLite 快照（默认 `<data>/backups/manual-<UTC>.db`，不覆盖已存在文件）；MySQL/PostgreSQL 打印各自的导出命令并退出码 2 |
 | `set-password <邮箱\|昵称\|uid>` | 重置用户密码。新密码只从 stdin 读一行（≥8 字符，不走命令行参数以免进 shell 历史）；成功后吊销该用户的全部网页会话、Yggdrasil 令牌与 OIDC 授权，并写审计 `cli_set_password` |
 | `disable-2fa <邮箱\|昵称\|uid>` | 清除该用户的两步验证绑定与全部备用码（玩家丢了验证器和备用码时的逃生口）；不动会话与令牌，写站内通知与审计 `cli_disable_2fa` |
+| `disable-captcha` | 关闭人机验证（`captcha_provider` 置 `none`）并保留已保存的站点密钥/密钥；写审计 `cli_disable_captcha`（服务商异常或密钥填错时的逃生口）；已关闭时为 no-op |
 | `clear-custom-code` | 清空 `custom_css` / `custom_js` / `custom_head_html` 三项自定义代码，其他外观设置不动；写审计 `cli_clear_custom_code`（自定义代码把页面弄坏时的逃生口） |
 | `maintenance [on\|off\|status]` | 开关/查看维护模式（默认 `status`：打印开关、协议开关与说明摘要）；变更写审计 `cli_maintenance` |
 
@@ -887,6 +888,7 @@ docker compose exec skin-nexus /app/skin-nexus doctor --json
 docker compose exec skin-nexus /app/skin-nexus maintenance on
 printf '%s\n' 'new-password-here' | docker compose exec -T skin-nexus /app/skin-nexus set-password admin@example.com
 docker compose exec skin-nexus /app/skin-nexus disable-2fa admin@example.com
+docker compose exec skin-nexus /app/skin-nexus disable-captcha
 docker compose exec skin-nexus /app/skin-nexus clear-custom-code
 docker compose exec skin-nexus /app/skin-nexus backup --out /data/backups/pre-upgrade.db
 ```
@@ -915,6 +917,38 @@ docker compose exec skin-nexus /app/skin-nexus backup --out /data/backups/pre-up
 `skin-nexus disable-2fa <邮箱|昵称|uid>`（审计 `cli_disable_2fa`）。两种方式都会清掉 TOTP 绑定与
 全部备用码并写站内通知，玩家下次登录只需密码即可重新绑定。TOTP 密文用 `account-secrets.key`
 （或 `SKIN_PLUGIN_SECRET_KEY`）加密，务必随数据卷备份——丢失后同样走上面的重置途径恢复。
+
+### 2.11 人机验证（CAPTCHA）
+
+注册、密码登录、找回密码三个未登录入口可选开启人机验证（**默认关闭**）：管理员在「管理 → 站点设置 →
+验证码（人机验证）」选服务商并填好站点密钥与密钥后**保存即生效、无需重启**；服务商与两个密钥全填
+才启用，半填或选 `none` 等于关闭（不会误开）。
+
+| 设置键 | 说明 |
+|---|---|
+| `captcha_provider` | `none`（默认）/ `turnstile` / `hcaptcha` / `recaptcha` |
+| `captcha_site_key` | 公开站点密钥，启用后随 `/api/v1/site-config` 下发浏览器渲染挂件 |
+| `captcha_secret_key` | 服务端校验用的密钥；只写不读，面板/接口/审计都不回显（留空表示保持原值，清除需显式操作） |
+| `captcha_recaptcha_invisible` | 仅 reCAPTCHA：勾选后为隐形模式（提交时才触发验证），需与站点密钥类型一致 |
+
+- **校验方式（fail-closed）**：服务端用各家 `siteverify` 端点核对令牌（10 秒超时）；空令牌或超长
+  令牌不发网络请求。超时、非 200、响应形状异常、服务商内部错误或本站密钥被拒（如
+  `invalid-input-secret`）一律按「不可用」拒绝（HTTP 503 `captcha.unavailable`），不会放行；令牌
+  被拒，或服务商报告的主机名与站点 `site_url` 的主机名不符（hCaptcha 允许其注册域或
+  `not-provided`）判失败（403 `captcha.failed`）；缺 `X-Captcha-Response` 请求头 400
+  `captcha.required`。校验在认证限流与数据库写入之前，失败请求不占登录失败次数、不落库。
+- **CSP 自动放行**：启用或切换服务商时，页面 `Content-Security-Policy` 自动追加该服务商所需源
+  （Turnstile：`https://challenges.cloudflare.com`；hCaptcha：`https://hcaptcha.com` 与
+  `https://*.hcaptcha.com`；reCAPTCHA：`https://www.recaptcha.net` 与 `https://www.gstatic.com`），
+  保存立即生效；关闭后页面策略恢复原样。若前面挂了会改写响应头的 CDN/反代，请确认它不会把这些源
+  删掉（见下文「CDN 场景」）。
+- **自测**：设置页验证码组内嵌挂件，先完成挂件验证再点「测试验证码」，服务端按正式流程核对并返回
+  通过（附服务商报告的主机名）或未通过（分类、错误码、主机名）；该调用不写审计（只记服务端日志：
+  provider/category/code，不含令牌与密钥）。
+- **排障 / 逃生口**：服务商不可达、密钥填错或临时想关掉时，除在面板把服务商改回 `none`，还可运行
+  `skin-nexus disable-captcha`：只把开关置回 `none`，已保存的站点密钥与密钥保留（重开不用重填），
+  写审计 `cli_disable_captcha`（记下关闭前的服务商）；已关闭时再运行打印
+  `captcha is not enabled; nothing changed` 且不重复审计。
 
 ## 三、Nginx 反代（前置 HTTPS 证书）
 
