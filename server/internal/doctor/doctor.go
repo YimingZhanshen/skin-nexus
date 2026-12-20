@@ -1,13 +1,14 @@
 // Package doctor answers "is this deployment healthy enough to serve?" without
 // writing anything a running site depends on: configuration, unread
 // environment variables, the database and its schema watermark, writable data
-// directories, the SPA bundle, the Yggdrasil signing key, the market keyrings,
-// SMTP completeness and the plugin directory.
+// directories (the log directory included once it exists), the newest
+// pre-migration backup, the SPA bundle, the Yggdrasil signing key, the market
+// keyrings, SMTP completeness and the plugin directory.
 //
 // The set of checks is closed and ordered, so two runs over the same state
 // print the same report. Every check that needs the database degrades to skip
 // when it cannot be reached: one broken item must not hide the state of the
-// other nine.
+// other ten.
 package doctor
 
 import (
@@ -23,7 +24,9 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
+	"skin-nexus/server/internal/backup"
 	"skin-nexus/server/internal/config"
 	"skin-nexus/server/internal/dialect"
 	"skin-nexus/server/internal/mailer"
@@ -75,7 +78,7 @@ type Options struct {
 
 // Run executes every check in a fixed order.
 func Run(ctx context.Context, opts Options) Report {
-	rep := Report{Checks: make([]Check, 0, 10)}
+	rep := Report{Checks: make([]Check, 0, 11)}
 	cfg := opts.Config
 
 	if opts.ConfigErr != nil || cfg == nil {
@@ -101,7 +104,7 @@ func Run(ctx context.Context, opts Options) Report {
 	}
 
 	if cfg == nil {
-		for _, id := range []string{"database", "migrations", "dirs", "web_assets", "signing_key", "keyring", "smtp", "plugins"} {
+		for _, id := range []string{"database", "migrations", "dirs", "backups", "web_assets", "signing_key", "keyring", "smtp", "plugins"} {
 			rep.Checks = append(rep.Checks, Check{ID: id, State: Skip, Detail: "config unavailable"})
 		}
 		return rep
@@ -116,6 +119,7 @@ func Run(ctx context.Context, opts Options) Report {
 	rep.Checks = append(rep.Checks,
 		checkMigrations(ctx, cfg, st),
 		checkDirs(cfg),
+		checkBackups(cfg),
 		checkWebAssets(opts.WebDist),
 		checkSigningKey(cfg),
 		checkKeyring(cfg),
@@ -182,10 +186,43 @@ func checkDirs(cfg *config.Config) Check {
 			bad = append(bad, p.name+" ("+p.path+"): "+err.Error())
 		}
 	}
+	// The log directory is created by the logging installer at boot; before the
+	// first boot that writes logs it does not exist yet, which is not a fault.
+	logsDir := filepath.Join(cfg.DataDir, "logs")
+	logsWritable := false
+	if info, err := os.Stat(logsDir); err == nil {
+		if !info.IsDir() {
+			bad = append(bad, "logs ("+logsDir+"): not a directory")
+		} else if err := probeWritable(logsDir); err != nil {
+			bad = append(bad, "logs ("+logsDir+"): "+err.Error())
+		} else {
+			logsWritable = true
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		bad = append(bad, "logs ("+logsDir+"): missing or unreadable")
+	}
 	if len(bad) > 0 {
 		return Check{ID: "dirs", State: Fail, Detail: strings.Join(bad, "; ")}
 	}
-	return Check{ID: "dirs", State: OK, Detail: fmt.Sprintf("%d directories writable", len(probes))}
+	if logsWritable {
+		return Check{ID: "dirs", State: OK, Detail: fmt.Sprintf("%d directories writable", len(probes)+1)}
+	}
+	return Check{ID: "dirs", State: OK, Detail: fmt.Sprintf("%d directories writable (logs dir is created on first boot)", len(probes))}
+}
+
+// checkBackups reports the newest automatic pre-migration snapshot, when one
+// exists. Sites that have never had a pending migration simply have none yet.
+func checkBackups(cfg *config.Config) Check {
+	dir := filepath.Join(cfg.DataDir, backup.DirName)
+	name, size, mod, ok := backup.Latest(dir)
+	if !ok {
+		if _, err := os.Stat(dir); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return Check{ID: "backups", State: Warn, Detail: "backup directory unreadable: " + err.Error()}
+		}
+		return Check{ID: "backups", State: OK, Detail: "no pre-migrate backups yet"}
+	}
+	return Check{ID: "backups", State: OK,
+		Detail: fmt.Sprintf("latest=%s size=%d time=%s", name, size, mod.UTC().Format(time.RFC3339))}
 }
 
 // probeWritable creates and removes one temp file, leaving nothing behind.

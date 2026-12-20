@@ -42,7 +42,7 @@ const textKeys = new Set([
 // `group`; this list is the display order (unknown ids fall to the end,
 // keeping the API forward-compatible). Order: everyday knobs first, protocol
 // bridges next, one-off actions last.
-const GROUP_ORDER = ['basic', 'register', 'mail', 'texture', 'security', 'ygg', 'maintenance', 'oidc', 'serveraccess', 'union', 'indexnow']
+const GROUP_ORDER = ['basic', 'register', 'mail', 'texture', 'security', 'logs', 'ygg', 'maintenance', 'oidc', 'serveraccess', 'union', 'indexnow']
 const unionOn = computed(() => String(settings.value.find((s) => s.key === 'union_enabled')?.value || '0') === '1')
 // When Union is off, hide its configuration pages but keep the master switch
 // under its own heading so it reads as "Union 联盟 → 模块总开关", not an

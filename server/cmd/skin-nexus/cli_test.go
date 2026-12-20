@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/x509"
+	"database/sql"
 	"encoding/json"
 	"encoding/pem"
 	"os"
@@ -219,7 +220,7 @@ func TestCLIDoctorWithoutConfig(t *testing.T) {
 	if err := json.Unmarshal([]byte(stdout), &rep); err != nil {
 		t.Fatalf("doctor without config did not print JSON: %v\n%s", err, stdout)
 	}
-	if len(rep.Checks) != 10 || rep.Checks[0].ID != "config" || rep.Checks[0].State != "fail" {
+	if len(rep.Checks) != 11 || rep.Checks[0].ID != "config" || rep.Checks[0].State != "fail" {
 		t.Errorf("report = %+v", rep.Checks)
 	}
 }
@@ -421,5 +422,44 @@ func TestCLIMaintenanceOnOffStatus(t *testing.T) {
 	code, _, stderr = runCLITest([]string{"maintenance", "maybe"}, "")
 	if code != 1 || !strings.Contains(stderr, "unknown argument") {
 		t.Errorf("bogus action: code=%d stderr=%q", code, stderr)
+	}
+}
+
+func TestCLIBackupWritesSQLiteSnapshot(t *testing.T) {
+	_, root := cliFixture(t)
+	out := filepath.Join(root, "manual copy.db")
+	code, stdout, stderr := runCLITest([]string{"backup", "--out", out}, "")
+	if code != 0 {
+		t.Fatalf("backup --out exit = %d stderr=%q", code, stderr)
+	}
+	if !strings.Contains(stdout, "backup written:") || !strings.Contains(stdout, out) {
+		t.Errorf("stdout = %q", stdout)
+	}
+	db, err := sql.Open("sqlite", "file:"+filepath.ToSlash(out)+"?mode=ro")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var tables int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name IN ('users','schema_migrations')`).Scan(&tables); err != nil {
+		t.Fatalf("open snapshot: %v", err)
+	}
+	if tables != 2 {
+		t.Errorf("snapshot has %d of the expected tables, want 2", tables)
+	}
+
+	// Default target lands under <data>/backups/manual-<UTC>.db.
+	code, stdout, stderr = runCLITest([]string{"backup"}, "")
+	if code != 0 {
+		t.Fatalf("default backup exit = %d stderr=%q", code, stderr)
+	}
+	if !strings.Contains(stdout, filepath.Join("backups", "manual-")) || !strings.HasSuffix(strings.TrimSpace(stdout), "bytes)") {
+		t.Errorf("default backup stdout = %q", stdout)
+	}
+
+	// An existing snapshot is never overwritten.
+	code, _, stderr = runCLITest([]string{"backup", "--out", out}, "")
+	if code != 1 || !strings.Contains(stderr, "already exists") {
+		t.Errorf("overwrite attempt: code=%d stderr=%q", code, stderr)
 	}
 }

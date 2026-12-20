@@ -959,6 +959,7 @@
       "mail": "Mail Service (SMTP)",
       "texture": "Profiles & Textures",
       "security": "Security & Rate Limits",
+      "logs": "Log Files",
       "ygg": "Launcher Sign-in (Yggdrasil)",
       "maintenance": "Site Maintenance",
       "oidc": "OIDC Sign-in",
@@ -1064,6 +1065,22 @@
     "diagMailTest": "Send test mail",
     "diagMailTesting": "Sending…",
     "diagMailSent": "Handed to {host} for {to} — check the inbox (and spam) to confirm it arrived.",
+    "diagBundleExport": "Export diagnostics bundle",
+    "diagBundleExporting": "Packaging…",
+    "diagBundleExportDone": "Created {name} with redaction applied — open the files and check before sharing.",
+    "logsTitle": "Server logs",
+    "logsHint": "Newest first, up to 8 MB scanned per request with a cursor for older lines; auto-refresh polls the first page every 5 seconds.",
+    "logsLevel": "Level filter",
+    "logsLevelAll": "All levels",
+    "logsLevelError": "Error ERROR",
+    "logsLevelWarn": "Warning WARN",
+    "logsLevelInfo": "Info INFO",
+    "logsLevelDebug": "Debug DEBUG",
+    "logsSearchPlaceholder": "Filter by keyword (case-insensitive)",
+    "logsRefresh": "Refresh",
+    "logsAuto": "Auto-refresh (5 s)",
+    "logsEmpty": "No log lines match.",
+    "logsOlder": "Load older lines",
     "diag": {
       "site": "Site address",
       "migrations": "Database migrations",
@@ -1475,6 +1492,7 @@
       "cli_clear_custom_code": "Custom code cleared from the CLI",
       "cli_maintenance": "Maintenance mode switched from the CLI",
       "cli_set_password": "User password reset from the CLI",
+      "diagnostics_export": "Diagnostics bundle exported",
       "email_verified": "Email verified",
       "mail_test_failed": "Test email failed to send",
       "password_reset_mail_failed": "Password reset mail failed",
@@ -1757,6 +1775,14 @@
     "maintenance_message": {
       "label": "Maintenance page note (Markdown, optional)",
       "desc": "Shown on the maintenance page, up to 2000 characters, Markdown supported. Leave blank to show the default note."
+    },
+    "log_max_file_mb": {
+      "label": "Log file size limit (MB)",
+      "desc": "The log file rotates to a new one when it reaches this size. Default 10, allowed 1 to 100."
+    },
+    "log_max_files": {
+      "label": "Log files kept",
+      "desc": "How many log files are kept in total, the one being written included. Default 5, allowed 2 to 20; older files are deleted automatically."
     },
     "oidc_device_lifetime": {
       "label": "Device code lifetime",

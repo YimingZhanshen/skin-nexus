@@ -108,6 +108,11 @@ func main() {
 	if err != nil {
 		logx.Fatal("config", "error", err)
 	}
+	// File logging first: everything logged from here on — including the
+	// unknown-env warning right below — also lands in <data>/logs/skin-nexus.log.
+	// Limits start at the panel defaults and are refreshed from the options
+	// once the store is open.
+	logWriter := logx.Install(cfg.DataDir, logx.DefaultMaxFileMB<<20, logx.DefaultMaxFiles)
 	// A typo'd SKIN_* variable is otherwise invisible: the site starts, uses the
 	// default, and the operator believes they configured it.
 	config.WarnUnknownEnv()
@@ -136,12 +141,39 @@ func main() {
 	}
 	defer st.Close()
 
+	// Log rotation limits (M2.1): options win over the defaults; the writer
+	// reads atomics, so a settings save applies without a restart.
+	applyLogSettings := func() {
+		if logWriter == nil {
+			return
+		}
+		mb, files := logx.DefaultMaxFileMB, logx.DefaultMaxFiles
+		if v, ok, err := st.GetOption(context.Background(), "log_max_file_mb"); err == nil && ok {
+			if n, err := strconv.Atoi(strings.TrimSpace(v)); err == nil && n >= logx.MinMaxFileMB && n <= logx.MaxMaxFileMB {
+				mb = n
+			}
+		}
+		if v, ok, err := st.GetOption(context.Background(), "log_max_files"); err == nil && ok {
+			if n, err := strconv.Atoi(strings.TrimSpace(v)); err == nil && n >= logx.MinMaxFiles && n <= logx.MaxMaxFiles {
+				files = n
+			}
+		}
+		logWriter.SetLimits(int64(mb)<<20, files)
+	}
+	applyLogSettings()
+
 	// Phase 3 / plan option A (2026-10-23): tracked migrations. Runs on every
 	// SKIN_AUTO_MIGRATE boot — new files reach EXISTING databases (the
 	// empty-DB-only path left 0006 unapplied on the live test instance);
 	// schema_migrations markers skip completed files, duplicate-object
 	// collisions from pre-tracking databases are tolerated, all else fatal.
 	if cfg.AutoMigrate {
+		// Pending migrations on SQLite: snapshot the database first. A failed
+		// backup aborts the boot — migrating without a rollback point is worse
+		// than refusing to start.
+		if _, err := backupBeforeMigrate(context.Background(), cfg, st); err != nil {
+			logx.Fatal("pre-migrate backup failed; refusing to migrate without a rollback point", "error", err)
+		}
 		if err := migrate.ApplySQLDirTracked(st.DB(), cfg.MigrationsDir, st.Engine()); err != nil {
 			logx.Fatal("schema", "error", err)
 		}
@@ -732,6 +764,9 @@ func main() {
 		case "cdn_enabled", "cdn_headers":
 			applyCDN()
 			slog.Info("cdn: hot apply", "key", key, "value", value)
+		case "log_max_file_mb", "log_max_files":
+			applyLogSettings()
+			slog.Info("logs: limits updated", "key", key, "value", value)
 		}
 	}
 	// Dashboard storage card: sum of texture files on disk (the textures
@@ -783,6 +818,9 @@ func main() {
 		"maintenance_enabled":         "0",
 		"maintenance_block_protocols": "0",
 		"maintenance_message":         "",
+		// 日志文件轮换（M2.1）：单个文件上限（MB）与保留份数（含当前文件）。
+		"log_max_file_mb": strconv.Itoa(logx.DefaultMaxFileMB),
+		"log_max_files":   strconv.Itoa(logx.DefaultMaxFiles),
 		// Union group (2026-10-24): option-first, env fallback, blessing 原名
 		"union_enabled":                boolStr(cfg.UnionEnabled),
 		"union_api_root":               cfg.UnionAPIRoot,

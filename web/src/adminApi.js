@@ -25,3 +25,32 @@ export async function fetchJSON(path, opts, timeoutMS = 20000) {
   }
   return data
 }
+
+// Download a same-origin file (diagnostics archive): the same session guard as
+// fetchJSON, then hand the blob to the browser under the server's filename.
+export async function downloadFile(path, fallbackName, timeoutMS = 60000) {
+  clearLegacyAdminToken()
+  const epoch = captureSessionVersion()
+  const res = await fetchWithTimeout(path, { credentials: 'same-origin' }, timeoutMS)
+  if (!res.ok) {
+    const data = await res.json().catch(() => ({}))
+    const err = new Error(describe(data, res.status))
+    err.status = res.status
+    err.data = data
+    guard401(err, epoch)
+    throw err
+  }
+  const cd = res.headers.get('content-disposition') || ''
+  const m = cd.match(/filename="?([^";]+)"?/i)
+  const name = (m && m[1]) || fallbackName
+  const blob = await res.blob()
+  const url = URL.createObjectURL(blob)
+  const a = document.createElement('a')
+  a.href = url
+  a.download = name
+  document.body.appendChild(a)
+  a.click()
+  a.remove()
+  setTimeout(() => URL.revokeObjectURL(url), 1000)
+  return name
+}

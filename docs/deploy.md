@@ -625,7 +625,7 @@ docker compose pull && docker compose up -d    # 只换容器，卷不动，数�
 
 | 卷 | 内容 | 备份方式 |
 |---|---|---|
-| `skin-data` | textures/、sign-key.pem、oidc-key.pem、themes/、union 密钥 | 见下 |
+| `skin-data` | textures/、sign-key.pem、oidc-key.pem、themes/、union 密钥、logs/、backups/ | 见下 |
 | `skin-db` | 内置 MySQL 数据（外部库模式无此卷，用你自己的 mysqldump 方案） | `mysqldump` |
 
 ```bash
@@ -743,6 +743,12 @@ pg_restore --dbname=skin_nexus_restore "$BACKUP_DIR/skin_nexus.dump"
 
 不要把旧备份直接覆盖到更新状态的生产库：备份可能回滚已吊销凭据或已承诺的删除期限，这类恢复必须作为安全事件审批。
 
+#### 迁移前自动备份与 `backup` 命令
+
+- **SQLite**：启动迁移发现待执行文件时，先写 `<data>/backups/pre-migrate-<UTC>.db`（`VACUUM INTO` 一致性快照，保留最近 3 份）再迁移；备份失败会**中止启动**，宁可不起也不在没有回滚点的情况下迁移。手工立即备份用 `skin-nexus backup [--out <路径>]`（默认 `<data>/backups/manual-<UTC>.db`，不覆盖已存在文件）。`skin-data` 整卷 tar 已覆盖 `backups/` 与 `logs/`。
+- **MySQL / PostgreSQL**：应用无法安全快照外部库，升级前按上面的 mysqldump / pg_dump 方案自行导出；`backup` 命令会打印对应命令并以退出码 2 结束，启动日志也会打 WARN 提醒。`doctor` 的 `backups` 一项显示最近一份迁移前快照的文件名与时间（仅 SQLite 会生成）。
+- **从快照恢复**：停应用 → 删除原库文件及同目录的 `-wal`/`-shm` → 把快照复制回主库路径 → 用升级前的旧镜像/二进制启动。迁移后新版可能已写入数据，回退前先确认这段数据可以接受丢失。
+
 ### 2.7 日志与排错
 
 <details>
@@ -766,6 +772,19 @@ pg_restore --dbname=skin_nexus_restore "$BACKUP_DIR/skin_nexus.dump"
 docker compose logs -f skin-nexus          # 应用日志
 docker compose logs --tail 50 db          # 内置库日志
 ```
+
+**文件日志与轮换**：服务启动后同时把日志写一份到 `<data>/logs/skin-nexus.log`（文件 0600、目录 0700），
+按大小轮换为 `.1`…`.N`（N 为保留份数）。默认单文件 10 MB、保留 5 份，可在面板「站点设置 → 日志文件」
+调 `log_max_file_mb`（1–100）与 `log_max_files`（2–20）——保存即生效，调小会立刻裁掉多余旧文件。
+写文件失败不影响请求（只在 stderr 每 60 秒提醒一次）；`logs/` 建不出来时退回仅 stderr，容器 stdout 照常。
+
+**面板里的日志与诊断包**：「运行状态 → 服务日志」查看 `<data>/logs` 下的日志，支持级别与关键字筛选、
+「加载更早」（按文件 + 偏移游标反向翻页，单次最多 500 行，单次扫描上限 8 MB）以及 5 秒自动刷新。
+同页「导出诊断包」下载 `skin-nexus-diagnostics-<UTC>.zip`，固定 7 个文件：`summary.json`、
+`settings.json`、`env.json`、`plugins.json`、`jobs.json`、`logs/tail.log`（最近 2 MB）、`README.txt`。
+导出前统一脱敏：数据目录路径、URL 里的用户信息、查询里的 `token`/`code`/`secret`、Bearer、JWT、
+邮箱与公网 IP 换成占位符；私网与环回地址保留；secret 设置项只写「是否已设置」不写值。**对外发送前
+请先解压逐个文件看一遍**（包内 `README.txt` 写了同一份规则）；每次导出写审计 `diagnostics_export`。
 
 | 现象 | 处理 |
 |---|---|
@@ -851,7 +870,8 @@ docker compose logs --tail 50 db          # 内置库日志
 | 命令 | 作用 |
 |---|---|
 | `help` / `<命令> -h` | 列出全部子命令与单个命令的参数；未知子命令打印用法并退出码 2（不会误启服务） |
-| `doctor [--json]` | 只读体检：配置、未识别的 `SKIN_*` 变量、数据库引擎版本、待执行迁移、数据目录可写、前端静态资源、Yggdrasil 签名密钥指纹、信任 keyring、SMTP 配置（不联网）、插件清单；打 `fail` 时退出码 1，`--json` 输出 `{checks:[{id,state,detail}]}` |
+| `doctor [--json]` | 只读体检（十一项）：配置、未识别的 `SKIN_*` 变量、数据库引擎版本、待执行迁移、数据目录可写（含已创建的 `logs` 目录，未创建不算错）、最近一份迁移前备份、前端静态资源、Yggdrasil 签名密钥指纹、信任 keyring、SMTP 配置（不联网）、插件清单；打 `fail` 时退出码 1，`--json` 输出 `{checks:[{id,state,detail}]}` |
+| `backup [--out <路径>]` | 手工写一份 SQLite 快照（默认 `<data>/backups/manual-<UTC>.db`，不覆盖已存在文件）；MySQL/PostgreSQL 打印各自的导出命令并退出码 2 |
 | `set-password <邮箱\|昵称\|uid>` | 重置用户密码。新密码只从 stdin 读一行（≥8 字符，不走命令行参数以免进 shell 历史）；成功后吊销该用户的全部网页会话、Yggdrasil 令牌与 OIDC 授权，并写审计 `cli_set_password` |
 | `clear-custom-code` | 清空 `custom_css` / `custom_js` / `custom_head_html` 三项自定义代码，其他外观设置不动；写审计 `cli_clear_custom_code`（自定义代码把页面弄坏时的逃生口） |
 | `maintenance [on\|off\|status]` | 开关/查看维护模式（默认 `status`：打印开关、协议开关与说明摘要）；变更写审计 `cli_maintenance` |
@@ -863,6 +883,7 @@ docker compose exec skin-nexus /app/skin-nexus doctor --json
 docker compose exec skin-nexus /app/skin-nexus maintenance on
 printf '%s\n' 'new-password-here' | docker compose exec -T skin-nexus /app/skin-nexus set-password admin@example.com
 docker compose exec skin-nexus /app/skin-nexus clear-custom-code
+docker compose exec skin-nexus /app/skin-nexus backup --out /data/backups/pre-upgrade.db
 ```
 
 **死信任务**：面板「管理 → 任务队列」列出插件任务（批量导入等）的进度与失败原因；失败行可单独

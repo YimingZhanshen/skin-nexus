@@ -126,6 +126,9 @@ func (b *Backend) Handler() http.Handler {
 	// Deployment self-check (U16): mutable configuration + filesystem + a real
 	// preview render, so it is a separate handler from the /status snapshot.
 	mux.HandleFunc("GET /api/admin/v1/diagnostics", b.auth(b.handleDiagnostics))
+	// Diagnostics archive + live log viewer (M2.2).
+	mux.HandleFunc("GET /api/admin/v1/diagnostics/logs", b.auth(b.handleDiagnosticsLogs))
+	mux.HandleFunc("GET /api/admin/v1/diagnostics/export", b.auth(b.handleDiagnosticsExport))
 	// Test send (U17): web session only, recipient always the caller's own
 	// address — there is no `to` field to turn this into a relay.
 	mux.HandleFunc("POST /api/admin/v1/mail-test", b.auth(b.handleMailTest))

@@ -36,6 +36,28 @@ description: "SkinNexus 变更日志：按日期倒序的迭代历史，只记�
 - 验证：`gofmt` / `go build` / `go vet` / 全量 `go test` 通过；前端构建、单测（210 项）与
   `check-locales` 通过；隔离 SQLite 实例真机走通维护页/503/管理员提示条/关闭恢复与死信重试/删除/
   批量，`doctor --json` 在验收实例输出十项健康报告。
+- **同日二轮（日志轮换、诊断包与迁移前备份）**：
+  - **日志落盘**（`internal/logx`）：启动后在 `<data>/logs/skin-nexus.log`（文件 0600、目录 0700）
+    追加写一份与 stderr 同内容的日志，按大小轮换为 `.1`…`.N`。默认单文件 10 MB、保留 5 份；面板
+    新增「日志文件」组（`log_max_file_mb` 1–100、`log_max_files` 2–20），保存即热更新上限并裁掉
+    多余旧文件。文件写失败不影响请求（返回错误、60 秒节流告警一次），目录建不出来时退回仅 stderr。
+  - **诊断包与日志查看**：管理 API 新增 `GET /api/admin/v1/diagnostics/logs`（级别/关键字筛选，
+    按「文件 + 偏移」游标从新到旧翻页，只读 `<data>/logs` 下固定文件，单次最多 500 行、8 MB 扫描）
+    与 `GET /api/admin/v1/diagnostics/export`（zip 固定 7 个文件：summary/settings/env/plugins/jobs/
+    logs/tail.log/README.txt，写审计 `diagnostics_export`）。导出前统一脱敏（`internal/redact`）：
+    数据目录路径、URL 凭据、查询里的 token/code/secret、Bearer、JWT、邮箱与公网 IP 换占位符，
+    私网/环回地址保留，secret 设置项只给「是否已设置」。面板「运行状态」页新增服务日志区（级别
+    筛选、关键字、加载更早、5 秒自动刷新）与「导出诊断包」按钮。
+  - **迁移前自动备份**（`internal/backup`）：启动迁移发现待执行文件时，SQLite 先用 `VACUUM INTO`
+    写 `<data>/backups/pre-migrate-<UTC>.db`（保留最近 3 份）再迁移；备份失败即拒绝迁移并退出。
+    MySQL/PostgreSQL 只打 WARN 提示自行 `mysqldump`/`pg_dump`。新增 CLI `backup [--out <路径>]`：
+    SQLite 写手动快照（默认 `<data>/backups/manual-<UTC>.db`，不覆盖已有文件），其他引擎打印导出
+    命令并以退出码 2 结束。
+  - `doctor` 扩到十一项：数据目录检查含已创建的 `logs` 目录（首次启动前未建不算错），新增
+    `backups` 报告最近一份迁移前备份；设置白名单与面板分组同步增加 `logs` 组。
+- 验证：`gofmt` / `go build` / `go vet` / 全量 `go test`（49 包）通过；前端构建、单测（210 项）与
+  `check-locales` 通过；隔离 SQLite 实例真机走通日志筛选/翻页/自动刷新、诊断包下载解压与脱敏核对、
+  设置热更新、待迁移自动备份与备份失败中止启动，`doctor --json`（十一项）与 `backup` CLI 通过。
 
 ## 2026-12-06 · IndexNow 提交 URL 与 canonical 对齐
 

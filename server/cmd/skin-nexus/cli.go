@@ -27,6 +27,7 @@ func cliCommands() []cliCommand {
 		{name: "set-password", summary: "reset a user's password (new password on stdin); revokes every session and token", run: runSetPassword},
 		{name: "clear-custom-code", summary: "clear the custom CSS / JS / head HTML injected into every page", run: runClearCustomCode},
 		{name: "maintenance", summary: "view or switch maintenance mode: maintenance [on|off|status]", run: runMaintenance},
+		{name: "backup", summary: "write a consistent SQLite snapshot now (pre-migrate snapshots are automatic)", run: runBackup},
 		{name: "fsck", summary: "audit the texture store against the database", run: func(args []string, _ io.Reader, stdout, _ io.Writer) error {
 			return runFSCK(args, stdout)
 		}},
@@ -90,9 +91,22 @@ func runCLI(args []string, stdin io.Reader, stdout, stderr io.Writer) (code int,
 			return 0, true
 		}
 		fmt.Fprintf(stderr, "%s: %v\n", name, err)
+		var ee *exitError
+		if errors.As(err, &ee) {
+			return ee.code, true
+		}
 		return 1, true
 	}
 	fmt.Fprintf(stderr, "skin-nexus: unknown command %q\n\n", args[0])
 	printUsage(stderr)
 	return 2, true
 }
+
+// exitError finishes a command with a chosen exit status (2 = usage-style
+// refusal such as backup on a non-SQLite engine) after the usual message.
+type exitError struct {
+	code int
+	msg  string
+}
+
+func (e *exitError) Error() string { return e.msg }

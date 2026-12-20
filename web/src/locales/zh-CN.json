@@ -959,6 +959,7 @@
       "mail": "邮件服务（SMTP）",
       "texture": "角色与材质",
       "security": "安全与限流",
+      "logs": "日志文件",
       "ygg": "启动器登录服务（Yggdrasil）",
       "maintenance": "站点维护",
       "oidc": "OIDC 授权登录",
@@ -1064,6 +1065,22 @@
     "diagMailTest": "发送测试邮件",
     "diagMailTesting": "发送中…",
     "diagMailSent": "测试邮件已交给 {host} 发往 {to}，请到收件箱（含垃圾箱）确认收到。",
+    "diagBundleExport": "导出诊断包",
+    "diagBundleExporting": "打包中…",
+    "diagBundleExportDone": "已生成诊断包 {name} 并完成脱敏；对外发送前请先打开各文件检查一遍。",
+    "logsTitle": "服务日志",
+    "logsHint": "按时间倒序显示日志文件内容（单次最多读取 8 MB 并返回游标继续翻页）；打开自动刷新时每 5 秒轮询首页。",
+    "logsLevel": "级别筛选",
+    "logsLevelAll": "全部级别",
+    "logsLevelError": "错误 ERROR",
+    "logsLevelWarn": "警告 WARN",
+    "logsLevelInfo": "信息 INFO",
+    "logsLevelDebug": "调试 DEBUG",
+    "logsSearchPlaceholder": "关键字筛选（不区分大小写）",
+    "logsRefresh": "刷新",
+    "logsAuto": "自动刷新（5 秒）",
+    "logsEmpty": "没有符合条件的日志。",
+    "logsOlder": "加载更早的日志",
     "diag": {
       "site": "站点地址",
       "migrations": "数据库迁移",
@@ -1475,6 +1492,7 @@
       "cli_clear_custom_code": "命令行清空自定义代码",
       "cli_maintenance": "命令行切换维护模式",
       "cli_set_password": "命令行重置用户密码",
+      "diagnostics_export": "导出诊断包",
       "email_verified": "邮箱验证完成",
       "mail_test_failed": "发信测试失败",
       "password_reset_mail_failed": "找回密码邮件发送失败",
@@ -1757,6 +1775,14 @@
     "maintenance_message": {
       "label": "维护页说明（Markdown，可留空）",
       "desc": "显示在维护页上的说明，最长 2000 字，支持 Markdown；留空时显示默认的说明。"
+    },
+    "log_max_file_mb": {
+      "label": "单个日志文件大小上限（MB）",
+      "desc": "日志文件写到这个大小就滚动到下一份，默认 10，可填 1 到 100。"
+    },
+    "log_max_files": {
+      "label": "日志文件保留份数",
+      "desc": "最多保留几份日志文件（含当前正在写的那份），默认 5，可填 2 到 20；更旧的会被自动删除。"
     },
     "oidc_device_lifetime": {
       "label": "设备码有效期",

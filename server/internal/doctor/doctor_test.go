@@ -155,7 +155,12 @@ const healthyJSON = `{
     {
       "id": "dirs",
       "state": "ok",
-      "detail": "4 directories writable"
+      "detail": "4 directories writable (logs dir is created on first boot)"
+    },
+    {
+      "id": "backups",
+      "state": "ok",
+      "detail": "no pre-migrate backups yet"
     },
     {
       "id": "web_assets",
@@ -211,6 +216,7 @@ func TestHealthyReportText(t *testing.T) {
 	for _, want := range []string{
 		"ok   config       site=SkinSite listen=:8080",
 		"ok   database     engine=sqlite version=",
+		"ok   backups      no pre-migrate backups yet",
 		"skip smtp         not configured",
 		"ok   plugins      no plugins installed",
 	} {
@@ -218,7 +224,7 @@ func TestHealthyReportText(t *testing.T) {
 			t.Errorf("text report missing %q:\n%s", want, out)
 		}
 	}
-	if !strings.HasSuffix(out, "doctor: 9 ok, 0 warn, 0 fail, 1 skip\n") {
+	if !strings.HasSuffix(out, "doctor: 10 ok, 0 warn, 0 fail, 1 skip\n") {
 		t.Errorf("summary line wrong:\n%s", out)
 	}
 }
@@ -343,6 +349,28 @@ func TestBrokenItemsFailOrWarnInPlace(t *testing.T) {
 		}
 	})
 
+	t.Run("logs dir writable and backups reported", func(t *testing.T) {
+		f := newFixture(t)
+		if err := os.MkdirAll(filepath.Join(f.cfg.DataDir, "logs"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		backupDir := filepath.Join(f.cfg.DataDir, "backups")
+		if err := os.MkdirAll(backupDir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(backupDir, "pre-migrate-20261221-040000.db"), []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		rep := Run(context.Background(), f.opts)
+		if c := findCheck(t, rep, "dirs"); c.State != OK || c.Detail != "5 directories writable" {
+			t.Errorf("dirs = %+v", c)
+		}
+		c := findCheck(t, rep, "backups")
+		if c.State != OK || !strings.Contains(c.Detail, "pre-migrate-20261221-040000.db") || !strings.Contains(c.Detail, "time=") {
+			t.Errorf("backups = %+v", c)
+		}
+	})
+
 	t.Run("invalid trust key fails keyring", func(t *testing.T) {
 		f := newFixture(t)
 		f.cfg.PluginTrustKeys = "market:not-base64"
@@ -402,8 +430,8 @@ func TestConfigLoadFailureSkipsTheRest(t *testing.T) {
 		WebDist:    "web/dist",
 		UnknownEnv: []string{},
 	})
-	if len(rep.Checks) != 10 {
-		t.Fatalf("got %d checks, want the full closed set of 10", len(rep.Checks))
+	if len(rep.Checks) != 11 {
+		t.Fatalf("got %d checks, want the full closed set of 11", len(rep.Checks))
 	}
 	if c := rep.Checks[0]; c.ID != "config" || c.State != Fail || !strings.Contains(c.Detail, "SKIN_DATABASE_DSN") {
 		t.Errorf("first check = %+v", c)

@@ -75,6 +75,10 @@ var settingsWhitelist = []settingSpec{
 	// 访问日志诊断模式明细保留天数（2026-11-05 拍板，默认 90）。归入 security 组：
 	// 面板现有分组里没有独立的日志/留存组，明细行的留存即数据最小化策略，与安全同节。
 	{"access_detail_retention_days", false, "security", false},
+	// 日志文件轮换（M2.1）：按大小滚动；份数含当前文件，更旧的被删除。
+	// 设置保存后由 main 的 OnSettingChanged 热更新 writer 的原子上限。
+	{"log_max_file_mb", false, "logs", false},
+	{"log_max_files", false, "logs", false},
 	{"skin_domains", true, "ygg", false},
 	{"ygg_token_expire_1", false, "ygg", false}, // B5（blessing yggdrasil-connect 原名，callbacks.php:93-98 默认值）
 	{"ygg_token_expire_2", false, "ygg", false},
@@ -309,6 +313,20 @@ func (b *Backend) handleSettingsPut(w http.ResponseWriter, r *http.Request) {
 			writeErrCode(w, http.StatusBadRequest, "maintenance message is limited to 2000 characters", i18n.MsgTooLong)
 			return
 		}
+	case "log_max_file_mb":
+		n, err := strconv.Atoi(val)
+		if err != nil || n < 1 || n > 100 {
+			writeErrCode(w, http.StatusBadRequest, "log file size limit must be an integer between 1 and 100 (MB)", i18n.MsgInvalidValue)
+			return
+		}
+		val = strconv.Itoa(n)
+	case "log_max_files":
+		n, err := strconv.Atoi(val)
+		if err != nil || n < 2 || n > 20 {
+			writeErrCode(w, http.StatusBadRequest, "log file count must be an integer between 2 and 20", i18n.MsgInvalidValue)
+			return
+		}
+		val = strconv.Itoa(n)
 	}
 	if err := b.Store.SetOption(r.Context(), req.Key, val); err != nil {
 		writeErrCode(w, http.StatusInternalServerError, "save failed", i18n.MsgOptionSaveFailed)
