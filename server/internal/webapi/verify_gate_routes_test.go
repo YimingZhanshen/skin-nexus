@@ -74,6 +74,11 @@ func TestWebGateExemptionListIsLiveAndDeclared(t *testing.T) {
 		"POST /api/v1/me/password",
 		"GET /api/v1/me/external-identities",
 		"DELETE /api/v1/me/external-identities/{id}",
+		"GET /api/v1/me/passkeys",
+		"POST /api/v1/me/passkeys/register/begin",
+		"POST /api/v1/me/passkeys/register/finish",
+		"PATCH /api/v1/me/passkeys/{id}",
+		"DELETE /api/v1/me/passkeys/{id}",
 	} {
 		if !registered[must] {
 			t.Fatalf("%s is no longer registered — this list needs to be re-read, not deleted", must)
@@ -129,6 +134,8 @@ func TestWebGateExemptionSetIsExactlyTheAgreedWaysOut(t *testing.T) {
 		"POST /api/v1/email/verify",
 		"POST /api/v1/login",
 		"POST /api/v1/login/2fa",
+		"POST /api/v1/login/passkey/begin",
+		"POST /api/v1/login/passkey/finish",
 		"POST /api/v1/logout",
 		"POST /api/v1/password/forgot",
 		"POST /api/v1/password/reset",

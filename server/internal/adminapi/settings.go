@@ -10,6 +10,7 @@ import (
 
 	"skin-nexus/server/internal/captcha"
 	"skin-nexus/server/internal/i18n"
+	"skin-nexus/server/internal/siteurl"
 )
 
 // Settings panel (user directive, 2026-10-23): site knobs that used to live
@@ -82,6 +83,9 @@ var settingsWhitelist = []settingSpec{
 	// 访问日志诊断模式明细保留天数（2026-11-05 拍板，默认 90）。归入 security 组：
 	// 面板现有分组里没有独立的日志/留存组，明细行的留存即数据最小化策略，与安全同节。
 	{"access_detail_retention_days", false, "security", false},
+	// Passkey / WebAuthn（M6）：默认关；启用前提是生效的 site_url 为 https（或本机
+	// http://localhost），RP ID 取站点主机名，换域名后既有通行密钥全部失效。
+	{"passkey_enabled", false, "security", false},
 	// 日志文件轮换（M2.1）：按大小滚动；份数含当前文件，更旧的被删除。
 	// 设置保存后由 main 的 OnSettingChanged 热更新 writer 的原子上限。
 	{"log_max_file_mb", false, "logs", false},
@@ -137,6 +141,7 @@ var boolSettingKeys = map[string]bool{
 	"maintenance_enabled":         true,
 	"maintenance_block_protocols": true,
 	"captcha_recaptcha_invisible": true,
+	"passkey_enabled":             true,
 }
 
 func (b *Backend) settingValue(ctx context.Context, key, def string) string {
@@ -344,6 +349,20 @@ func (b *Backend) handleSettingsPut(w http.ResponseWriter, r *http.Request) {
 		if len(val) > 255 {
 			writeErrCode(w, http.StatusBadRequest, "captcha keys are limited to 255 characters", i18n.MsgTooLong)
 			return
+		}
+	case "passkey_enabled":
+		// Turning passkeys on is only meaningful on an address browsers accept
+		// for WebAuthn. Checked against the boot-resolved base (what the auth
+		// handlers will actually enforce until the next restart).
+		if val == "1" {
+			base := siteurl.Get()
+			if base == "" {
+				base = b.BaseURL
+			}
+			if _, _, ok := siteurl.PasskeyOrigin(base); !ok {
+				writeErrCode(w, http.StatusBadRequest, "passkeys need an https site_url (http is allowed only for localhost)", i18n.MsgPasskeySiteUnsupported)
+				return
+			}
 		}
 	}
 	if err := b.Store.SetOption(r.Context(), req.Key, val); err != nil {

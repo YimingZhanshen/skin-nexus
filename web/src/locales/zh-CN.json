@@ -229,6 +229,14 @@
     "user": {
       "admin_protected": "该账号受保护，不能删除",
       "not_found": "用户不存在"
+    },
+    "passkey": {
+      "disabled": "本站尚未开启通行密钥登录",
+      "verification_failed": "通行密钥验证失败，请重试或改用其他方式登录",
+      "last_method": "这是当前账号唯一的登录方式，不能删除；请先设置密码或添加其他登录方式",
+      "not_found": "没有找到这个通行密钥，可能已被删除",
+      "duplicate": "这个通行密钥已经登记过了",
+      "site_unsupported": "启用通行密钥需要 https 站点地址（本机调试可用 http://localhost），且站点地址不能是 IP"
     }
   },
   "common": {
@@ -374,7 +382,9 @@
     "nicknameRule": "2–24 位：字母、数字、下划线或中文",
     "externalOr": "或使用第三方账号",
     "externalSignIn": "使用 {label} 登录",
-    "externalFailedErr": "第三方登录暂时失败，请稍后重试，或改用账号密码登录。"
+    "externalFailedErr": "第三方登录暂时失败，请稍后重试，或改用账号密码登录。",
+    "passkeySignIn": "使用通行密钥登录",
+    "passkeyFailedErr": "通行密钥登录未完成，请重试或改用账号密码登录。"
   },
   "dashboard": {
     "uploadTitle": "上传材质",
@@ -604,7 +614,10 @@
         "backup_codes": "你的账号已重新生成备用码",
         "totp_reset": "管理员已将你的账号两步验证重置",
         "external_linked": "你的账号已绑定第三方账号「{name}」",
-        "external_unlinked": "你的账号已解绑第三方账号「{name}」"
+        "external_unlinked": "你的账号已解绑第三方账号「{name}」",
+        "passkey_added": "你的账号已添加通行密钥「{name}」",
+        "passkey_removed": "你的账号已移除通行密钥「{name}」",
+        "passkeys_reset": "管理员已将你的账号的通行密钥全部重置"
       }
     }
   },
@@ -654,7 +667,26 @@
     "deviceIP": "IP",
     "deviceAgent": "设备",
     "actions": "操作",
-    "noDevices": "没有其他已登录的设备。"
+    "noDevices": "没有其他已登录的设备。",
+    "passkey": {
+      "title": "通行密钥",
+      "hint": "用指纹、面容、Windows Hello 或手机扫码登录，不必输入密码。通行密钥登录会跳过两步验证；删除前请确认你还能用密码或其他方式登录。",
+      "none": "还没有登记通行密钥",
+      "namePlaceholder": "给这个通行密钥起个名字（如：我的笔记本）",
+      "add": "添加通行密钥",
+      "added": "通行密钥已添加",
+      "created": "添加于 {when}",
+      "lastUsed": "上次使用：{when}",
+      "neverUsed": "尚未使用",
+      "synced": "可跨设备同步",
+      "rename": "重命名",
+      "renamePrompt": "重命名通行密钥「{name}」",
+      "renamed": "已重命名",
+      "delete": "删除",
+      "deleteConfirm": "确定删除通行密钥「{name}」？删除后这个设备不能再用来登录本站。",
+      "deleted": "通行密钥已删除",
+      "cancelled": "已取消通行密钥操作。"
+    }
   },
   "myreports": {
     "title": "我的举报",
@@ -1596,7 +1628,10 @@
     "themeTrustVerified": "已验签",
     "themeTrustUnsigned": "未签名",
     "themeTrustUnknownKey": "未知签名密钥",
-    "themeTrustInvalid": "校验失败"
+    "themeTrustInvalid": "校验失败",
+    "colPasskeys": "通行密钥",
+    "resetPasskeys": "重置通行密钥",
+    "resetPasskeysConfirm": "确定重置 {name}（uid {id}）的全部通行密钥？重置后其已登记的通行密钥将全部失效，需要重新登记。"
   },
   "audit": {
     "action": {
@@ -1724,7 +1759,11 @@
       "serveraccess_server_quota_update": "修改服务器配额",
       "serveraccess_platform_credential_revoke": "平台紧急吊销服务器凭证",
       "serveraccess_fallback_update": "修改全局正版兜底开关",
-      "ygg_tokens_pruned": "清理过期的启动器令牌"
+      "ygg_tokens_pruned": "清理过期的启动器令牌",
+      "passkey_register": "登记通行密钥",
+      "passkey_delete": "删除通行密钥",
+      "passkey_clone_detected": "检测到通行密钥签名计数异常（疑似克隆）",
+      "user_passkeys_reset": "重置用户通行密钥"
     }
   },
   "pluginUi": {
@@ -1987,6 +2026,10 @@
     "indexnow_enabled": {
       "label": "把站点提交给搜索引擎",
       "desc": "材质发布、下架或删除时通知 Bing 收录或撤下对应页面；默认关闭——开启等于对外公布站点 URL，需要先在环境变量 SKIN_INDEXNOW_KEY 配好 8-128 位密钥。存量页面可用下方按钮一次性补推。"
+    },
+    "passkey_enabled": {
+      "label": "通行密钥（Passkey）",
+      "desc": "允许玩家在个人资料里登记通行密钥并免密登录，使用通行密钥登录时会跳过两步验证。默认关闭；启用要求站点地址为 https（本机调试可用 http://localhost），且站点地址不能是 IP；通行密钥绑定站点地址（site_url），换域名后已登记的通行密钥会失效，需要重新登记。"
     }
   }
 }

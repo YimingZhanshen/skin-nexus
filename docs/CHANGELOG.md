@@ -169,10 +169,43 @@ description: "SkinNexus 变更日志：按日期倒序的迭代历史，只记�
     （遇 `auth.reauth_required` 先弹密码复核再重试），`?ext=linked` 显示成功并清查询串。
   - **文档**：`plugin-spec.md` 新增 §10.6「第三方登录 Provider」、权限表/能力表/§10.4 POST 与
     §13 提示词更新；`compat-matrix.md` §4 记加性行为。
-- 验证：`gofmt` / `go build` / `go vet` / 全量 `go test`（51 包，含新出站 POST 策略、插件 provider
-  清单/注册/超时/卸载清理、store 单次消费与最后方式、webapi 用真实 JS provider 插件跑通全部回调
-  场景与日志脱敏、路由闸前缀豁免）通过；前端构建、单测（213 项）与 `check-locales` / `check-docs` /
-  `check-a11y` / `check-modal-chrome` / `check-theme-contract` 通过。
+- **同日六轮（通行密钥 Passkey / WebAuthn）**：
+  - **迁移 `0039_passkeys.sql`（三树）与存储**：`user_passkeys`（uid、credential_id 唯一、完整
+    `webauthn.Credential` JSON、sign_count、aaguid、名称、transports、backup_eligible/state、
+    created_at/last_used_at）与 `passkey_ceremonies`（token_hash 主键、uid、kind、session_json、
+    expires_at，过期索引）；`DeletePasskey` 事务内判定最后登录方式（无密码且无其它通行密钥/第三方
+    绑定拒删 409）；`DeleteExternalIdentity` 并入通行密钥计数；`DeleteUser`、
+    `DeletePasskeysByUser` 清凭据与 ceremony；`AdminUsers` 返回 `passkeyCount`；6h janitor 清理过期
+    ceremony。
+  - **依赖与配置**：引入 `github.com/go-webauthn/webauthn v0.18.2`；新增设置 `passkey_enabled`
+    （安全与限流组，默认关，保存即生效，写入时校验站点地址：https 或 http://localhost，拒绝 IP）；
+    `internal/siteurl.PasskeyOrigin` 从生效站点地址推导 RP ID 与 origin，`/api/v1/site-config`
+    下发 `passkey_enabled`；6 个新错误码（`passkey.disabled` / `verification_failed` /
+    `last_method` / `not_found` / `duplicate` / `site_unsupported`）。
+  - **Web API**（`internal/webapi/passkeys.go`）：`GET /api/v1/me/passkeys`、
+    `POST /api/v1/me/passkeys/register/begin|finish`（需 10 分钟密码复核；resident key required、
+    attestation none、UV preferred、exclude 已有凭据；`skin_pk` cookie 绑定 5 分钟单次 ceremony；
+    重复凭据 409）、`PATCH /api/v1/me/passkeys/{id}`、`DELETE /api/v1/me/passkeys/{id}`（最后方式
+    409；成功写通知与审计 `passkey_register` / `passkey_delete`）；`POST /api/v1/login/passkey/begin|finish`
+    （匿名 discoverable 登录，登录门前缀放行，同源校验，IP 滑动窗口 + 失败锁定；签名计数不前进按克隆
+    拒绝并审计 `passkey_clone_detected`；成功后更新计数/backup_state/凭据 JSON/`last_used_at`，走共享
+    `finishLogin` 尾——封禁检查、`auth.login.check` guard、会话与日志，**跳过 TOTP**）。新通知 kind
+    `security.passkey_added` / `passkey_removed` / `passkeys_reset`。
+  - **管理面**：`DELETE /api/admin/v1/users/{id}/passkeys`（沿用内联守卫，清空全部凭据与 ceremony，
+    有删除时写通知与审计 `user_passkeys_reset`）；设置写入校验 `passkey.site_unsupported`。
+  - **前端**：新增 `web/src/webauthn.js`（base64url ↔ ArrayBuffer、选项解码与 attestation/assertion
+    序列化、`createPasskey`/`getPasskey`）；`api.js` 增加 7 个方法；登录卡在启用且浏览器支持时显示
+    「使用通行密钥登录」；个人资料新增「通行密钥」区（`PasskeySection.vue`：列表、添加（遇
+    `auth.reauth_required` 先弹密码复核）、重命名、删除）；用户管理新增通行密钥列与「重置通行密钥」
+    按钮；设置页 `passkey_enabled` 开关；中英双语文案。
+  - **文档**：`deploy.md` 新增 §2.12 通行密钥（前置条件、改域名失效、跳过 TOTP、管理逃生口、反代
+    排障）；`compat-matrix.md` §4 记加性功能；`launcher-api.md` 说明不影响启动器流程。
+- 验证：`gofmt` / `go build` / `go vet` / 全量 `go test`（51 包，含 store 通行密钥 CRUD/最后方式
+  守卫/并发 ceremony、webapi 用 ES256 虚拟认证器（attestation none）跑通登记/管理/登录/错挑战/
+  错签名/重复凭据/克隆拒绝/封禁/guard/限流/站点地址门、adminapi 重置与设置校验、siteurl 推导；
+  另含新出站 POST 策略、插件 provider 清单/注册/超时/卸载清理、webapi 用真实 JS provider 插件跑通
+  全部回调场景与日志脱敏、路由闸前缀豁免）通过；前端构建、单测（221 项）与 `check-locales` /
+  `check-docs` / `check-a11y` / `check-modal-chrome` / `check-theme-contract` 通过。
 
 ## 2026-12-06 · IndexNow 提交 URL 与 canonical 对齐
 

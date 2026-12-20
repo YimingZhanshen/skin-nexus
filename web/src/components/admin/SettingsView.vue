@@ -33,7 +33,7 @@ const boolKeys = new Set([
   'serveraccess_enabled',
   'ygg_mojang_fallback', 'cdn_enabled',
   'maintenance_enabled', 'maintenance_block_protocols',
-  'captcha_recaptcha_invisible',
+  'captcha_recaptcha_invisible', 'passkey_enabled',
 ])
 const textKeys = new Set([
   'skin_domains', 'announcement', 'custom_player_name_regexp', 'texture_name_regexp',

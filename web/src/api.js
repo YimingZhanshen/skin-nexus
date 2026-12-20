@@ -70,6 +70,14 @@ export const api = {
     req('POST', `/api/v1/auth/external/${encodeURIComponent(plugin)}/${encodeURIComponent(provider)}/start`, body),
   externalIdentities: () => req('GET', '/api/v1/me/external-identities'),
   unlinkExternalIdentity: (id) => req('DELETE', `/api/v1/me/external-identities/${encodeURIComponent(id)}`),
+  // Passkeys (M6): credential management + discoverable passkey sign-in.
+  passkeys: () => req('GET', '/api/v1/me/passkeys'),
+  passkeyRegisterBegin: (name) => req('POST', '/api/v1/me/passkeys/register/begin', { name }),
+  passkeyRegisterFinish: (attestation) => req('POST', '/api/v1/me/passkeys/register/finish', attestation),
+  passkeyRename: (id, name) => req('PATCH', `/api/v1/me/passkeys/${encodeURIComponent(id)}`, { name }),
+  passkeyDelete: (id) => req('DELETE', `/api/v1/me/passkeys/${encodeURIComponent(id)}`),
+  loginPasskeyBegin: () => req('POST', '/api/v1/login/passkey/begin'),
+  loginPasskeyFinish: (assertion) => req('POST', '/api/v1/login/passkey/finish', assertion),
   // 站内通知 (2026-11-02): inbox 列表（分页 / 只看未读）与标记已读。
   notifications: (page, perPage, unread) =>
     req('GET', `/api/v1/me/notifications?page=${Number(page) || 1}&perPage=${Number(perPage) || 20}${unread ? '&unread=1' : ''}`),

@@ -169,6 +169,7 @@ func (b *Backend) Handler() http.Handler {
 	mux.HandleFunc("PUT /api/admin/v1/users/{id}/verification", b.auth(b.handleUserSetVerification))
 	mux.HandleFunc("PUT /api/admin/v1/users/{id}/permission", b.auth(b.handleUserSetPermission))
 	mux.HandleFunc("DELETE /api/admin/v1/users/{id}/2fa", b.auth(b.handleUserReset2FA))
+	mux.HandleFunc("DELETE /api/admin/v1/users/{id}/passkeys", b.auth(b.handleUserResetPasskeys))
 	mux.HandleFunc("DELETE /api/admin/v1/users/{id}", b.auth(b.handleUserDelete))
 	mux.HandleFunc("GET /api/admin/v1/users/{id}/closet", b.auth(b.handleAdminClosetList))
 	mux.HandleFunc("PUT /api/admin/v1/users/{id}/closet/{cid}", b.auth(b.handleAdminClosetRename))

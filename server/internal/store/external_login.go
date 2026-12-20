@@ -248,6 +248,11 @@ func (m *Mysql) DeleteExternalIdentity(ctx context.Context, uid, id int64) error
 		`SELECT COUNT(*) FROM external_identities WHERE uid = ? AND id <> ?`, uid, id).Scan(&others); err != nil {
 		return err
 	}
+	var passkeys int
+	if err := tx.QueryRowContext(ctx,
+		`SELECT COUNT(*) FROM user_passkeys WHERE uid = ?`, uid).Scan(&passkeys); err != nil {
+		return err
+	}
 	var algo string
 	err = tx.QueryRowContext(ctx, `SELECT password_algo FROM users WHERE id = ?`, uid).Scan(&algo)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -256,7 +261,7 @@ func (m *Mysql) DeleteExternalIdentity(ctx context.Context, uid, id int64) error
 	if err != nil {
 		return err
 	}
-	if algo == "none" && others == 0 {
+	if algo == "none" && others == 0 && passkeys == 0 {
 		return ErrLastLoginMethod
 	}
 	res, err := tx.ExecContext(ctx, `DELETE FROM external_identities WHERE id = ? AND uid = ?`, id, uid)

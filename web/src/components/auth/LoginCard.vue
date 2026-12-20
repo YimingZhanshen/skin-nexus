@@ -15,9 +15,15 @@
 // Captcha (M4): when the site has one enabled, the widget sits above the
 // submit row; a submit without a token only shows the hint (no request), and
 // the widget is reset after every submit that was actually sent.
+//
+// Passkeys (M6): when the operator enabled them and the browser supports
+// WebAuthn, a discoverable passkey sign-in button sits beside the password
+// form. The assertion is a strong possession + user-verification proof, so
+// the server skips the TOTP step on this path.
 import { computed, inject, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { api } from '../../api.js'
+import { getPasskey, passkeySupported } from '../../webauthn.js'
 import CaptchaWidget from '../CaptchaWidget.vue'
 import ExternalAuthButtons from './ExternalAuthButtons.vue'
 import PluginSlot from '../plugin/PluginSlot.vue'
@@ -42,6 +48,8 @@ const externalProviders = computed(() => {
   return Array.isArray(list) ? list : []
 })
 const extBusy = ref('')
+const pkBusy = ref(false)
+const passkeyOn = computed(() => !!(siteConf.value && siteConf.value.passkey_enabled) && passkeySupported())
 
 // Only resume a logged-out page that is not the auth card itself; passing
 // /login or /register as next would just bounce the player back here.
@@ -185,6 +193,32 @@ function backToLogin() {
   backupMode.value = false
   authErr.value = ''
 }
+
+async function doPasskeyLogin() {
+  if (pkBusy.value || authBusy.value || locked.value || extBusy.value) return
+  authErr.value = ''
+  pkBusy.value = true
+  try {
+    const options = await api.loginPasskeyBegin()
+    const assertion = await getPasskey(options)
+    const res = await api.loginPasskeyFinish(assertion)
+    setSessionUser(res)
+    await afterLogin()
+  } catch (e) {
+    // A dismissed browser prompt rejects with NotAllowedError/AbortError; the
+    // server's own failures already carry a translated message.
+    if (e && (e.name === 'NotAllowedError' || e.name === 'AbortError')) {
+      authErr.value = t('auth.passkeyFailedErr')
+    } else {
+      loginFailed(e)
+    }
+    return
+  } finally {
+    pkBusy.value = false
+  }
+  if (!user.value) return
+  finishAuth()
+}
 </script>
 
 <template>
@@ -203,17 +237,22 @@ function backToLogin() {
       </div>
       <ExternalAuthButtons
         :providers="externalProviders"
-        :disabled="authBusy || locked || !!extBusy"
+        :disabled="authBusy || locked || !!extBusy || pkBusy"
         :busy-key="extBusy"
         @start="startExternal"
       />
+      <div v-if="passkeyOn" class="row" style="margin-top: 8px;">
+        <button type="button" class="secondary" :disabled="authBusy || locked || pkBusy || !!extBusy" @click="doPasskeyLogin">
+          {{ pkBusy ? t('common.pleaseWait') : t('auth.passkeySignIn') }}
+        </button>
+      </div>
       <CaptchaWidget v-if="captchaCfg" ref="captchaRef"
                      :key="captchaCfg.provider + '|' + captchaCfg.site_key + '|' + captchaCfg.invisible"
                      :provider="captchaCfg.provider" :site-key="captchaCfg.site_key"
                      :invisible="!!captchaCfg.invisible" :lang="locale" />
       <div class="error" role="alert" v-if="authErr || locked">{{ locked ? waitText() : authErr }}</div>
       <div class="row" style="margin-top: 16px;">
-        <button :disabled="authBusy || locked" @click="doLogin">{{ authBusy ? t('common.pleaseWait') : t('common.login') }}</button>
+        <button :disabled="authBusy || locked || pkBusy" @click="doLogin">{{ authBusy ? t('common.pleaseWait') : t('common.login') }}</button>
         <button class="secondary" @click="goto('register')">{{ t('common.register') }}</button>
       </div>
     </template>

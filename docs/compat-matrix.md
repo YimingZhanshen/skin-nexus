@@ -180,6 +180,7 @@ JWT access token 实测形状：`aud="2"（shared_client_id）、sub=uid、scope
 | 两步验证（2FA）与登录设备 | 🔧 加性行为（2026-12-21 起） | 仅对在网页开启 TOTP 的账号生效：启动器密码栏填「原密码 + 当前 6 位验证码」（直接拼接、无空格、不接受备用码、refresh 不变）；未开启的账号交互与现行完全一致（深说见下） |
 | 人机验证（验证码） | 🔧 加性行为（2026-12-21 起） | 默认关闭；开启后注册/密码登录/找回密码需带 `X-Captcha-Response` 令牌，校验失败或不可用一律拒绝；不影响 Yggdrasil 与已登录会话（深说见下） |
 | 第三方登录 | 🔧 加性行为（2026-12-21 起） | 不内置任何提供商；由声明 `login:provider` 的插件提供，核心负责 state/PKCE/回调校验/账号规则/2FA/审计；首次登录建无密码账号（可找回密码设密），不按邮箱自动绑定（深说见下） |
+| 通行密钥（Passkey / WebAuthn） | ✨ 加性功能（2026-12-21 起） | 默认关闭的增强面，不属于老站协议：仅新增 `/api/v1/me/passkeys*` 与 `/api/v1/login/passkey/*` 网页接口，不改 Yggdrasil 与老站任何端点（深说见下） |
 | 老站 `password` 列为空的账号 | 🔧 偏差备案（2026-11-07 起） | 空摘要一律先拒；空密码列不再能用任何密码登录，需找回密码或管理员代设（深说见下） |
 | `skinDomains` 带端口条目 | 🔧 偏差备案（2026-11-09 起） | 为带端口条目追加去端口孪生（只增不改）；无端口部署输出一模一样（深说见下） |
 | `skinDomains` 条目的大小写 | 🔧 偏差备案（2026-11-13 起） | 为条目追加小写孪生（只增不改）；另归一 `bs_root` 消重复行（深说见下） |
@@ -296,5 +297,17 @@ JWT access token 实测形状：`aud="2"（shared_client_id）、sub=uid、scope
   密码登录不可用，可走「忘记密码」设密。绑定需已登录且 10 分钟内通过密码复核；解绑最后一个登录方式
   被拒（409 `external.last_method`）；插件停用只隐藏入口、卸载才删绑定与待处理 state。
   开启 TOTP 的账号登录后仍进两步验证；老站无此接口，不属兼容缺口。
+- **通行密钥（Passkey）**：默认关闭（`passkey_enabled=0`），启用要求站点地址为 https 主机名
+  （本机调试允许 `http://localhost`，IP 地址站点拒绝）；RP ID 绑定 `site_url` 的主机名，换域名后
+  旧凭据失效需重新登记。登记走 `POST /api/v1/me/passkeys/register/begin|finish`（需 10 分钟内密码
+  复核；resident key required、attestation `none`、UV preferred），另提供列表、重命名（PATCH）、
+  删除（DELETE）；`skin_pk` cookie 绑定 5 分钟单次 ceremony，凭据 ID 全局唯一（冲突 409
+  `passkey.duplicate`）。登录走 `POST /api/v1/login/passkey/begin|finish`（匿名，按 IP 限流与失败
+  锁定，discoverable 断言 `userHandle` = uid 8 字节大端）：**跳过 TOTP**，仍过封禁（403
+  `auth.banned`）与 `auth.login.check` guard；签名计数必须前进，否则拒绝（401
+  `passkey.verification_failed`）并写审计 `passkey_clone_detected`。删除最后一个登录方式被拒
+  （409 `passkey.last_method`，无密码且无第三方绑定时）；管理员可在用户管理重置（`DELETE
+  /api/admin/v1/users/{id}/passkeys`，审计 `user_passkeys_reset`）。启动器 / Yggdrasil 契约零改动，
+  老站无此功能，不属兼容缺口。
 
 </details>

@@ -188,6 +188,18 @@ const (
 	MsgExternalLastMethod       = "external.last_method"
 	MsgExternalIdentityNotFound = "external.identity_not_found"
 
+	// passkeys / WebAuthn (M6). verification_failed collapses every failed
+	// ceremony check (bad challenge, expired ceremony, unknown credential,
+	// bad signature, sign-counter replay): the endpoint never says which.
+	MsgPasskeyDisabled     = "passkey.disabled"
+	MsgPasskeyVerifyFailed = "passkey.verification_failed"
+	MsgPasskeyLastMethod   = "passkey.last_method"
+	MsgPasskeyNotFound     = "passkey.not_found"
+	MsgPasskeyDuplicate    = "passkey.duplicate"
+	// The settings panel refused to turn passkeys on because the effective
+	// site URL cannot host them (needs https, or http on localhost).
+	MsgPasskeySiteUnsupported = "passkey.site_unsupported"
+
 	// indexnow (manual push from the settings panel)
 	// The operator pressed the button before the feature was usable: the
 	// sentence names the missing half so the fix is obvious.

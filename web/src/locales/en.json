@@ -229,6 +229,14 @@
     "user": {
       "admin_protected": "This account is protected and cannot be deleted",
       "not_found": "User not found"
+    },
+    "passkey": {
+      "disabled": "Passkeys are not enabled on this site",
+      "verification_failed": "The passkey could not be verified — try again or use another sign-in method",
+      "last_method": "This is the only way to sign in to this account — set a password or add another sign-in method first",
+      "not_found": "No such passkey — it may already have been removed",
+      "duplicate": "This passkey is already registered",
+      "site_unsupported": "Passkeys need an https site URL (http://localhost is fine for local testing), and the site host cannot be an IP address"
     }
   },
   "common": {
@@ -374,7 +382,9 @@
     "nicknameRule": "2–24 characters: letters, digits, underscore or Chinese",
     "externalOr": "Or use a third-party account",
     "externalSignIn": "Sign in with {label}",
-    "externalFailedErr": "Third-party sign-in did not complete — try again, or sign in with your password."
+    "externalFailedErr": "Third-party sign-in did not complete — try again, or sign in with your password.",
+    "passkeySignIn": "Sign in with a passkey",
+    "passkeyFailedErr": "Passkey sign-in did not complete — try again, or sign in with your password."
   },
   "dashboard": {
     "uploadTitle": "Upload texture",
@@ -604,7 +614,10 @@
         "backup_codes": "New backup codes were generated for your account",
         "totp_reset": "An administrator reset two-factor authentication for your account",
         "external_linked": "Third-party account “{name}” was linked to your account",
-        "external_unlinked": "Third-party account “{name}” was unlinked from your account"
+        "external_unlinked": "Third-party account “{name}” was unlinked from your account",
+        "passkey_added": "Passkey “{name}” was added to your account",
+        "passkey_removed": "Passkey “{name}” was removed from your account",
+        "passkeys_reset": "An administrator reset all passkeys for your account"
       }
     }
   },
@@ -654,7 +667,26 @@
     "deviceIP": "IP",
     "deviceAgent": "Device",
     "actions": "Actions",
-    "noDevices": "No other devices are signed in."
+    "noDevices": "No other devices are signed in.",
+    "passkey": {
+      "title": "Passkeys",
+      "hint": "Sign in with a fingerprint, face, Windows Hello or your phone instead of a password. Passkey sign-in skips two-factor verification; before removing one, make sure you can still sign in with your password or another method.",
+      "none": "No passkeys registered yet",
+      "namePlaceholder": "Name this passkey (e.g. Work laptop)",
+      "add": "Add a passkey",
+      "added": "Passkey added",
+      "created": "Added {when}",
+      "lastUsed": "Last used {when}",
+      "neverUsed": "Not used yet",
+      "synced": "Synced across devices",
+      "rename": "Rename",
+      "renamePrompt": "Rename passkey “{name}”",
+      "renamed": "Passkey renamed",
+      "delete": "Remove",
+      "deleteConfirm": "Remove passkey “{name}”? This device will no longer be able to sign in to this site.",
+      "deleted": "Passkey removed",
+      "cancelled": "Passkey setup was cancelled."
+    }
   },
   "myreports": {
     "title": "My reports",
@@ -1596,7 +1628,10 @@
     "themeTrustVerified": "Verified",
     "themeTrustUnsigned": "Unsigned",
     "themeTrustUnknownKey": "Unknown signing key",
-    "themeTrustInvalid": "Validation failed"
+    "themeTrustInvalid": "Validation failed",
+    "colPasskeys": "Passkeys",
+    "resetPasskeys": "Reset passkeys",
+    "resetPasskeysConfirm": "Reset all passkeys for {name} (uid {id})? Every registered passkey will stop working and must be registered again."
   },
   "audit": {
     "action": {
@@ -1724,7 +1759,11 @@
       "serveraccess_server_quota_update": "Server quota changed",
       "serveraccess_platform_credential_revoke": "Server credential revoked by the platform",
       "serveraccess_fallback_update": "Global premium fallback switch changed",
-      "ygg_tokens_pruned": "Expired launcher tokens pruned"
+      "ygg_tokens_pruned": "Expired launcher tokens pruned",
+      "passkey_register": "Passkey registered",
+      "passkey_delete": "Passkey removed",
+      "passkey_clone_detected": "Passkey signature counter anomaly detected (possible clone)",
+      "user_passkeys_reset": "User passkeys reset"
     }
   },
   "pluginUi": {
@@ -1987,6 +2026,10 @@
     "indexnow_enabled": {
       "label": "Submit to search engines",
       "desc": "Notifies Bing when textures are published, unpublished or deleted; off by default because it publishes site URLs. Needs a well-formed 8-128 character SKIN_INDEXNOW_KEY environment value. Use the button below to submit existing pages."
+    },
+    "passkey_enabled": {
+      "label": "Passkeys (WebAuthn)",
+      "desc": "Lets players register passkeys from their profile and sign in without a password; passkey sign-in skips two-factor verification. Off by default; enabling requires an https site URL (http://localhost is allowed for local testing) and a non-IP host. Passkeys are bound to the site URL (site_url): after a domain change, previously registered passkeys stop working and must be registered again."
     }
   }
 }

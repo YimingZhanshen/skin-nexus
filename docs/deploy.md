@@ -950,6 +950,34 @@ docker compose exec skin-nexus /app/skin-nexus backup --out /data/backups/pre-up
   写审计 `cli_disable_captcha`（记下关闭前的服务商）；已关闭时再运行打印
   `captcha is not enabled; nothing changed` 且不重复审计。
 
+### 2.12 通行密钥（Passkey / WebAuthn）
+
+玩家可用系统自带的指纹、面容、Windows Hello 或手机扫码代替密码登录网页（**默认关闭**，增强面功能）。
+
+- **开启前置条件**：管理员在「管理 → 站点设置 → 安全与限流」打开 `passkey_enabled`，**保存即生效**
+  （无新增 env；保存时会校验站点地址）。要求生效的站点地址（`site_url`，未设置时回落到
+  `SKIN_BASE_URL`）是 `https://主域名[:端口]`，本机调试允许 `http://localhost[:端口]`；**IP 地址站点
+  不支持**（WebAuthn 的 RP ID 必须是域名）。`site_url` 在启动时解析，改域名需重启，且 **更换站点
+  域名会使已登记的通行密钥全部失效**（凭据绑定原主机名），玩家需在新域名下重新登记。
+- **玩家侧**：个人资料 → 账号安全 → 「通行密钥」可添加、重命名、删除；开启 `passkey_enabled` 且浏览器
+  支持 WebAuthn 时，登录卡出现「使用通行密钥登录」。登记要求可发现凭据（resident key）、
+  attestation `none`、UV preferred；每次登记前需 10 分钟内通过密码（开启两步验证时连同验证码）复核。
+  删除最后一个通行密钥受「最后登录方式」守卫：账号无密码且无第三方绑定时拒绝（409
+  `passkey.last_method`）。
+- **登录**：`POST /api/v1/login/passkey/begin` 与 `/finish`（匿名、按 IP 滑动窗口限流 + 失败锁定，
+  `skin_pk` HttpOnly cookie 绑定 5 分钟单次 ceremony，校验同源）。**通行密钥登录跳过两步验证**
+  （强持有 + 用户验证），但仍过封禁检查与 `auth.login.check` 插件 guard。签名计数必须前进，计数不增
+  按疑似克隆拒绝登录（401 `passkey.verification_failed`，写审计 `passkey_clone_detected`），且不更新
+  上次使用时间。Yggdrasil / 启动器登录不受影响。
+- **管理逃生口**：「管理 → 用户管理」新增「通行密钥」列（数量）；玩家丢了设备可在对应行点
+  「重置通行密钥」（`DELETE /api/admin/v1/users/{id}/passkeys`，沿用内联守卫：不可操作自己或同级/
+  更高权限账号），清空全部通行密钥与待完成 ceremony，写站内通知与审计 `user_passkeys_reset`。
+  通行密钥存 `user_passkeys` 表（凭据 ID 唯一键、公钥与计数），ceremony 存 `passkey_ceremonies`
+  表并由后台任务每 6 小时清理过期行；备份策略与其它表相同。
+- **反代 / 排障**：浏览器地址栏必须是 https（TLS 在反代终结时 `site_url` 写 https 公网地址），
+  反代/WAF 不要拦截 `/api/v1/me/passkeys*` 与 `/api/v1/login/passkey/*` 的 JSON 请求；登录卡不显示
+  按钮时先查 `passkey_enabled`、站点地址是否满足前置条件、浏览器是否支持 WebAuthn。
+
 ## 三、Nginx 反代（前置 HTTPS 证书）
 
 ```nginx

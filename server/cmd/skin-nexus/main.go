@@ -579,6 +579,11 @@ func main() {
 			} else if n > 0 {
 				slog.Info("login_challenges: purged expired row(s)", "count", n)
 			}
+			if n, err := st.PurgeExpiredPasskeyCeremonies(bg); err != nil {
+				slog.Warn("passkey_ceremonies: purge failed", "error", err)
+			} else if n > 0 {
+				slog.Info("passkey_ceremonies: purged expired row(s)", "count", n)
+			}
 		}
 	}()
 	backend := webapi.New(st, ts, yggSvc)

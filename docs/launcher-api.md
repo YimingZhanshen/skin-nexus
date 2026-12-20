@@ -31,6 +31,9 @@ description: "面向桌面启动器的 Launcher API v1 摘要：设备码登录�
 「原密码 + 当前 6 位验证码」直接拼接（无空格，备用码不可用），失败回 403
 `ForbiddenOperationException`、`errorMessage` 给出本地化提示（详见 [compat-matrix.md](compat-matrix.md) §4）。
 
+通行密钥（Passkey）只作用于网页登录（可跳过两步验证），不改变启动器与 Yggdrasil 的任何流程；
+开启了通行密钥的账号仍可照常用密码 + 验证码走启动器登录。
+
 ## 能力
 
 - 账号：昵称、头像 URL、角色上限/数量、存储用量

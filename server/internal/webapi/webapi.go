@@ -325,6 +325,15 @@ func (b *Backend) Handler() http.Handler {
 	mux.HandleFunc("POST /api/v1/login", b.handleLogin)
 	// Second step of a password sign-in when TOTP is confirmed; open route.
 	mux.HandleFunc("POST /api/v1/login/2fa", b.handleLogin2FA)
+	// Passkeys (M6): discoverable login begin/finish are open auth routes like
+	// /login and /login/2fa; credential management is session-scoped.
+	mux.HandleFunc("POST /api/v1/login/passkey/begin", b.handlePasskeyLoginBegin)
+	mux.HandleFunc("POST /api/v1/login/passkey/finish", b.handlePasskeyLoginFinish)
+	mux.HandleFunc("GET /api/v1/me/passkeys", b.handlePasskeysList)
+	mux.HandleFunc("POST /api/v1/me/passkeys/register/begin", b.handlePasskeyRegisterBegin)
+	mux.HandleFunc("POST /api/v1/me/passkeys/register/finish", b.handlePasskeyRegisterFinish)
+	mux.HandleFunc("PATCH /api/v1/me/passkeys/{id}", b.handlePasskeyRename)
+	mux.HandleFunc("DELETE /api/v1/me/passkeys/{id}", b.handlePasskeyDelete)
 	// Third-party login (M5): provider start + callback are open auth routes
 	// (see webGateExemptPrefix); identity management is session-scoped.
 	mux.HandleFunc("POST /api/v1/auth/external/{plugin}/{provider}/start", b.handleExternalStart)
@@ -659,6 +668,7 @@ func (b *Backend) handleSiteConfig(w http.ResponseWriter, r *http.Request) {
 			"oidc_enabled":         b.OIDCEnabled,
 			"serveraccess_enabled": b.ServerAccessEnabled != nil && b.ServerAccessEnabled(),
 			"external_providers":   b.externalProviders(),
+			"passkey_enabled":      func() bool { _, ok := b.passkeyRP(r.Context()); return ok }(),
 			"maintenance": map[string]bool{
 				"enabled":         maint.Truthy(optVal("maintenance_enabled")),
 				"block_protocols": maint.Truthy(optVal("maintenance_block_protocols")),

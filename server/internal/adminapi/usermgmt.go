@@ -346,6 +346,38 @@ func (b *Backend) handleUserReset2FA(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
+// DELETE /api/admin/v1/users/{id}/passkeys — clear every passkey of a player
+// (operator reset, e.g. a lost device). The inline guards apply (no self edit,
+// strictly lower-ranked targets only). Notifies and audits when at least one
+// credential was removed.
+func (b *Backend) handleUserResetPasskeys(w http.ResponseWriter, r *http.Request) {
+	id, ok := idParam(r)
+	if !ok {
+		writeErrCode(w, http.StatusBadRequest, "bad id", i18n.MsgBadID)
+		return
+	}
+	if reason := b.inlineGuard(r, id); reason != guardOK {
+		writeGuard(w, reason)
+		return
+	}
+	n, err := b.Store.DeletePasskeysByUser(r.Context(), id)
+	if err != nil {
+		writeErrCode(w, http.StatusInternalServerError, "update failed", i18n.MsgInternal)
+		return
+	}
+	if n == 0 {
+		if _, uerr := b.Store.UserByID(r.Context(), id); errors.Is(uerr, store.ErrNotFound) {
+			writeErrCode(w, http.StatusNotFound, "user not found", i18n.MsgUserNotFound)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "deleted": 0})
+		return
+	}
+	_ = b.Store.InsertNotification(r.Context(), id, store.NotifSecurityPasskeysReset, 0, "")
+	b.Store.InsertAudit(r.Context(), actorUID(r), "user_passkeys_reset", map[string]any{"target": id, "count": n})
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "deleted": n})
+}
+
 // PUT /api/admin/v1/users/{id}/permission {permission} — change the legacy
 // blessing permission. Three guards (archive §6.2, blessing source-verified):
 //   - only strictly-lower-permission targets (inlineGuard, incl. no self)

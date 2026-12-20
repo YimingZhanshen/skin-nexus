@@ -51,6 +51,7 @@ var testTables = []string{
 	"host_jobs", "texture_reports", "texture_tombstones",
 	"email_verify_tokens", "notifications",
 	"external_identities", "external_login_states",
+	"user_passkeys", "passkey_ceremonies",
 	"legacy_users", "legacy_players", "legacy_textures", "legacy_uuid",
 	"legacy_options", "legacy_user_closet", "legacy_invitation_codes",
 }

@@ -11,6 +11,7 @@ import { formatWhen } from '../format.js'
 import PluginSlot from '../components/plugin/PluginSlot.vue'
 import WearTexturePicker from '../components/WearTexturePicker.vue'
 import AccountSecurityCard from '../components/AccountSecurityCard.vue'
+import PasskeySection from '../components/PasskeySection.vue'
 
 const { t } = useI18n()
 const siteConfig = inject('siteConfig', null)
@@ -262,6 +263,9 @@ onMounted(async () => {
 
     <!-- account security (M3): two-factor authentication + sign-in devices -->
     <AccountSecurityCard :me="me" @refresh="refreshProfileMe" />
+
+    <!-- passkeys (M6): passwordless sign-in credentials -->
+    <PasskeySection :me="me" />
 
     <!-- third-party sign-in accounts (M5) -->
     <section v-if="showExternal" class="external-section">
