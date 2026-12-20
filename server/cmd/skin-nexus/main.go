@@ -584,6 +584,13 @@ func main() {
 			} else if n > 0 {
 				slog.Info("passkey_ceremonies: purged expired row(s)", "count", n)
 			}
+			// IndexNow ledger keeps accepted rows for 90 days for the panel's
+			// recent list; failed and pending rows stay until reset or retried.
+			if n, err := st.PurgeIndexNowSubmissions(bg, time.Now().UTC().Add(-90*24*time.Hour)); err != nil {
+				slog.Warn("indexnow_submissions: purge failed", "error", err)
+			} else if n > 0 {
+				slog.Info("indexnow_submissions: purged accepted rows older than 90d", "count", n)
+			}
 		}
 	}()
 	backend := webapi.New(st, ts, yggSvc)
@@ -603,7 +610,34 @@ func main() {
 	if u, err := url.Parse(cfg.BaseURL); err == nil {
 		indexNow.Host = u.Hostname()
 	}
-	backend.IndexNow = indexNow
+	// The submit ledger (M7) sits between the site and the engine: every URL
+	// is recorded first, then attempted immediately; failures are retried by a
+	// 90s sweep while the panel switch is on.
+	indexNowQueue := indexnow.NewDispatcher(indexNow, st)
+	backend.IndexNow = indexNowQueue
+	indexNowCtx, indexNowCancel := context.WithCancel(context.Background())
+	go func() {
+		ticker := time.NewTicker(90 * time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-indexNowCtx.Done():
+				return
+			case <-ticker.C:
+				if !indexNowQueue.Ready() {
+					continue
+				}
+				sctx, cancel := context.WithTimeout(indexNowCtx, 30*time.Second)
+				attempted, accepted, failed, err := indexNowQueue.AttemptDue(sctx)
+				cancel()
+				if err != nil {
+					slog.Warn("indexnow: retry sweep", "error", err)
+				} else if attempted > 0 {
+					slog.Info("indexnow: retry sweep", "attempted", attempted, "accepted", accepted, "failed", failed)
+				}
+			}
+		}
+	}()
 	// The SPA gates its authorized-apps/device pages on this flag; without it
 	// those nav entries lead to a 404 whenever OIDC is off.
 	backend.OIDCEnabled = cfg.OIDCEnabled
@@ -759,7 +793,7 @@ func main() {
 	pub := publicapi.New(st, ts)
 	pub.TextureURL = pluginHost.TextureURL
 	admin := adminapi.New(st, yggSvc)
-	admin.IndexNow = indexNow       // event, strike/delete and manual settings-panel pushes share the web path's client
+	admin.IndexNow = indexNowQueue  // event, strike/delete and manual settings-panel pushes share the web path's queue and ledger
 	admin.Account = backend.Account // deletion runs through the same guards/events as the user path
 	admin.Jobs = jobs.New(st.DBX())
 	// The panel asks the *same* question the user centre asks, about the same
@@ -1269,6 +1303,7 @@ func main() {
 		// inside Docker's default 10s stop timeout before SIGKILL.
 		slog.Info("received signal, shutting down", "sig", sig)
 		unionCancel()
+		indexNowCancel()
 		_ = pluginHost.Close()
 		sastack.stopRetention()
 		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)

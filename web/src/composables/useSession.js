@@ -92,8 +92,12 @@ export function useSession() {
     } catch (cause) {
       if (current !== generation) return { current, next: null }
       if (isSessionLoss(cause)) {
+        // An anonymous visitor has no session to lose: the boot /me 401 is the
+        // answer "not signed in", not a reason to reset the shell to / and the
+        // login card — public deep links like /skinlib and /help must survive.
+        const hadUser = user.value !== null
         setSessionUser(null)
-        notifyUnauthorized()
+        if (hadUser) notifyUnauthorized()
         return { current, next: null }
       }
       // Network/5xx failures say nothing about the current cookie. Callers

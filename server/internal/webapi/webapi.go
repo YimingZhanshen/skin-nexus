@@ -115,10 +115,10 @@ type Backend struct {
 	OnUserLifecycle   func(ctx context.Context, e plugin.UserLifecycleEvent)
 	// Account is the shared character/texture service (nil = legacy paths off).
 	Account *account.Service
-	// IndexNow pings search engines when a public detail page changes
-	// (nil = off; main wires the client, whose Enabled resolver backs the
-	// settings-panel toggle).
-	IndexNow *indexnow.Client
+	// IndexNow records public detail-page changes in the submit ledger and
+	// attempts them asynchronously (nil = off; main wires the dispatcher, whose
+	// client Enabled resolver backs the settings-panel toggle).
+	IndexNow *indexnow.Dispatcher
 	// v2 generic events/guards (nil = no plugins).
 	CheckGuard func(ctx context.Context, kind string, p plugin.EventPayload) error
 	OnEvent    func(ctx context.Context, kind string, p plugin.EventPayload)

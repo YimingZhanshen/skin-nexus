@@ -393,9 +393,11 @@ func (b *Backend) handleTextureReport(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusCreated, map[string]any{"ok": true})
 }
 
-// indexNowPush notifies search engines that public detail pages changed
-// (publish / unpublish / delete). Best-effort: the push runs on a bounded
-// background goroutine and its failures never reach the user.
+// indexNowPush records search-engine notifications for public detail pages
+// that changed (publish / unpublish / delete). The dispatcher enqueues them in
+// the submit ledger first and then attempts them on a bounded background
+// goroutine; failures stay queued for the retry sweep, and nothing reaches the
+// user.
 func (b *Backend) indexNowPush(tids ...int64) {
 	if b.IndexNow == nil || len(tids) == 0 {
 		return

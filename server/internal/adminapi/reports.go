@@ -9,14 +9,15 @@ import (
 	"skin-nexus/server/internal/account"
 	"skin-nexus/server/internal/avatargen"
 	"skin-nexus/server/internal/i18n"
+	"skin-nexus/server/internal/seo"
 	"skin-nexus/server/internal/siteurl"
 	"skin-nexus/server/internal/store"
 	"skin-nexus/server/internal/ygg"
 )
 
-// indexNowPush tells search engines the detail page left the public library —
-// the admin strike and delete paths change crawlability exactly like the
-// owner-side visibility flip in webapi.
+// indexNowPush records search-engine notifications for the detail pages the
+// admin strike and delete paths removed from the public library — the same
+// ledger-first path and canonical `?hl=` form as the owner-side flips in webapi.
 func (b *Backend) indexNowPush(tids ...int64) {
 	if b.IndexNow == nil || len(tids) == 0 {
 		return
@@ -24,7 +25,7 @@ func (b *Backend) indexNowPush(tids ...int64) {
 	base := strings.TrimRight(siteurl.Get(), "/")
 	urls := make([]string, 0, len(tids))
 	for _, tid := range tids {
-		urls = append(urls, base+"/skinlib/"+strconv.FormatInt(tid, 10))
+		urls = append(urls, seo.XDefaultLocaleURL(base+"/skinlib/"+strconv.FormatInt(tid, 10)))
 	}
 	b.IndexNow.PushAsync(urls)
 }

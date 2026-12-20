@@ -6,6 +6,7 @@ import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { fetchJSON } from '../../adminApi.js'
 import { confirmDialog } from '../../dialog.js'
+import { formatWhen } from '../../format.js'
 import CaptchaWidget from '../CaptchaWidget.vue'
 import ThemeMarketSection from './ThemeMarketSection.vue'
 import SeoSection from './SeoSection.vue'
@@ -119,6 +120,7 @@ async function saveSetting(s) {
     setOk.value = t('common.saved')
     emit('settings-changed', s.key, s.value)
     await loadSettings()
+    if (s.key === 'indexnow_enabled' && indexnowOn.value) await loadIndexNowSubs()
   } catch (e) {
     // review P2-10: refetch so the UI doesn't keep a toggled-but-unsaved value
     await loadSettings()
@@ -204,6 +206,30 @@ const indexnowOn = computed(() =>
 const indexnowBusy = ref(false)
 const indexnowMsg = ref('')
 const indexnowErr = ref('')
+// Submit ledger (M7): counts, the newest ten rows and the retry-failed action
+// live next to the manual push so both read as one IndexNow section.
+const indexnowSubs = ref([])
+const indexnowCounts = ref({ ok: 0, pending: 0, failed: 0 })
+const indexnowSubsErr = ref('')
+const indexnowRetryBusy = ref(false)
+const indexnowRetryMsg = ref('')
+const indexnowStatusText = (s) => {
+  if (s === 'ok') return t('admin.settings.indexnowStatusOk')
+  if (s === 'failed') return t('admin.settings.indexnowStatusFailed')
+  return t('admin.settings.indexnowStatusPending')
+}
+async function loadIndexNowSubs() {
+  if (disposed) return
+  indexnowSubsErr.value = ''
+  try {
+    const d = await fetchJSON('/api/admin/v1/indexnow/submissions?page=1&pageSize=10')
+    if (disposed) return
+    indexnowSubs.value = d.submissions || []
+    indexnowCounts.value = d.counts || { ok: 0, pending: 0, failed: 0 }
+  } catch (e) {
+    if (!disposed) indexnowSubsErr.value = e.message
+  }
+}
 async function indexnowPush() {
   if (disposed || indexnowBusy.value) return
   indexnowBusy.value = true
@@ -220,10 +246,27 @@ async function indexnowPush() {
     } else {
       indexnowMsg.value = t('admin.settings.indexnowPushDone', { urls: d.urls, batches: d.batches })
     }
+    await loadIndexNowSubs()
   } catch (e) {
     if (!disposed) indexnowErr.value = e.message
   } finally {
     if (!disposed) indexnowBusy.value = false
+  }
+}
+async function indexnowRetryFailed() {
+  if (disposed || indexnowRetryBusy.value) return
+  indexnowRetryBusy.value = true
+  indexnowRetryMsg.value = ''
+  indexnowErr.value = ''
+  try {
+    const d = await fetchJSON('/api/admin/v1/indexnow/retry-failed', { method: 'POST' })
+    if (disposed) return
+    indexnowRetryMsg.value = t('admin.settings.indexnowRetryDone', { n: d.requeued || 0 })
+    await loadIndexNowSubs()
+  } catch (e) {
+    if (!disposed) indexnowErr.value = e.message
+  } finally {
+    if (!disposed) indexnowRetryBusy.value = false
   }
 }
 
@@ -232,6 +275,7 @@ async function load() {
   // own retry banner, so the settings screen does not serialize them.
   await loadSettings()
   await loadAppearance()
+  if (indexnowOn.value) await loadIndexNowSubs()
 }
 
 // Captcha self-test (M4): the widget renders from the saved settings (a
@@ -348,6 +392,27 @@ onBeforeUnmount(() => { disposed = true; settingsSeq++; appearanceSeq++; appeara
           </div>
           <div class="success" role="status" v-if="indexnowMsg">{{ indexnowMsg }}</div>
           <div class="error" role="alert" v-if="indexnowErr">{{ indexnowErr }}</div>
+          <div v-if="indexnowOn" class="indexnow-ledger">
+            <div class="row" style="margin-top: 8px; gap: 8px; align-items: center; flex-wrap: wrap;">
+              <span class="muted indexnow-counts">{{ t('admin.settings.indexnowQueueCounts', indexnowCounts) }}</span>
+              <button type="button" class="secondary" :disabled="indexnowRetryBusy || !indexnowCounts.failed" @click="indexnowRetryFailed">
+                {{ indexnowRetryBusy ? t('admin.settings.indexnowRetryBusy') : t('admin.settings.indexnowRetryFailed') }}
+              </button>
+            </div>
+            <div class="success" role="status" v-if="indexnowRetryMsg">{{ indexnowRetryMsg }}</div>
+            <div class="error" role="alert" v-if="indexnowSubsErr">{{ indexnowSubsErr }}</div>
+            <h4 class="indexnow-recent-title">{{ t('admin.settings.indexnowRecentTitle') }}</h4>
+            <p class="muted indexnow-counts" v-if="!indexnowSubs.length">{{ t('admin.settings.indexnowNoSubs') }}</p>
+            <ul class="indexnow-subs" v-else>
+              <li v-for="sub in indexnowSubs" :key="sub.id" class="indexnow-sub">
+                <span class="badge indexnow-status" :class="'indexnow-' + sub.status">{{ indexnowStatusText(sub.status) }}</span>
+                <code class="indexnow-url" :title="sub.url">{{ sub.url }}</code>
+                <span class="muted indexnow-meta">
+                  {{ t('admin.settings.indexnowAttempts', { n: sub.attempts }) }} · {{ t('admin.settings.indexnowHTTPStatus', { status: sub.lastHttpStatus || '—' }) }} · {{ sub.nextAttemptAt ? t('admin.settings.indexnowNextAttempt', { when: formatWhen(sub.nextAttemptAt) }) : t('admin.settings.indexnowUpdatedAt', { when: formatWhen(sub.updatedAt) }) }}{{ sub.lastError ? ' · ' + sub.lastError : '' }}
+                </span>
+              </li>
+            </ul>
+          </div>
         </template>
         <!-- Captcha self-test (M4): lives under the switch and keys that gate
              it, like the IndexNow push above. Disabled until the saved config
@@ -452,4 +517,15 @@ onBeforeUnmount(() => { disposed = true; settingsSeq++; appearanceSeq++; appeara
   .setting-desc.open { display: block; }
   .setting-help { display: inline-flex; }
 }
+
+/* IndexNow submit ledger (M7): counts, newest ten rows and the retry action */
+.indexnow-ledger { margin-top: 8px; }
+.indexnow-counts { font-size: var(--fs-xs); }
+.indexnow-recent-title { font-size: var(--fs-xs); font-weight: 600; margin: 12px 0 4px; color: var(--muted); }
+.indexnow-subs { list-style: none; padding: 0; margin: 8px 0 0; display: flex; flex-direction: column; gap: 8px; }
+.indexnow-sub { border: 1px solid var(--border); border-radius: var(--r-m); padding: 8px 12px; display: flex; flex-direction: column; gap: 4px; }
+.indexnow-status { align-self: flex-start; }
+.indexnow-url { font-family: var(--mono, monospace); font-size: var(--fs-xs); overflow-wrap: anywhere; }
+.indexnow-meta { font-size: var(--fs-xs); overflow-wrap: anywhere; }
+.indexnow-sub .indexnow-failed { color: var(--danger); border-color: currentColor; }
 </style>

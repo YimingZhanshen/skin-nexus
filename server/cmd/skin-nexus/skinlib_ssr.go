@@ -235,6 +235,13 @@ func prerenderSkinlib(ctx context.Context, r *http.Request, st skinlibLister, si
 			"site", siteName, "n", strconv.Itoa(total)),
 		Path: "/skinlib", Lang: lang,
 	}
+	// The search term is part of the page identity: keeping it in the
+	// canonical (and therefore in the hreflang alternates and in the JSON-LD
+	// SearchAction target, which uses the same ?hl= form) stops a crawler from
+	// collapsing every search result into the unfiltered list.
+	if q != "" {
+		pm.Query = "q=" + urlQueryEscape(q)
+	}
 	return sb.String(), pm, true
 }
 

@@ -49,10 +49,10 @@ type Backend struct {
 	plugins        *PluginsDeps    // nil until MountPlugins (no plugin routes)
 	// Jobs is the durable plugin job queue (nil = jobs API disabled).
 	Jobs *jobs.Store
-	// IndexNow is the shared client the web API's event path already uses. The
-	// settings panel's manual push reads it through this field (nil = feature
-	// unused); event pushes keep using webapi's own wiring.
-	IndexNow *indexnow.Client
+	// IndexNow is the shared dispatcher the web API's event path already uses.
+	// The settings panel's manual push and ledger views read it through this
+	// field (nil = feature unused); both backends share the same submit ledger.
+	IndexNow *indexnow.Dispatcher
 	// indexnowPushMu single-flights manual pushes: a second click while the
 	// first run is still talking to the engine answers 409 instead of queueing.
 	indexnowPushMu sync.Mutex
@@ -139,6 +139,10 @@ func (b *Backend) Handler() http.Handler {
 	// when the feature is switched on. Web session only — it has an outward
 	// side effect and needs a human actor for the audit row.
 	mux.HandleFunc("POST /api/admin/v1/indexnow/push", b.auth(b.handleIndexNowPush))
+	// IndexNow submit ledger (M7): counts + recent rows for the settings panel,
+	// and requeueing of failed rows (outward side effect → web session only).
+	mux.HandleFunc("GET /api/admin/v1/indexnow/submissions", b.auth(b.handleIndexNowSubmissions))
+	mux.HandleFunc("POST /api/admin/v1/indexnow/retry-failed", b.auth(b.handleIndexNowRetryFailed))
 	mux.HandleFunc("GET /api/admin/v1/users", b.auth(b.handleUsers))
 	mux.HandleFunc("GET /api/admin/v1/textures", b.auth(b.handleTextures))
 	mux.HandleFunc("GET /api/admin/v1/audit", b.auth(b.handleAudit))

@@ -200,12 +200,40 @@ description: "SkinNexus 变更日志：按日期倒序的迭代历史，只记�
     按钮；设置页 `passkey_enabled` 开关；中英双语文案。
   - **文档**：`deploy.md` 新增 §2.12 通行密钥（前置条件、改域名失效、跳过 TOTP、管理逃生口、反代
     排障）；`compat-matrix.md` §4 记加性功能；`launcher-api.md` 说明不影响启动器流程。
+- **同日七轮（SearchAction 与 `?q=` 对齐、IndexNow 提交台账与重试）**：
+  - **SearchAction 与 `?q=` 归一化**：`seo.PageMeta` 新增 `Query`（只收录白名单 `q`，已编码值），canonical
+    追加 `?q=…` 后再按语言追加 `&hl=`；JSON-LD `WebSite.potentialAction.target` 同步携当前语言的 `hl`，
+    把 `{search_term_string}` 换成搜索词后与 canonical 完全一致；`skinlib_ssr.go` 把 `q` 写入 `pm.Query`，
+    hreflang / x-default 保留同一查询。前端新增 `skinlibQuery.js`，`SkinlibPage` 启动时从
+    `location.search` 读取 `q` 初始化搜索框并查询。
+  - **匿名深链修复**：验收发现匿名访客打开公开的 `/skinlib?q=…` 时，启动阶段 `/api/v1/me` 的 401 被当成
+    「会话失效」，壳被重置到 `/` 登录卡。`useSession.readMeResult` 改为仅在确有登录用户时才通知壳
+    （匿名 401 只是「未登录」），`/skinlib`、`/help` 等公开深链与地址栏得以保留。
+  - **IndexNow 提交台账与重试**：迁移 `0040_indexnow_submissions.sql`（三树，`url_hash` 唯一、
+    `(status, next_attempt_at)` 索引）；`internal/store/indexnow.go` 提供 upsert 去重入账、到期批次、
+    成功/失败标记、分页列表与三态计数、失败行重排、90 天前已接受行清理。`internal/indexnow` 保持纯客户端
+    并新增 `SubmitResults`（逐批返回状态/错误），新增 `scheduler.go`：`Dispatcher` 以「先落账再即时尝试」
+    服务事件推送与手动推送，失败按 1m → 5m → 30m → 2h → 6h 退避、5 次终态，开关关闭时不写账不发送；
+    `main.go` 每 90 秒取到期记录重试（仅启用且密钥合法时），优雅退出用独立 ctx 取消；6h 清理任务同步删除
+    90 天前 `ok` 行。管理 API 新增 `GET /api/admin/v1/indexnow/submissions?status=&page=&pageSize=` 与
+    `POST /api/admin/v1/indexnow/retry-failed`（仅管理员网页会话；重排后写审计 `indexnow_retry_failed` 并
+    触发后台重试）；管理端事件推送 URL 改用 `seo.XDefaultLocaleURL` 与 canonical 对齐。面板「站点设置 →
+    搜索引擎收录」组新增计数（已接受/待提交/失败）、「重试失败记录」按钮与最近 10 条记录（状态徽章、URL、
+    尝试次数、HTTP、下次重试或更新时间、错误）；中英双语文案补齐。
+  - **依赖巡检**：`.github/dependabot.yml` 为 docs 的 `mermaid` 主版本升级加 ignore（与 `docs/build.md`
+    不引入 Mermaid 12 的决定一致）。
+  - **真机验收（隔离 SQLite）**：匿名带 `?q=` 打开皮肤库即显示搜索词并只列出匹配项，无结果时显示空态；
+    SSR 头 canonical 保留 `q` 与 `hl`、JSON-LD 目标携同语言 `hl`；管理员设置页展示三态计数与最近 3 条
+    种子记录、「重试失败记录」按钮可用（重试发送由假 httptest 端点 Go 测试覆盖，真机不点击以免外发请求）。
 - 验证：`gofmt` / `go build` / `go vet` / 全量 `go test`（51 包，含 store 通行密钥 CRUD/最后方式
   守卫/并发 ceremony、webapi 用 ES256 虚拟认证器（attestation none）跑通登记/管理/登录/错挑战/
-  错签名/重复凭据/克隆拒绝/封禁/guard/限流/站点地址门、adminapi 重置与设置校验、siteurl 推导；
+  错签名/重复凭据/克隆拒绝/封禁/guard/限流/站点地址门、adminapi 重置与设置校验、siteurl 推导、
+  IndexNow 台账/调度器（假 httptest 端点：成功、部分失败、退避至终态、重试后成功、关闭不写账不发送）
+  与管理端列表/重试审计、SearchAction 与 canonical `?q=` 对齐及皮肤库 SSR 搜索查询；
   另含新出站 POST 策略、插件 provider 清单/注册/超时/卸载清理、webapi 用真实 JS provider 插件跑通
-  全部回调场景与日志脱敏、路由闸前缀豁免）通过；前端构建、单测（221 项）与 `check-locales` /
-  `check-docs` / `check-a11y` / `check-modal-chrome` / `check-theme-contract` 通过。
+  全部回调场景与日志脱敏、路由闸前缀豁免）通过；前端构建、单测（223 项，含 `?q=` 解析与匿名 401
+  不通知壳）与 `check-locales` / `check-docs` / `check-a11y` / `check-modal-chrome` /
+  `check-theme-contract` 通过。
 
 ## 2026-12-06 · IndexNow 提交 URL 与 canonical 对齐
 

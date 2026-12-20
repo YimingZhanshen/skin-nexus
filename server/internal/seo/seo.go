@@ -233,8 +233,13 @@ type PageMeta struct {
 	TitleSuffix string // appended as "<suffix> - <site title>" when set
 	Description string // "" = keep the site-wide description
 	Path        string // canonical path below the site base ("/profile/steve")
-	OGImage     string // absolute per-page image; "" = site-wide OG image
-	NoIndex     bool   // private content viewed by its owner: never index
+	// Query is the whitelisted canonical query suffix below Path, already
+	// URL-encoded and without the leading "?" ("q=cats"). Only parameters that
+	// identify a real public page belong here; the locale ?hl= parameter is
+	// still appended by RenderHeadWith.
+	Query   string
+	OGImage string // absolute per-page image; "" = site-wide OG image
+	NoIndex bool   // private content viewed by its owner: never index
 	// Lang is the language this page is served in ("zh-CN" / "en"). Set it and
 	// the head declares the locale as its own canonical URL (`?hl=`) plus an
 	// alternate for the other language; leave it empty on pages that are not
@@ -315,6 +320,12 @@ func (e *Engine) siteJSONLD(s Settings, lang string, c SiteCopy) string {
 	if inLanguage == "" {
 		inLanguage = langZhCN
 	}
+	// The skin library answers `?q=` on the server (skinlib_ssr.go), and a
+	// search URL canonicalises to its locale variant (RenderHeadWith appends
+	// ?hl=). The SearchAction target carries the same locale parameter and the
+	// canonical URL keeps the whitelisted q, so substituting a term lands on a
+	// page that is its own canonical.
+	searchTarget := localeURL(base+"/skinlib?q={search_term_string}", inLanguage)
 	obj := map[string]any{
 		"@context": "https://schema.org",
 		"@graph": []any{
@@ -328,7 +339,7 @@ func (e *Engine) siteJSONLD(s Settings, lang string, c SiteCopy) string {
 				"publisher":   map[string]any{"@id": orgID},
 				"potentialAction": map[string]any{
 					"@type":       "SearchAction",
-					"target":      base + "/skinlib?q={search_term_string}",
+					"target":      searchTarget,
 					"query-input": "required name=search_term_string",
 				},
 			},
@@ -423,6 +434,9 @@ func (e *Engine) RenderHeadWith(ctx context.Context, indexHTML string, pm PageMe
 		canonical += "/" + strings.TrimPrefix(pm.Path, "/")
 	} else {
 		canonical += "/"
+	}
+	if q := strings.TrimPrefix(pm.Query, "?"); q != "" {
+		canonical += "?" + q
 	}
 	// A page whose language came from a cookie or a header is not a URL a
 	// crawler can be pointed at, so a locale-served page canonicalises to its

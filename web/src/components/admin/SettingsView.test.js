@@ -32,6 +32,7 @@ const stubs = new Map([
   ['\0settings-test-oidc', 'import { h } from "vue"; export default { setup: () => () => h("div") }'],
   ['\0settings-test-captcha', 'import { h } from "vue"; export default { props: ["provider", "siteKey", "invisible", "lang"], setup: () => () => h("div") }'],
   ['\0settings-test-dialog', 'export async function confirmDialog(){return true}'],
+  ['\0settings-test-format', 'export function formatWhen(v){return String(v ?? "")}'],
   ['\0settings-test-errors', 'export function describe(data,status){return data.message || `HTTP ${status}`}; export function transportError(){return "network"}'],
 ])
 const vite = await createServer({
@@ -51,6 +52,7 @@ const vite = await createServer({
       if (source === './OidcClientsCard.vue') return '\0settings-test-oidc'
       if (source === '../CaptchaWidget.vue') return '\0settings-test-captcha'
       if (source === '../../dialog.js') return '\0settings-test-dialog'
+      if (source === '../../format.js') return '\0settings-test-format'
       if (source.endsWith('/errors.js') || source === './errors.js') return '\0settings-test-errors'
     },
     load(id) {

@@ -37,6 +37,12 @@ updates:
       docs-minor-patch:
         patterns: ["*"]
         update-types: [minor, patch]
+    ignore:
+      # Mermaid majors are followed deliberately (docs/build.md keeps the docs
+      # renderer compatible with vitepress-plugin-mermaid 2 and does not adopt
+      # Mermaid 12 without a planned migration), so a major bump is not weekly.
+      - dependency-name: mermaid
+        update-types: [version-update:semver-major]
 
   # Covers the Dockerfile FROM lines (runtime base + both build stages).
   # mysql:8.0 in docker-compose.yml is *not* tracked here — the docker ecosystem

@@ -8,6 +8,7 @@ import { api } from '../api.js'
 import { guard401 } from '../session.js'
 import { confirmDialog, promptDialog } from '../dialog.js'
 import { shortHash } from '../textureLabel.js'
+import { initialSkinlibKeyword } from '../skinlibQuery.js'
 import PluginSlot from '../components/plugin/PluginSlot.vue'
 import Pager from '../components/Pager.vue'
 import EmptyState from '../components/EmptyState.vue'
@@ -26,7 +27,7 @@ const page = ref(1)
 const perPage = 20
 const filter = ref('skin')
 const sort = ref('time')
-const keyword = ref('')
+const keyword = ref(initialSkinlibKeyword(typeof location !== 'undefined' ? location.search : ''))
 const mine = ref(false)
 const loading = ref(false)
 const err = ref('')
