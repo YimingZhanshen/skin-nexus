@@ -72,8 +72,10 @@
       "required": "An invitation code is required"
     },
     "job": {
+      "not_deletable": "Only failed jobs can be deleted",
       "not_found": "Job not found",
-      "not_resumable": "This job is past its replay window and cannot be resumed"
+      "not_resumable": "This job is past its replay window and cannot be resumed",
+      "retry_unavailable": "The plugin that owns this job is not loaded, so a retry would never be claimed"
     },
     "library": {
       "not_found": "Skin library entry not found"
@@ -83,6 +85,9 @@
       "not_configured": "Mail is not configured, contact the site owner",
       "send_failed": "The test mail could not be sent — check the SMTP settings and the server log",
       "recipient_placeholder": "This address cannot receive mail (for example admin{'@'}localhost). Set a real mailbox in your profile first."
+    },
+    "maintenance": {
+      "site": "The site is under maintenance — please try again later"
     },
     "market": {
       "upstream_error": "The market is unavailable right now, try again later"
@@ -268,6 +273,7 @@
   },
   "auth": {
     "loginTitle": "Sign in",
+    "maintenanceVisitor": "The site is under maintenance. Only administrators can use it for now — please come back when it ends.",
     "lockedSeconds": "Too many attempts — try again in {n} seconds",
     "identifier": "Email or nickname",
     "password": "Password",
@@ -941,6 +947,9 @@
     "navPlayers": "Profiles",
     "navInvitation": "Invitations",
     "navSettings": "Settings",
+    "maintenanceNotice": "Maintenance mode is on — visitors currently only see the maintenance page",
+    "maintenanceNoticeProtocols": "; game protocols are paused for players too",
+    "maintenanceNoticeLink": "Open maintenance settings",
     "navStatus": "Status",
     "navUnion": "Union",
     "navAccess": "Access Logs",
@@ -951,6 +960,7 @@
       "texture": "Profiles & Textures",
       "security": "Security & Rate Limits",
       "ygg": "Launcher Sign-in (Yggdrasil)",
+      "maintenance": "Site Maintenance",
       "oidc": "OIDC Sign-in",
       "serveraccess": "Server Access",
       "union": "Union Federation",
@@ -1285,6 +1295,19 @@
     "jobCancelSent": "Cancel requested",
     "jobResumeConfirm": "Resume {job}? It goes back on the queue and continues where it stopped.",
     "jobResumed": "Requeued",
+    "jobFailedOnly": "Failed only",
+    "jobRetry": "Retry",
+    "jobRetryConfirm": "Retry {job}? It goes back on the queue and continues where it stopped.",
+    "jobRetried": "Requeued",
+    "jobDelete": "Delete",
+    "jobDeleteConfirm": "Delete the failed job {job}? This cannot be undone.",
+    "jobDeleted": "Deleted",
+    "jobRetryAll": "Retry all failed",
+    "jobRetryAllConfirm": "Retry every job that failed by {time}? Only dead letters that existed when the page loaded are touched; jobs whose plugin is not loaded are skipped.",
+    "jobRetryAllDone": "Requeued {n} failed jobs",
+    "jobDeleteAll": "Delete all failed",
+    "jobDeleteAllConfirm": "Delete every job that failed by {time}? Only dead letters that existed when the page loaded are touched; this cannot be undone.",
+    "jobDeleteAllDone": "Deleted {n} failed jobs",
     "jobsModuleOff": "This site does not run the job queue.",
     "jobState": {
       "queued": "Queued",
@@ -1449,6 +1472,9 @@
       "admin_user_permission_update": "User's permission changed",
       "admin_user_verification_update": "User's email-verification state changed",
       "appearance_save": "Appearance saved",
+      "cli_clear_custom_code": "Custom code cleared from the CLI",
+      "cli_maintenance": "Maintenance mode switched from the CLI",
+      "cli_set_password": "User password reset from the CLI",
       "email_verified": "Email verified",
       "mail_test_failed": "Test email failed to send",
       "password_reset_mail_failed": "Password reset mail failed",
@@ -1481,7 +1507,10 @@
       "plugin_enable": "Plugin enabled",
       "plugin_guards_bypass": "Plugin guards bypassed",
       "plugin_job_cancel": "Plugin job cancelled",
+      "plugin_job_delete": "Plugin dead-letter job deleted",
+      "plugin_job_delete_failed": "Plugin dead-letter jobs deleted",
       "plugin_job_resume": "Plugin job resumed",
+      "plugin_job_retry_failed": "Plugin dead-letter jobs retried",
       "plugin_load_failed": "Plugin failed to load",
       "plugin_loaded": "Plugin loaded",
       "plugin_player_create": "Player created by a plugin",
@@ -1716,6 +1745,18 @@
     "ygg_mojang_fallback": {
       "label": "Mojang fallback",
       "desc": "Verify unknown players against Mojang when the local lookup misses; on by default. Disabling fails players this site has never seen."
+    },
+    "maintenance_enabled": {
+      "label": "Enable manual maintenance",
+      "desc": "Only admins keep using the site; everyone else sees a maintenance page and APIs answer 503. A signed-in admin sees a notice under the header."
+    },
+    "maintenance_block_protocols": {
+      "label": "Also pause game protocols during maintenance",
+      "desc": "Yggdrasil and texture loading stop for players too. Leave it off when you only want to freeze edits; players can keep joining servers."
+    },
+    "maintenance_message": {
+      "label": "Maintenance page note (Markdown, optional)",
+      "desc": "Shown on the maintenance page, up to 2000 characters, Markdown supported. Leave blank to show the default note."
     },
     "oidc_device_lifetime": {
       "label": "Device code lifetime",

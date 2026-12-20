@@ -182,6 +182,7 @@ JWT access token 实测形状：`aud="2"（shared_client_id）、sub=uid、scope
 | `skinDomains` 条目的大小写 | 🔧 偏差备案（2026-11-13 起） | 为条目追加小写孪生（只增不改）；另归一 `bs_root` 消重复行（深说见下） |
 | `uploadableTextures` 属性的签名 | 🔧 已知偏差（取证 2026-11-07） | 唯独该 property 不签（恒值无授权信息）；补齐属客户端可见 wire 面变更，不动（深说见下） |
 | `api/profiles/minecraft/{name}` 别名、`minecraftservices/publickeys` | ➖ 不复刻 | 旧站自身 404，平价即可 |
+| 维护模式下的协议端点 | 🔧 偏差备案（2026-12-21 起） | 站长手动开维护且勾「同时停用游戏协议」时，游戏/纹理端点回 503；Yggdrasil 沿用冻结错误体 `ForbiddenOperationException`（深说见下） |
 
 <details>
 <summary>§4 表注：各项的完整行为描述、背景与「行为变化要记账」——升级/迁移前读这里</summary>
@@ -254,5 +255,12 @@ JWT access token 实测形状：`aud="2"（shared_client_id）、sub=uid、scope
   AsterYggdrasil `properties.rs:66-71`）是逐条签所有 property。该偏差保持现状：补齐签名会改变
   客户端可见的 wire 面，只有具备启动器兼容性证据时才作为独立协议变更评估，不混入常规维护。
   出处：仓库外 `analysis/g10-e3-protocol-surface.md`。
+- **维护模式下的协议端点**：维护模式是站长手动开关（面板「站点维护」或 CLI `maintenance on`），
+  不是老站的行为。默认 `maintenance_block_protocols` 关闭时只挡网页与站内 API，`/api/yggdrasil/*`、
+  `/textures/*`、`/avatar/*`、CustomSkinAPI 等游戏面照常，玩家进服不受影响；站长勾选第二个开关后
+  协议端点一并回 503，其中 `/api/yggdrasil/*` 沿用冻结错误体
+  `{"error":"ForbiddenOperationException","errorMessage":"<本地化提示>"}`
+  （HTTP 503、`Cache-Control: no-store`），其余协议端点回 503 纯文本。
+  管理员（带 `skin_session` 且 `permission>0`）不受维护门限制。
 
 </details>

@@ -72,8 +72,10 @@
       "required": "需要邀请码"
     },
     "job": {
+      "not_deletable": "只能删除失败的任务",
       "not_found": "任务不存在",
-      "not_resumable": "该任务已超出可续跑范围，无法继续"
+      "not_resumable": "该任务已超出可续跑范围，无法继续",
+      "retry_unavailable": "任务所属的插件没有加载，重试了也没人认领"
     },
     "library": {
       "not_found": "皮肤库条目不存在"
@@ -83,6 +85,9 @@
       "not_configured": "站点未配置邮件服务，请联系管理员",
       "send_failed": "测试邮件没能发出去，请核对 SMTP 设置并查看服务日志",
       "recipient_placeholder": "这个邮箱地址收不到信（例如 admin{'@'}localhost）。请先在个人资料里填一个真实邮箱。"
+    },
+    "maintenance": {
+      "site": "站点正在维护，请稍后再试"
     },
     "market": {
       "upstream_error": "市场暂时不可用，请稍后重试"
@@ -268,6 +273,7 @@
   },
   "auth": {
     "loginTitle": "登录",
+    "maintenanceVisitor": "站点正在维护中，目前只有管理员可以使用，请等维护结束后再来。",
     "lockedSeconds": "尝试次数已达上限，请 {n} 秒后再试",
     "identifier": "邮箱或昵称",
     "password": "密码",
@@ -941,6 +947,9 @@
     "navPlayers": "角色管理",
     "navInvitation": "邀请码",
     "navSettings": "站点设置",
+    "maintenanceNotice": "维护模式已开启，普通访客当前只能看到维护页",
+    "maintenanceNoticeProtocols": "；游戏协议也已对玩家停用",
+    "maintenanceNoticeLink": "去维护设置",
     "navStatus": "运行状态",
     "navUnion": "Union",
     "navAccess": "访问日志",
@@ -951,6 +960,7 @@
       "texture": "角色与材质",
       "security": "安全与限流",
       "ygg": "启动器登录服务（Yggdrasil）",
+      "maintenance": "站点维护",
       "oidc": "OIDC 授权登录",
       "serveraccess": "服务器接入",
       "union": "皮肤站联盟（Union）",
@@ -1285,6 +1295,19 @@
     "jobCancelSent": "已请求取消",
     "jobResumeConfirm": "恢复 {job}？它会重新排队，从上次停下的地方继续。",
     "jobResumed": "已恢复排队",
+    "jobFailedOnly": "只看失败",
+    "jobRetry": "重试",
+    "jobRetryConfirm": "重试 {job}？它会重新排队，从上次停下的地方继续。",
+    "jobRetried": "已重新排队",
+    "jobDelete": "删除",
+    "jobDeleteConfirm": "删除失败任务 {job}？删掉后无法恢复。",
+    "jobDeleted": "已删除",
+    "jobRetryAll": "重试全部失败",
+    "jobRetryAllConfirm": "重试截至 {time} 已失败的全部任务？只处理页面加载时已有的失败任务，所属插件未加载的会跳过。",
+    "jobRetryAllDone": "已重新排队 {n} 个失败任务",
+    "jobDeleteAll": "删除全部失败",
+    "jobDeleteAllConfirm": "删除截至 {time} 已失败的全部任务？只处理页面加载时已有的失败任务，删掉后无法恢复。",
+    "jobDeleteAllDone": "已删除 {n} 个失败任务",
     "jobsModuleOff": "本站没有启用任务队列。",
     "jobState": {
       "queued": "排队中",
@@ -1449,6 +1472,9 @@
       "admin_user_permission_update": "修改用户权限",
       "admin_user_verification_update": "修改邮箱验证状态",
       "appearance_save": "保存外观设置",
+      "cli_clear_custom_code": "命令行清空自定义代码",
+      "cli_maintenance": "命令行切换维护模式",
+      "cli_set_password": "命令行重置用户密码",
       "email_verified": "邮箱验证完成",
       "mail_test_failed": "发信测试失败",
       "password_reset_mail_failed": "找回密码邮件发送失败",
@@ -1481,7 +1507,10 @@
       "plugin_enable": "启用插件",
       "plugin_guards_bypass": "放开插件护栏",
       "plugin_job_cancel": "取消插件任务",
+      "plugin_job_delete": "删除插件失败任务",
+      "plugin_job_delete_failed": "批量删除插件失败任务",
       "plugin_job_resume": "恢复插件任务",
+      "plugin_job_retry_failed": "批量重试插件失败任务",
       "plugin_load_failed": "插件加载失败",
       "plugin_loaded": "插件已加载",
       "plugin_player_create": "插件创建角色",
@@ -1716,6 +1745,18 @@
     "ygg_mojang_fallback": {
       "label": "正版玩家官方兜底",
       "desc": "本地查不到玩家时是否向 Mojang 官方验证；默认开启。关闭后本站从未见过的玩家会验证失败。"
+    },
+    "maintenance_enabled": {
+      "label": "开启手动维护",
+      "desc": "开启后只有管理员能照常使用全站，其他人看到维护页、接口返回 503；管理员登录后页头下方会提示维护已开启。"
+    },
+    "maintenance_block_protocols": {
+      "label": "维护期间同时停用游戏协议",
+      "desc": "开启后 Yggdrasil、皮肤加载等游戏服务对玩家一并停用；只是不想让用户改东西时保持关闭，玩家照常进服。"
+    },
+    "maintenance_message": {
+      "label": "维护页说明（Markdown，可留空）",
+      "desc": "显示在维护页上的说明，最长 2000 字，支持 Markdown；留空时显示默认的说明。"
     },
     "oidc_device_lifetime": {
       "label": "设备码有效期",

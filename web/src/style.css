@@ -71,6 +71,19 @@ a:hover { color: var(--jade-hi); text-decoration: underline; }
 .topbar-right { display: flex; align-items: center; gap: 8px; flex: none; }
 .topbar-right select { width: auto; padding: 4px 8px; min-height: 32px; font-size: var(--fs-s); }
 .topbar-right button { min-height: 32px; padding: 4px 16px; }
+/* 手动维护提示条：页头下方、正文上方，与页头同宽，强调色淡底（M1.2）。 */
+.maint-notice {
+  background: var(--accent-wash); color: var(--text);
+  border-bottom: 1px solid color-mix(in srgb, var(--accent) 35%, transparent);
+  font-size: var(--fs-s);
+}
+.maint-notice-inner {
+  width: 100%; max-width: 1200px; margin: 0 auto; padding: 8px 32px;
+  display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+}
+.maint-notice-inner.wide { max-width: 1440px; }
+.maint-notice a { font-weight: 600; white-space: nowrap; }
+@media (max-width: 640px) { .maint-notice-inner { padding: 8px 16px; } }
 /* hamburger: hidden on desktop, the only topbar control there on ≤640 */
 .nav-toggle { display: none; min-height: 32px; padding: 4px 10px; }
 .side-toggle { display: none; }

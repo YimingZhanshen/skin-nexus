@@ -12,11 +12,14 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"skin-nexus/server/internal/jobs"
+	"skin-nexus/server/internal/plugin"
 )
 
 func jobsBackend(t *testing.T) (*Backend, *jobs.Store) {
@@ -161,4 +164,267 @@ func auditCount(t *testing.T, b *Backend, action string) int {
 		t.Fatalf("read audit rows for %q: %v", action, err)
 	}
 	return total
+}
+
+func seedFailedJobAt(t *testing.T, js *jobs.Store, id, pluginName string, updated time.Time) {
+	t.Helper()
+	err := js.Create(context.Background(), jobs.Job{
+		ID: id, Plugin: pluginName, Handler: "tick", OwnerUID: 1, State: "failed",
+		Payload: []byte(`{"steps":12}`), Attempts: 6, MaxAttempts: 3, LastError: "boom", Message: "stalled",
+		RunAfter: updated, CreatedAt: updated, UpdatedAt: updated,
+	})
+	if err != nil {
+		t.Fatalf("seed failed job %q: %v", id, err)
+	}
+}
+
+func TestJobDeleteOnlyRemovesFailedRows(t *testing.T) {
+	b, js := jobsBackend(t)
+	seedJob(t, js, "j-dead", "failed")
+	seedJob(t, js, "j-live", "queued")
+
+	w := httptest.NewRecorder()
+	b.handleJobDelete(w, jobRequest("DELETE", "/api/admin/v1/jobs/j-dead", "j-dead", 1))
+	if w.Code != http.StatusOK {
+		t.Fatalf("delete failed job = %d %s, want 200", w.Code, w.Body.String())
+	}
+	if _, err := js.Get(context.Background(), "j-dead"); err == nil {
+		t.Fatal("deleted dead letter is still in the store")
+	}
+	if got := auditCount(t, b, "plugin_job_delete"); got != 1 {
+		t.Errorf("plugin_job_delete audit rows = %d, want 1", got)
+	}
+
+	w = httptest.NewRecorder()
+	b.handleJobDelete(w, jobRequest("DELETE", "/api/admin/v1/jobs/j-live", "j-live", 1))
+	if w.Code != http.StatusConflict {
+		t.Fatalf("delete queued job = %d %s, want 409", w.Code, w.Body.String())
+	}
+	if !strings.Contains(w.Body.String(), "job.not_deletable") {
+		t.Errorf("body %s should carry job.not_deletable", w.Body.String())
+	}
+	if _, err := js.Get(context.Background(), "j-live"); err != nil {
+		t.Errorf("queued job disappeared after refused delete: %v", err)
+	}
+
+	w = httptest.NewRecorder()
+	b.handleJobDelete(w, jobRequest("DELETE", "/api/admin/v1/jobs/j-missing", "j-missing", 1))
+	if w.Code != http.StatusNotFound {
+		t.Fatalf("delete missing job = %d %s, want 404", w.Code, w.Body.String())
+	}
+	if got := auditCount(t, b, "plugin_job_delete"); got != 1 {
+		t.Errorf("refused deletes changed the audit count to %d, want 1", got)
+	}
+}
+
+func TestJobsListCarriesAsOf(t *testing.T) {
+	b, js := jobsBackend(t)
+	seedJob(t, js, "j-a", "failed")
+	w := httptest.NewRecorder()
+	b.handleJobsList(w, httptest.NewRequest("GET", "/api/admin/v1/jobs", nil))
+	if w.Code != http.StatusOK {
+		t.Fatalf("list = %d %s", w.Code, w.Body.String())
+	}
+	var out struct {
+		AsOf string `json:"as_of"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if _, err := time.Parse(time.RFC3339, out.AsOf); err != nil {
+		t.Errorf("as_of = %q is not RFC3339: %v", out.AsOf, err)
+	}
+}
+
+func batchJobRequest(path, body string, uid int64) *http.Request {
+	r := httptest.NewRequest("POST", path, strings.NewReader(body))
+	r.Header.Set("Content-Type", "application/json")
+	return r.WithContext(context.WithValue(r.Context(), actorUIDKey{}, uid))
+}
+
+func TestJobsRetryFailedBatchRespectsCutoff(t *testing.T) {
+	b, js := jobsBackend(t)
+	now := time.Now().UTC()
+	seedFailedJobAt(t, js, "j-old", "jobs-fixture", now.Add(-10*time.Minute))
+	seedFailedJobAt(t, js, "j-new", "jobs-fixture", now.Add(-time.Second))
+	seedJob(t, js, "j-queued", "queued")
+
+	cutoff := now.Add(-time.Minute).Format(time.RFC3339)
+	w := httptest.NewRecorder()
+	b.handleJobsRetryFailed(w, batchJobRequest("/api/admin/v1/jobs/retry-failed", `{"before":"`+cutoff+`"}`, 1))
+	if w.Code != http.StatusOK {
+		t.Fatalf("retry-failed = %d %s, want 200", w.Code, w.Body.String())
+	}
+	var out struct {
+		Affected int `json:"affected"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil || out.Affected != 1 {
+		t.Fatalf("reply = %s (err %v), want affected 1", w.Body.String(), err)
+	}
+	old, err := js.Get(context.Background(), "j-old")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if old.State != "queued" || old.Attempts != 0 || old.LastError != "" || old.Message != "" {
+		t.Errorf("old dead letter after retry = %+v", old)
+	}
+	if got, _ := js.Get(context.Background(), "j-new"); got.State != "failed" {
+		t.Errorf("dead letter failed after the cutoff was retried: state=%q", got.State)
+	}
+	if got, _ := js.Get(context.Background(), "j-queued"); got.State != "queued" || got.Attempts != 1 {
+		t.Errorf("queued job was touched: %+v", got)
+	}
+	if got := auditCount(t, b, "plugin_job_retry_failed"); got != 1 {
+		t.Errorf("plugin_job_retry_failed audit rows = %d, want 1", got)
+	}
+
+	// A second run with nothing left to retry writes no audit row.
+	w = httptest.NewRecorder()
+	b.handleJobsRetryFailed(w, batchJobRequest("/api/admin/v1/jobs/retry-failed", `{"before":"`+cutoff+`"}`, 1))
+	if w.Code != http.StatusOK {
+		t.Fatalf("empty retry-failed = %d %s", w.Code, w.Body.String())
+	}
+	if got := auditCount(t, b, "plugin_job_retry_failed"); got != 1 {
+		t.Errorf("no-op batch retry wrote an audit row (count %d)", got)
+	}
+}
+
+func TestJobsDeleteFailedBatchRespectsCutoff(t *testing.T) {
+	b, js := jobsBackend(t)
+	now := time.Now().UTC()
+	seedFailedJobAt(t, js, "j-old", "jobs-fixture", now.Add(-10*time.Minute))
+	seedFailedJobAt(t, js, "j-new", "jobs-fixture", now.Add(-time.Second))
+	seedJob(t, js, "j-queued", "queued")
+
+	cutoff := now.Add(-time.Minute).Format(time.RFC3339)
+	w := httptest.NewRecorder()
+	b.handleJobsDeleteFailed(w, batchJobRequest("/api/admin/v1/jobs/delete-failed", `{"before":"`+cutoff+`"}`, 1))
+	if w.Code != http.StatusOK {
+		t.Fatalf("delete-failed = %d %s, want 200", w.Code, w.Body.String())
+	}
+	var out struct {
+		Affected int `json:"affected"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil || out.Affected != 1 {
+		t.Fatalf("reply = %s (err %v), want affected 1", w.Body.String(), err)
+	}
+	if _, err := js.Get(context.Background(), "j-old"); err == nil {
+		t.Error("old dead letter survived delete-failed")
+	}
+	for _, id := range []string{"j-new", "j-queued"} {
+		if _, err := js.Get(context.Background(), id); err != nil {
+			t.Errorf("%s was removed by delete-failed: %v", id, err)
+		}
+	}
+	if got := auditCount(t, b, "plugin_job_delete_failed"); got != 1 {
+		t.Errorf("plugin_job_delete_failed audit rows = %d, want 1", got)
+	}
+}
+
+func TestJobsBatchRejectsBadCutoff(t *testing.T) {
+	b, _ := jobsBackend(t)
+	cases := []struct {
+		body string
+		code string
+	}{
+		{``, "common.bad_body"},
+		{`{`, "common.bad_body"},
+		{`{}`, "common.missing_field"},
+		{`{"before":"  "}`, "common.missing_field"},
+		{`{"before":"yesterday"}`, "common.invalid_value"},
+	}
+	for _, c := range cases {
+		for _, h := range []struct {
+			name string
+			fn   func(http.ResponseWriter, *http.Request)
+		}{
+			{"retry", b.handleJobsRetryFailed},
+			{"delete", b.handleJobsDeleteFailed},
+		} {
+			w := httptest.NewRecorder()
+			h.fn(w, batchJobRequest("/x", c.body, 1))
+			if w.Code != http.StatusBadRequest {
+				t.Errorf("%s %q = %d %s, want 400", h.name, c.body, w.Code, w.Body.String())
+				continue
+			}
+			if !strings.Contains(w.Body.String(), c.code) {
+				t.Errorf("%s %q code: body %s should carry %s", h.name, c.body, w.Body.String(), c.code)
+			}
+		}
+	}
+}
+
+func jobsBackendWithPlugin(t *testing.T, loaded string) (*Backend, *jobs.Store) {
+	t.Helper()
+	m := diagStore(t)
+	js := jobs.New(m.DBX())
+	b := New(m, nil)
+	b.Jobs = js
+	b.SettingsDefaults = map[string]string{}
+	root := t.TempDir()
+	dir := filepath.Join(root, loaded)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	manifest := `{"name":"` + loaded + `","version":"1.0.0","hookApi":2,"entrypoint":"index.js","permissions":["textures:read"]}`
+	if err := os.WriteFile(filepath.Join(dir, "plugin.json"), []byte(manifest), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "index.js"), []byte(`skin.log("ready");`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	host := plugin.NewHost(plugin.RuntimeConfig{Dir: root, HostVersion: "0.8.0", State: m})
+	t.Cleanup(func() { _ = host.Close() })
+	if err := host.Load(root); err != nil {
+		t.Fatal(err)
+	}
+	if err := host.Enable(context.Background(), loaded); err != nil {
+		t.Fatalf("enable test plugin %s: %v", loaded, err)
+	}
+	b.MountPlugins(PluginsDeps{Host: host})
+	return b, js
+}
+
+func TestJobResumeChecksPluginLoaded(t *testing.T) {
+	b, js := jobsBackendWithPlugin(t, "demo")
+	seedFailedJobAt(t, js, "j-ghost", "gone", time.Now().UTC())
+	seedFailedJobAt(t, js, "j-demo", "demo", time.Now().UTC())
+
+	w := httptest.NewRecorder()
+	b.handleJobResume(w, jobRequest("POST", "/api/admin/v1/jobs/j-ghost/resume", "j-ghost", 1))
+	if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "job.retry_unavailable") {
+		t.Fatalf("resume job of unloaded plugin = %d %s, want 409 job.retry_unavailable", w.Code, w.Body.String())
+	}
+	if got, _ := js.Get(context.Background(), "j-ghost"); got.State != "failed" {
+		t.Errorf("refused retry changed state to %q", got.State)
+	}
+
+	w = httptest.NewRecorder()
+	b.handleJobResume(w, jobRequest("POST", "/api/admin/v1/jobs/j-demo/resume", "j-demo", 1))
+	if w.Code != http.StatusOK {
+		t.Fatalf("resume job of loaded plugin = %d %s, want 200", w.Code, w.Body.String())
+	}
+	if got, _ := js.Get(context.Background(), "j-demo"); got.State != "queued" {
+		t.Errorf("state after retry = %q, want queued", got.State)
+	}
+}
+
+func TestJobsRetryFailedSkipsUnloadedPlugins(t *testing.T) {
+	b, js := jobsBackendWithPlugin(t, "demo")
+	old := time.Now().UTC().Add(-10 * time.Minute)
+	seedFailedJobAt(t, js, "j-demo", "demo", old)
+	seedFailedJobAt(t, js, "j-ghost", "gone", old)
+
+	w := httptest.NewRecorder()
+	b.handleJobsRetryFailed(w, batchJobRequest("/api/admin/v1/jobs/retry-failed",
+		`{"before":"`+time.Now().UTC().Format(time.RFC3339)+`"}`, 1))
+	if w.Code != http.StatusOK {
+		t.Fatalf("retry-failed = %d %s", w.Code, w.Body.String())
+	}
+	if got, _ := js.Get(context.Background(), "j-demo"); got.State != "queued" {
+		t.Errorf("loaded plugin's dead letter state = %q, want queued", got.State)
+	}
+	if got, _ := js.Get(context.Background(), "j-ghost"); got.State != "failed" {
+		t.Errorf("unloaded plugin's dead letter was retried: state=%q", got.State)
+	}
 }

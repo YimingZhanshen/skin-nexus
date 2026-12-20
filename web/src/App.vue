@@ -280,6 +280,7 @@ function applyInitialRoute() {
     view.value = 'verify'
     prepareEmailVerify()
   }
+  else if (!user.value && location.pathname === '/login') view.value = 'login'
   else if (!user.value && location.pathname === '/register') view.value = 'register'
   else if (location.pathname === '/admin' || location.pathname.startsWith('/admin/')) {
     // Panel deep link: logged in → straight to the panel (AdminPanel resolves
@@ -420,6 +421,14 @@ onMounted(() => {
     <TopBar :view="view" :menu-open="menuOpen" :site-name="siteName"
             :brand-svg="brandSVG" @toggle-menu="menuOpen = !menuOpen" @logout="doLogout" />
 
+    <!-- 手动维护提示：管理员照常使用全站，但别忘了关掉维护（M1.2） -->
+    <div v-if="isAdmin && siteConf.maintenance && siteConf.maintenance.enabled" class="maint-notice" role="status">
+      <div class="maint-notice-inner" :class="{ wide: view === 'admin' }">
+        <span>{{ t('admin.maintenanceNotice') }}<template v-if="siteConf.maintenance.block_protocols">{{ t('admin.maintenanceNoticeProtocols') }}</template></span>
+        <a href="/admin/settings">{{ t('admin.maintenanceNoticeLink') }}</a>
+      </div>
+    </div>
+
     <div id="main-content" class="container" :class="{ wide: view === 'admin' }" tabindex="-1">
     <!-- AUTH VIEWS: 分栏场景式（左=远山+N 牌，右=表单）。独立 v-if：error 横幅
          不参与视图条件链 -->
@@ -479,6 +488,16 @@ onMounted(() => {
     <!-- help is public too — see applyInitialRoute -->
     <template v-else-if="!user && view === 'help'">
       <HelpPage />
+    </template>
+
+    <!-- 手动维护期间普通用户登录后只能看到这张卡片（页面本身由服务端的维护门
+         挡在外面，这里只接住从 /login 登录进来的非管理员）。 -->
+    <template v-else-if="user && siteConf.maintenance && siteConf.maintenance.enabled && !isAdmin">
+      <div class="card" style="max-width: 480px;">
+        <h2>{{ t('admin.maintenanceNotice') }}</h2>
+        <p class="muted">{{ t('auth.maintenanceVisitor') }}</p>
+        <button class="secondary" @click="doLogout">{{ t('common.logout') }}</button>
+      </div>
     </template>
 
     <!-- The gate on the web side. Past the grace window an unverified account

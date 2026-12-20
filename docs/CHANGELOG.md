@@ -9,6 +9,34 @@ description: "SkinNexus 变更日志：按日期倒序的迭代历史，只记�
 > 相称——只记「改了什么 / 为什么 / 行为变化」，验证过程一句话。开发细节见对应 commit；
 > README 状态行只留一句话摘要。
 
+## 2026-12-21 · 运维逃生口：统一 CLI、维护模式与死信任务
+
+- **统一 CLI**：`main.go` 的串式 `os.Args[1] == ...` 分发改为子命令表（`server/cmd/skin-nexus/cli.go`），
+  新增 `help`/`-h`/`--help` 与 `doctor`、`set-password`、`clear-custom-code`、`maintenance`；未知首参
+  打印用法并退出码 2（不再误把服务拉起来），`<命令> -h` 退出码 0。`doctor [--json]`（`internal/doctor`）
+  只读检查十项——配置、未识别的 `SKIN_*` 变量、数据库连通与引擎版本、待执行迁移（新增只读
+  `migrate.PendingFiles`）、数据目录可写、前端静态资源、Yggdrasil 签名密钥指纹（不生成新钥）、
+  信任 keyring、SMTP 配置（不联网）、插件清单——有 `fail` 时退出码 1。`set-password <邮箱|昵称|uid>`
+  只从 stdin 读新密码（≥8 字符），成功后吊销该用户全部网页会话、Yggdrasil 令牌与 OIDC 授权并写审计
+  `cli_set_password`；`clear-custom-code` 只清 `custom_css`/`custom_js`/`custom_head_html` 三项；
+  `maintenance [on|off|status]` 读写维护开关并写审计 `cli_maintenance`。
+- **维护模式**（`internal/maint`）：面板「站点维护」组三个设置（`maintenance_enabled`、
+  `maintenance_block_protocols`、`maintenance_message`）。门在 `securityHeaders`/访问日志之内、
+  站点根路由之外，对选项做 2 秒 TTL 缓存——面板或 CLI 改完数秒内生效，无需重启。开启后：管理员
+  （带管理员会话）照常使用全站，SPA 顶部显示维护提示条并链接到维护设置；访客的页面回 503 内联
+  维护页（站名 + 消毒后的 Markdown 说明 + 60 秒自动刷新 + 管理员登录链接 `/login`），`/api/*`
+  回 503 JSON 错误码 `maintenance.site`；登录/找回密码/邮箱验证/重建安装/健康探针/SEO 文件/静态
+  资源保持开放；游戏协议（Yggdrasil、纹理、头像、CustomSkinAPI 等）默认照常，勾选第二个开关后
+  一并停用（Yggdrasil 回 503 沿用冻结错误体，其余协议端点回 503 纯文本）。所有维护响应
+  `Cache-Control: no-store`；SPA 支持 `/login` 直达登录卡。
+- **死信任务**（jobs）：store 新增 `Delete`（仅 `failed` 可删）与 `RetryFailedBefore`（按 `as_of`
+  截止时间批量重置）；管理 API 开放单删、重试（未加载插件的任务回 409 `job.retry_unavailable`）、
+  批量重试与批量删除（只处理 `as_of` 之前已存在的死信，跳过插件未加载的行）；面板「任务队列」
+  补齐操作列（取消/重试/恢复/删除/批量/只看失败）与列宽（`colgroup` 固定列宽，操作按钮不再被裁切）。
+- 验证：`gofmt` / `go build` / `go vet` / 全量 `go test` 通过；前端构建、单测（210 项）与
+  `check-locales` 通过；隔离 SQLite 实例真机走通维护页/503/管理员提示条/关闭恢复与死信重试/删除/
+  批量，`doctor --json` 在验收实例输出十项健康报告。
+
 ## 2026-12-06 · IndexNow 提交 URL 与 canonical 对齐
 
 - 问题：SSR 页面与 sitemap 的 canonical 都钉在 `?hl=` 变体（裸 URL 的语言由 cookie/Header

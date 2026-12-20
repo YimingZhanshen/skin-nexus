@@ -33,6 +33,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/go-sql-driver/mysql"
 	"github.com/jackc/pgx/v5/pgconn"
 
 	"skin-nexus/server/internal/dialect"
@@ -117,6 +118,62 @@ func ApplySQLDirTracked(db *sql.DB, root string, eng dialect.Engine) error {
 		}
 	}
 	return nil
+}
+
+// PendingFiles lists the *.sql files of this engine's tree that have no
+// schema_migrations marker yet, in apply order. An absent marker table means
+// nothing has been applied; any other marker read error is returned. Read-only:
+// the marker table is never created here.
+func PendingFiles(db *sql.DB, root string, eng dialect.Engine) ([]string, error) {
+	dir := TreeDir(root, eng)
+	files, err := filepath.Glob(filepath.Join(dir, "*.sql"))
+	if err != nil {
+		return nil, err
+	}
+	if len(files) == 0 {
+		return nil, fmt.Errorf("migrate: no *.sql found in %s", dir)
+	}
+	applied := map[string]bool{}
+	rows, err := db.Query(`SELECT file FROM schema_migrations`)
+	if err != nil {
+		if !isMissingTable(err) {
+			return nil, fmt.Errorf("migrate: marker read: %w", err)
+		}
+	} else {
+		defer rows.Close()
+		for rows.Next() {
+			var f string
+			if err := rows.Scan(&f); err != nil {
+				return nil, err
+			}
+			applied[f] = true
+		}
+		if err := rows.Err(); err != nil {
+			return nil, err
+		}
+	}
+	var pending []string
+	for _, f := range files {
+		if base := filepath.Base(f); !applied[base] {
+			pending = append(pending, base)
+		}
+	}
+	return pending, nil
+}
+
+// isMissingTable recognises the "schema_migrations does not exist" error of
+// each engine: an unmigrated database is the normal state PendingFiles reports
+// as "everything is pending", not a read failure.
+func isMissingTable(err error) bool {
+	var myErr *mysql.MySQLError
+	if errors.As(err, &myErr) {
+		return myErr.Number == 1146 // ER_NO_SUCH_TABLE
+	}
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) {
+		return pgErr.Code == "42P01" // undefined_table
+	}
+	return strings.Contains(strings.ToLower(err.Error()), "no such table")
 }
 
 // markerEngineColumn backfills `engine` on a marker table that predates

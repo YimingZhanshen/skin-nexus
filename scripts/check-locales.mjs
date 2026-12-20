@@ -147,7 +147,7 @@ const SSR_CATALOG = ['zh-CN', 'en'].map((l) => [`server/internal/webi18n/catalog
 // `errors.*` must never appear here (that namespace belongs to the envelope
 // gate above), and page labels sit under `ui.` rather than `common.` because
 // `common.*` is already an error-code namespace the backend declares.
-const SSR_NS = new Set(['page', 'ui', 'detail', 'lib', 'edit', 'report', 'notfound', 'seo', 'viewer', 'landing', 'device', 'mail'])
+const SSR_NS = new Set(['page', 'ui', 'detail', 'lib', 'edit', 'report', 'notfound', 'seo', 'viewer', 'landing', 'device', 'mail', 'maint'])
 // Dotted literals that sit in page-rendering code but are not copy keys. Each is
 // a name some other layer owns; the gate cannot tell them from a typo'd key, so
 // the list is where the judgement is recorded — add to it deliberately, the same
@@ -167,7 +167,7 @@ const SSR_NONCOPY_LITERALS = new Set([
 // <title> and description shipped in a crawlable response. It sits below
 // webi18n and must not import it (seo.go:201-203), so the literals here are
 // checked as references — the caller injects the translated copy.
-const SSR_PAGE_DIRS = ['server/cmd/skin-nexus', 'server/internal/oidc', 'server/internal/webi18n', 'server/internal/seo']
+const SSR_PAGE_DIRS = ['server/cmd/skin-nexus', 'server/internal/oidc', 'server/internal/webi18n', 'server/internal/seo', 'server/internal/maint']
 const SSR_FILE_EXT = new Set(['js', 'css', 'html', 'htm', 'json', 'md', 'png', 'svg', 'txt', 'wasm', 'pem'])
 
 function goSources(dir, out = []) {

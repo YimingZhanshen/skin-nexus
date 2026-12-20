@@ -6,13 +6,17 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"strings"
 	"time"
 
 	"skin-nexus/server/internal/dbx"
 	"skin-nexus/server/internal/metrics"
 )
 
-var ErrNotFound = errors.New("jobs: not found")
+var (
+	ErrNotFound  = errors.New("jobs: not found")
+	ErrNotFailed = errors.New("jobs: not in failed state")
+)
 
 type Job struct {
 	ID          string
@@ -297,6 +301,17 @@ func (s *Store) RequestCancel(ctx context.Context, id string) error {
 	return err
 }
 
+// Resumable reports whether Resume accepts a job currently in state. It is
+// the Go mirror of Resume's WHERE clause so callers can check the job before
+// deciding whether a resume is possible at all.
+func Resumable(state string) bool {
+	switch state {
+	case "cancelled", "failed", "paused", "cancelling":
+		return true
+	}
+	return false
+}
+
 func (s *Store) Resume(ctx context.Context, id string) error {
 	// Scheduling columns must be written from the same clock the worker
 	// compares against. SQL clock functions follow the DB session time zone; on
@@ -313,6 +328,69 @@ func (s *Store) Resume(ctx context.Context, id string) error {
 		return ErrNotFound
 	}
 	return nil
+}
+
+// DeleteFailed removes one dead-letter job. Only state='failed' rows can be
+// deleted: queued or running work has to be cancelled first so the row and the
+// runner agree, and finished rows are history, not dead letters.
+func (s *Store) DeleteFailed(ctx context.Context, id string) error {
+	res, err := s.db.ExecContext(ctx, `DELETE FROM host_jobs WHERE id=? AND state='failed'`, id)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n > 0 {
+		return nil
+	}
+	var state string
+	err = s.db.QueryRowContext(ctx, `SELECT state FROM host_jobs WHERE id=?`, id).Scan(&state)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrNotFound
+	}
+	if err != nil {
+		return err
+	}
+	return ErrNotFailed
+}
+
+// RetryFailedBefore requeues every dead-letter job last updated at or before
+// before, resetting attempts and the failure fields while keeping the cursor
+// and progress so the job continues where it failed. A job whose plugin is
+// not loaded would only be claimed and requeued on every tick (jobs_worker.go),
+// so a non-nil onlyPlugins restricts the batch to the loaded ones; nil means
+// no filter.
+func (s *Store) RetryFailedBefore(ctx context.Context, before time.Time, onlyPlugins []string) (int64, error) {
+	if onlyPlugins != nil && len(onlyPlugins) == 0 {
+		return 0, nil
+	}
+	now := time.Now().UTC()
+	runAfter := now.Truncate(time.Millisecond)
+	q := `UPDATE host_jobs SET state='queued', run_after=?, attempts=0, last_error='', message='',
+	 lease_owner='', lease_until=NULL, finished_at=NULL, updated_at=?
+	 WHERE state='failed' AND updated_at<=?`
+	args := []any{runAfter, now, before.UTC()}
+	if onlyPlugins != nil {
+		q += ` AND plugin IN (` + strings.TrimSuffix(strings.Repeat("?,", len(onlyPlugins)), ",") + `)`
+		for _, p := range onlyPlugins {
+			args = append(args, p)
+		}
+	}
+	res, err := s.db.ExecContext(ctx, q, args...)
+	if err != nil {
+		return 0, err
+	}
+	n, _ := res.RowsAffected()
+	return n, nil
+}
+
+// DeleteFailedBefore removes every dead-letter job last updated at or before
+// before.
+func (s *Store) DeleteFailedBefore(ctx context.Context, before time.Time) (int64, error) {
+	res, err := s.db.ExecContext(ctx, `DELETE FROM host_jobs WHERE state='failed' AND updated_at<=?`, before.UTC())
+	if err != nil {
+		return 0, err
+	}
+	n, _ := res.RowsAffected()
+	return n, nil
 }
 
 func (s *Store) PausePlugin(ctx context.Context, plugin string) error {

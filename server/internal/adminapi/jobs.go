@@ -2,6 +2,7 @@ package adminapi
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strconv"
 	"strings"
@@ -70,7 +71,11 @@ func (b *Backend) handleJobsList(w http.ResponseWriter, r *http.Request) {
 	for _, j := range list {
 		out = append(out, jobToView(j))
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"jobs": out, "total": total})
+	// as_of lets the panel's batch controls act only on the dead letters the
+	// page was showing: rows that fail after this instant are left alone.
+	writeJSON(w, http.StatusOK, map[string]any{
+		"jobs": out, "total": total, "as_of": time.Now().UTC().Format(time.RFC3339Nano),
+	})
 }
 
 func (b *Backend) handleJobGet(w http.ResponseWriter, r *http.Request) {
@@ -92,10 +97,123 @@ func (b *Backend) handleJobCancel(w http.ResponseWriter, r *http.Request) {
 }
 
 func (b *Backend) handleJobResume(w http.ResponseWriter, r *http.Request) {
-	if err := b.Jobs.Resume(r.Context(), r.PathValue("id")); err != nil {
+	id := r.PathValue("id")
+	// A queued job whose plugin is not loaded is claimed and requeued on every
+	// worker tick (plugin/jobs_worker.go). Refuse the retry instead of parking
+	// the job in that loop.
+	if j, err := b.Jobs.Get(r.Context(), id); err == nil && jobs.Resumable(j.State) && !b.pluginLoaded(j.Plugin) {
+		writeErrCode(w, http.StatusConflict, "the job's plugin is not loaded", i18n.MsgJobRetryUnavailable)
+		return
+	}
+	if err := b.Jobs.Resume(r.Context(), id); err != nil {
 		writeErrCode(w, http.StatusConflict, "job cannot be resumed", i18n.MsgJobNotResumable)
 		return
 	}
-	b.Store.InsertAudit(r.Context(), actorUID(r), "plugin_job_resume", map[string]any{"job": r.PathValue("id")})
+	b.Store.InsertAudit(r.Context(), actorUID(r), "plugin_job_resume", map[string]any{"job": id})
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+func (b *Backend) handleJobDelete(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	if err := b.Jobs.DeleteFailed(r.Context(), id); err != nil {
+		switch {
+		case errors.Is(err, jobs.ErrNotFound):
+			writeErrCode(w, http.StatusNotFound, "job not found", i18n.MsgJobNotFound)
+		case errors.Is(err, jobs.ErrNotFailed):
+			writeErrCode(w, http.StatusConflict, "only failed jobs can be deleted", i18n.MsgJobNotDeletable)
+		default:
+			writeErrCode(w, http.StatusInternalServerError, "delete failed", i18n.MsgInternal)
+		}
+		return
+	}
+	b.Store.InsertAudit(r.Context(), actorUID(r), "plugin_job_delete", map[string]any{"job": id})
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+type jobsBeforeBody struct {
+	Before string `json:"before"`
+}
+
+// parseJobsBefore reads the batch cutoff the panel took from the list
+// response's as_of field.
+func parseJobsBefore(w http.ResponseWriter, r *http.Request) (time.Time, bool) {
+	var body jobsBeforeBody
+	if err := jsonDecode(r, &body); err != nil {
+		writeErrCode(w, http.StatusBadRequest, "bad request body", i18n.MsgBadBody)
+		return time.Time{}, false
+	}
+	raw := strings.TrimSpace(body.Before)
+	if raw == "" {
+		writeErrCode(w, http.StatusBadRequest, "before is required", i18n.MsgMissingField)
+		return time.Time{}, false
+	}
+	t, err := time.Parse(time.RFC3339, raw)
+	if err != nil {
+		writeErrCode(w, http.StatusBadRequest, "before must be RFC3339", i18n.MsgInvalidValue)
+		return time.Time{}, false
+	}
+	return t.UTC(), true
+}
+
+// loadedPluginNames lists the plugins the host currently has loaded. nil means
+// the admin surface has no plugin host attached (minimal builds, tests) and
+// callers must not filter by plugin.
+func (b *Backend) loadedPluginNames() []string {
+	if b.plugins == nil || b.plugins.Host == nil {
+		return nil
+	}
+	out := []string{}
+	for _, st := range b.plugins.Host.List() {
+		if st.State == "loaded" {
+			out = append(out, st.Name)
+		}
+	}
+	return out
+}
+
+func (b *Backend) pluginLoaded(name string) bool {
+	names := b.loadedPluginNames()
+	if names == nil {
+		return true
+	}
+	for _, n := range names {
+		if n == name {
+			return true
+		}
+	}
+	return false
+}
+
+func (b *Backend) handleJobsRetryFailed(w http.ResponseWriter, r *http.Request) {
+	before, ok := parseJobsBefore(w, r)
+	if !ok {
+		return
+	}
+	n, err := b.Jobs.RetryFailedBefore(r.Context(), before, b.loadedPluginNames())
+	if err != nil {
+		writeErrCode(w, http.StatusInternalServerError, "retry failed jobs failed", i18n.MsgInternal)
+		return
+	}
+	if n > 0 {
+		b.Store.InsertAudit(r.Context(), actorUID(r), "plugin_job_retry_failed",
+			map[string]any{"count": n, "before": before.Format(time.RFC3339Nano)})
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"affected": n})
+}
+
+func (b *Backend) handleJobsDeleteFailed(w http.ResponseWriter, r *http.Request) {
+	before, ok := parseJobsBefore(w, r)
+	if !ok {
+		return
+	}
+	n, err := b.Jobs.DeleteFailedBefore(r.Context(), before)
+	if err != nil {
+		writeErrCode(w, http.StatusInternalServerError, "delete failed jobs failed", i18n.MsgInternal)
+		return
+	}
+	if n > 0 {
+		b.Store.InsertAudit(r.Context(), actorUID(r), "plugin_job_delete_failed",
+			map[string]any{"count": n, "before": before.Format(time.RFC3339Nano)})
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"affected": n})
 }

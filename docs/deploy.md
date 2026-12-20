@@ -828,6 +828,48 @@ docker compose logs --tail 50 db          # 内置库日志
 > 注意 `.env` 的行尾：面板编辑器保存下来的文件可能没有行尾换行，用 `echo 'K=V' >> .env` 会把上一条粘进同
 > 一行（`sed -i` 改单行不受影响）。改完 `cat -A .env | tail -5` 确认一眼，省一次启动失败。
 
+### 2.9 维护模式与命令行应急入口
+
+**维护模式**：面板「站点设置 → 站点维护」三个开关（也可命令行 `maintenance on`），对选项做
+2 秒缓存后热读——面板或命令行改完数秒内生效，不用重启容器。
+
+- 开启后**管理员照常使用全站**（登录着管理员账号的浏览器），页头下方有维护提示条链接回设置页。
+- 访客的页面（`/`、皮肤库、用户中心、`/admin*` 等）回 **503** 内联维护页：站名、`maintenance_message`
+  的 Markdown 说明（留空则用默认文案）、60 秒自动刷新、管理员登录链接 `/login`；`/api/*` 回 503
+  JSON（错误码 `maintenance.site`）。
+- 保持开放：`/login`、`/forgot-password`、`/reset-password`、`/email-verify`、登录/找回密码/邮箱
+  验证/登出等认证接口、`/api/v1/setup*`、`/api/v1/site-config`、`/api/v1/me`、`/healthz`、`/metrics`、
+  `/sitemap.xml`、`robots.txt`、`llms.txt`、IndexNow key 文件与前端静态资源——管理员随时能登进来。
+- **游戏协议默认照常**（`maintenance_block_protocols` 关闭）：Yggdrasil、纹理/头像/预览、
+  CustomSkinAPI 等不受影响，玩家照常进服；勾选「维护期间同时停用游戏协议」后这些端点一并回 503，
+  其中 `/api/yggdrasil/*` 沿用冻结错误体 `ForbiddenOperationException`（见
+  [compat-matrix.md](compat-matrix.md) §4）。
+- 所有维护响应带 `Cache-Control: no-store`；关掉开关即恢复。
+
+**命令行**（Docker 里 `docker compose exec skin-nexus /app/skin-nexus <命令>`；源码部署直接跑二进制）：
+
+| 命令 | 作用 |
+|---|---|
+| `help` / `<命令> -h` | 列出全部子命令与单个命令的参数；未知子命令打印用法并退出码 2（不会误启服务） |
+| `doctor [--json]` | 只读体检：配置、未识别的 `SKIN_*` 变量、数据库引擎版本、待执行迁移、数据目录可写、前端静态资源、Yggdrasil 签名密钥指纹、信任 keyring、SMTP 配置（不联网）、插件清单；打 `fail` 时退出码 1，`--json` 输出 `{checks:[{id,state,detail}]}` |
+| `set-password <邮箱\|昵称\|uid>` | 重置用户密码。新密码只从 stdin 读一行（≥8 字符，不走命令行参数以免进 shell 历史）；成功后吊销该用户的全部网页会话、Yggdrasil 令牌与 OIDC 授权，并写审计 `cli_set_password` |
+| `clear-custom-code` | 清空 `custom_css` / `custom_js` / `custom_head_html` 三项自定义代码，其他外观设置不动；写审计 `cli_clear_custom_code`（自定义代码把页面弄坏时的逃生口） |
+| `maintenance [on\|off\|status]` | 开关/查看维护模式（默认 `status`：打印开关、协议开关与说明摘要）；变更写审计 `cli_maintenance` |
+
+示例：
+
+```bash
+docker compose exec skin-nexus /app/skin-nexus doctor --json
+docker compose exec skin-nexus /app/skin-nexus maintenance on
+printf '%s\n' 'new-password-here' | docker compose exec -T skin-nexus /app/skin-nexus set-password admin@example.com
+docker compose exec skin-nexus /app/skin-nexus clear-custom-code
+```
+
+**死信任务**：面板「管理 → 任务队列」列出插件任务（批量导入等）的进度与失败原因；失败行可单独
+重试或删除，也可「重试全部失败 / 删除全部失败」（只处理打开页面那一刻已存在的失败任务），支持按
+状态、插件筛选与「只看失败」。插件没加载时它的任务无法重试（会提示所属插件未加载），需要先让插件
+恢复加载。
+
 ## 三、Nginx 反代（前置 HTTPS 证书）
 
 ```nginx

@@ -38,6 +38,9 @@ const (
 	MsgBadID         = "common.bad_id"         // a path or body id that is not a number, or is not positive
 	MsgInternal      = "common.internal"
 
+	// manual maintenance mode (M1.2): blocked API and plugin requests answer 503
+	MsgMaintenance = "maintenance.site"
+
 	// admin surface guards
 	MsgSuperAdminRequired = "admin.super_admin_required" // permission=2 account needed
 	MsgWebSessionRequired = "admin.web_session_required" // X-Admin-Token not accepted
@@ -176,8 +179,10 @@ const (
 	MsgMarketUpstream = "market.upstream_error" // registry unreachable or answered wrongly
 
 	// background jobs
-	MsgJobNotFound     = "job.not_found"
-	MsgJobNotResumable = "job.not_resumable" // cancelled past its replay window
+	MsgJobNotFound         = "job.not_found"
+	MsgJobNotResumable     = "job.not_resumable"     // cancelled past its replay window
+	MsgJobNotDeletable     = "job.not_deletable"     // only failed (dead-letter) jobs can be deleted
+	MsgJobRetryUnavailable = "job.retry_unavailable" // the job's plugin is not loaded, so a retry would only churn the queue
 
 	// OIDC client registry + authorized-apps self-service
 	MsgOIDCSharedClient  = "oidc.shared_client"   // launcher-wide client, not deletable

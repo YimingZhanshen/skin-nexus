@@ -17,13 +17,40 @@ func TestVerifyProxyCommandIsDispatchedBeforeServerConfig(t *testing.T) {
 		t.Fatal(err)
 	}
 	src := string(raw)
-	dispatch := strings.Index(src, `os.Args[1] == "verify-proxy"`)
+	dispatch := strings.Index(src, "runCLI(os.Args[1:], os.Stdin, os.Stdout, os.Stderr)")
 	configLoad := strings.Index(src, "cfg, err := config.Load()")
 	if dispatch < 0 || configLoad < 0 || dispatch > configLoad {
-		t.Fatalf("verify-proxy must dispatch before server config: dispatch=%d config=%d", dispatch, configLoad)
+		t.Fatalf("CLI dispatch must run before server config: dispatch=%d config=%d", dispatch, configLoad)
 	}
-	if !strings.Contains(src, "runVerifyProxy(context.Background(), os.Args[2:])") {
-		t.Fatal("verify-proxy dispatch does not call its runner")
+	cliRaw, err := os.ReadFile("cli.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cli := string(cliRaw)
+	if !strings.Contains(cli, `name: "verify-proxy"`) || !strings.Contains(cli, "runVerifyProxy(context.Background(), args)") {
+		t.Fatal("verify-proxy command is not wired in the CLI table")
+	}
+}
+
+// The dispatch-before-config guarantee is behavioural too: with a DSN that
+// would fail store.Open, `verify-proxy` must still answer with its own config
+// error, never with a server-boot error.
+func TestVerifyProxyDispatchesThroughCLIBeforeConfigLoad(t *testing.T) {
+	t.Setenv("SKIN_DATABASE_DSN", "not-a-database")
+	t.Setenv("SKINNEXUS_VERIFY_PROXY_PUBLIC_ID", "../invalid")
+	t.Setenv("SKINNEXUS_VERIFY_PROXY_UPSTREAM", "https://upstream.example")
+	t.Setenv("SKINNEXUS_VERIFY_PROXY_CREDENTIAL", "test-only-proxy-secret-0123456789abcdef")
+	t.Setenv("SKINNEXUS_VERIFY_PROXY_CREDENTIAL_FILE", "")
+	var out, errb strings.Builder
+	code, handled := runCLI([]string{"verify-proxy"}, strings.NewReader(""), &out, &errb)
+	if !handled || code != 1 {
+		t.Fatalf("verify-proxy via runCLI: handled=%v code=%d stderr=%q", handled, code, errb.String())
+	}
+	if !strings.Contains(errb.String(), "verify-proxy:") {
+		t.Fatalf("verify-proxy did not report its own error: %q", errb.String())
+	}
+	if strings.Contains(errb.String(), "test-only-proxy-secret") {
+		t.Fatalf("verify-proxy error leaked its credential: %s", errb.String())
 	}
 }
 

@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"skin-nexus/server/internal/i18n"
 )
@@ -81,6 +82,11 @@ var settingsWhitelist = []settingSpec{
 	{"ygg_search_profile_max", false, "ygg", false},
 	{"ygg_rate_limit", false, "ygg", false},
 	{"ygg_mojang_fallback", false, "ygg", false}, // A2（2026-10-26）：官方 sessionserver 兜底，热开关——关=本地未命中直接 204
+	// 手动维护（M1.2）：管理员照常使用全站，其余人见维护页；游戏协议是否同停
+	// 由第二个开关决定，说明留空时维护页显示默认文案。
+	{"maintenance_enabled", false, "maintenance", false},
+	{"maintenance_block_protocols", false, "maintenance", false},
+	{"maintenance_message", false, "maintenance", false},
 	// OIDC device-code knobs: read LIVE by the provider (no restart), so the
 	// panel row shows 立即生效 via the restart flag being false.
 	{"oidc_device_lifetime", false, "oidc", false},
@@ -107,16 +113,18 @@ var settingsWhitelist = []settingSpec{
 // normalizes them here, the panel renders them as checkboxes, and
 // TestEveryBooleanSettingGetsAToggleWidget keeps the two sides in sync.
 var boolSettingKeys = map[string]bool{
-	"invite_required":      true,
-	"require_verification": true,
-	"indexnow_enabled":     true,
-	"union_enabled":        true,
-	"union_enable_update":  true,
-	"union_enable_oauth2":  true,
-	"union_resolve_names":  true,
-	"serveraccess_enabled": true,
-	"ygg_mojang_fallback":  true,
-	"cdn_enabled":          true,
+	"invite_required":             true,
+	"require_verification":        true,
+	"indexnow_enabled":            true,
+	"union_enabled":               true,
+	"union_enable_update":         true,
+	"union_enable_oauth2":         true,
+	"union_resolve_names":         true,
+	"serveraccess_enabled":        true,
+	"ygg_mojang_fallback":         true,
+	"cdn_enabled":                 true,
+	"maintenance_enabled":         true,
+	"maintenance_block_protocols": true,
 }
 
 func (b *Backend) settingValue(ctx context.Context, key, def string) string {
@@ -291,6 +299,14 @@ func (b *Backend) handleSettingsPut(w http.ResponseWriter, r *http.Request) {
 		// 上限保持 options TEXT 列诚实。
 		if len(val) > 4096 {
 			writeErrCode(w, http.StatusBadRequest, "announcement is limited to 4096 characters", i18n.MsgTooLong)
+			return
+		}
+	case "maintenance_message":
+		// Markdown, rendered through announce.Render (sanitised) on the
+		// maintenance page. Counted in characters, not bytes: the copy is
+		// mostly Chinese.
+		if utf8.RuneCountInString(val) > 2000 {
+			writeErrCode(w, http.StatusBadRequest, "maintenance message is limited to 2000 characters", i18n.MsgTooLong)
 			return
 		}
 	}

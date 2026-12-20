@@ -534,3 +534,127 @@ func TestScanToleratesNullOptionalColumns(t *testing.T) {
 		t.Errorf("last_error was expected to be NULL in the row but it is %q", check.String)
 	}
 }
+
+func TestDeleteFailedOnlyRemovesFailedRows(t *testing.T) {
+	st := rig(t)
+	ctx := context.Background()
+	seed(t, st, Job{ID: "dead", Plugin: "imp", State: "failed", RunAfter: past(time.Minute), CreatedAt: past(time.Hour), UpdatedAt: past(time.Minute)})
+	seed(t, st, Job{ID: "live", Plugin: "imp", State: "queued", RunAfter: past(time.Minute), CreatedAt: past(time.Hour), UpdatedAt: past(time.Minute)})
+	seed(t, st, Job{ID: "kept", Plugin: "imp", State: "done", RunAfter: past(time.Minute), CreatedAt: past(time.Hour), UpdatedAt: past(time.Minute)})
+
+	if err := st.DeleteFailed(ctx, "dead"); err != nil {
+		t.Fatalf("delete failed job: %v", err)
+	}
+	if _, err := st.Get(ctx, "dead"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("deleted job still readable: %v", err)
+	}
+	if err := st.DeleteFailed(ctx, "live"); !errors.Is(err, ErrNotFailed) {
+		t.Errorf("delete queued job err = %v, want ErrNotFailed", err)
+	}
+	if err := st.DeleteFailed(ctx, "kept"); !errors.Is(err, ErrNotFailed) {
+		t.Errorf("delete done job err = %v, want ErrNotFailed", err)
+	}
+	if err := st.DeleteFailed(ctx, "missing"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("delete missing job err = %v, want ErrNotFound", err)
+	}
+	mustGet(t, st, "live")
+	mustGet(t, st, "kept")
+}
+
+func TestRetryFailedBeforeResetsOnlyOldDeadLetters(t *testing.T) {
+	st := rig(t)
+	ctx := context.Background()
+	before := past(time.Minute)
+	seed(t, st, Job{
+		ID: "old-failed", Plugin: "imp", State: "failed", Attempts: 5, Progress: 40,
+		Cursor: []byte(`{"page":2}`), Message: "stalled", LastError: "boom",
+		LeaseOwner: "w1", LeaseUntil: past(-time.Hour), FinishedAt: past(10 * time.Minute),
+		RunAfter: past(10 * time.Minute), CreatedAt: past(time.Hour), UpdatedAt: past(10 * time.Minute),
+	})
+	seed(t, st, Job{ID: "new-failed", Plugin: "imp", State: "failed", Attempts: 5, LastError: "fresh",
+		RunAfter: past(time.Minute), CreatedAt: past(time.Minute), UpdatedAt: past(10 * time.Second)})
+	seed(t, st, Job{ID: "old-queued", Plugin: "imp", State: "queued", Attempts: 2,
+		RunAfter: past(10 * time.Minute), CreatedAt: past(time.Hour), UpdatedAt: past(10 * time.Minute)})
+
+	n, err := st.RetryFailedBefore(ctx, before, nil)
+	if err != nil {
+		t.Fatalf("retry before: %v", err)
+	}
+	if n != 1 {
+		t.Fatalf("retried %d rows, want 1 (only failed rows updated at or before the cutoff)", n)
+	}
+	got := mustGet(t, st, "old-failed")
+	if got.State != "queued" || got.Attempts != 0 || got.LastError != "" || got.Message != "" {
+		t.Errorf("retried job not reset: state=%q attempts=%d lastError=%q message=%q", got.State, got.Attempts, got.LastError, got.Message)
+	}
+	if got.LeaseOwner != "" || !got.LeaseUntil.IsZero() || !got.FinishedAt.IsZero() {
+		t.Errorf("retried job kept lease/finish fields: owner=%q until=%v finished=%v", got.LeaseOwner, got.LeaseUntil, got.FinishedAt)
+	}
+	if got.Progress != 40 || string(got.Cursor) != `{"page":2}` {
+		t.Errorf("retry lost resume point: progress=%d cursor=%s", got.Progress, got.Cursor)
+	}
+	if got.RunAfter.Before(past(time.Second)) {
+		t.Errorf("retried job run_after = %v, want due now", got.RunAfter)
+	}
+	if fresh := mustGet(t, st, "new-failed"); fresh.State != "failed" || fresh.LastError != "fresh" {
+		t.Errorf("job updated after the cutoff was touched: %+v", fresh)
+	}
+	if q := mustGet(t, st, "old-queued"); q.State != "queued" || q.Attempts != 2 {
+		t.Errorf("queued job was touched by the retry: %+v", q)
+	}
+}
+
+func TestRetryFailedBeforeFiltersByLoadedPlugins(t *testing.T) {
+	st := rig(t)
+	ctx := context.Background()
+	before := past(time.Minute)
+	seed(t, st, Job{ID: "off-1", Plugin: "off", State: "failed", RunAfter: past(time.Hour), CreatedAt: past(time.Hour), UpdatedAt: past(time.Hour)})
+	seed(t, st, Job{ID: "on-1", Plugin: "on", State: "failed", RunAfter: past(time.Hour), CreatedAt: past(time.Hour), UpdatedAt: past(time.Hour)})
+
+	if n, err := st.RetryFailedBefore(ctx, before, []string{}); err != nil || n != 0 {
+		t.Fatalf("empty plugin list retried %d rows (err %v), want 0", n, err)
+	}
+	n, err := st.RetryFailedBefore(ctx, before, []string{"on"})
+	if err != nil || n != 1 {
+		t.Fatalf("filtered retry = %d (err %v), want 1", n, err)
+	}
+	if got := mustGet(t, st, "on-1"); got.State != "queued" {
+		t.Errorf("loaded plugin's job state = %q, want queued", got.State)
+	}
+	if got := mustGet(t, st, "off-1"); got.State != "failed" {
+		t.Errorf("unloaded plugin's job state = %q, want failed", got.State)
+	}
+}
+
+func TestDeleteFailedBeforeOnlyRemovesOldDeadLetters(t *testing.T) {
+	st := rig(t)
+	ctx := context.Background()
+	before := past(time.Minute)
+	seed(t, st, Job{ID: "old-dead", Plugin: "imp", State: "failed", RunAfter: past(time.Hour), CreatedAt: past(time.Hour), UpdatedAt: past(time.Hour)})
+	seed(t, st, Job{ID: "new-dead", Plugin: "imp", State: "failed", RunAfter: past(time.Minute), CreatedAt: past(time.Minute), UpdatedAt: past(10 * time.Second)})
+	seed(t, st, Job{ID: "old-live", Plugin: "imp", State: "queued", RunAfter: past(time.Hour), CreatedAt: past(time.Hour), UpdatedAt: past(time.Hour)})
+
+	n, err := st.DeleteFailedBefore(ctx, before)
+	if err != nil {
+		t.Fatalf("delete before: %v", err)
+	}
+	if n != 1 {
+		t.Fatalf("deleted %d rows, want 1", n)
+	}
+	if _, err := st.Get(ctx, "old-dead"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("old dead letter still present: %v", err)
+	}
+	mustGet(t, st, "new-dead")
+	mustGet(t, st, "old-live")
+}
+
+func TestResumableMatchesResumePredicate(t *testing.T) {
+	want := map[string]bool{"cancelled": true, "failed": true, "paused": true, "cancelling": true,
+		"queued": false, "running": false, "done": false}
+	states := []string{"queued", "running", "paused", "cancelling", "cancelled", "failed", "done"}
+	for _, s := range states {
+		if got := Resumable(s); got != want[s] {
+			t.Errorf("Resumable(%q) = %v, want %v", s, got, want[s])
+		}
+	}
+}

@@ -221,8 +221,11 @@ func (b *Backend) Handler() http.Handler {
 	if b.Jobs != nil {
 		mux.HandleFunc("GET /api/admin/v1/jobs", b.auth(b.handleJobsList))
 		mux.HandleFunc("GET /api/admin/v1/jobs/{id}", b.auth(b.handleJobGet))
+		mux.HandleFunc("DELETE /api/admin/v1/jobs/{id}", b.auth(b.handleJobDelete))
 		mux.HandleFunc("POST /api/admin/v1/jobs/{id}/cancel", b.auth(b.handleJobCancel))
 		mux.HandleFunc("POST /api/admin/v1/jobs/{id}/resume", b.auth(b.handleJobResume))
+		mux.HandleFunc("POST /api/admin/v1/jobs/retry-failed", b.auth(b.handleJobsRetryFailed))
+		mux.HandleFunc("POST /api/admin/v1/jobs/delete-failed", b.auth(b.handleJobsDeleteFailed))
 	}
 	// 1 MiB body cap (review B P2) — admin JSON endpoints included. Package
 	// uploads are the exception: each one declares its own ceiling in the

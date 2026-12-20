@@ -30,6 +30,7 @@ import (
 	"skin-nexus/server/internal/dbx"
 	"skin-nexus/server/internal/i18n"
 	"skin-nexus/server/internal/indexnow"
+	"skin-nexus/server/internal/maint"
 	"skin-nexus/server/internal/origingate"
 	"skin-nexus/server/internal/plugin"
 	"skin-nexus/server/internal/ratelimit"
@@ -610,6 +611,16 @@ func (b *Backend) handleSiteConfig(w http.ResponseWriter, r *http.Request) {
 	if b.Appearance != nil {
 		footer = b.Appearance.FooterData(r.Context(), b.SiteName, b.BaseURL, year)
 	}
+	// Maintenance flags: the SPA shows administrators a notice with a link to
+	// the maintenance settings and tells a visitor who just signed in why the
+	// rest of the site answers 503.
+	optVal := func(key string) string {
+		v, ok, err := b.Store.GetOption(r.Context(), key)
+		if err != nil || !ok {
+			return ""
+		}
+		return v
+	}
 	writeJSON(w, http.StatusOK, map[string]interface{}{
 		"site_name":       b.SiteName,
 		"invite_required": b.inviteRequired(r.Context()),
@@ -622,7 +633,11 @@ func (b *Backend) handleSiteConfig(w http.ResponseWriter, r *http.Request) {
 		"verify_gate_enabled":  b.Ygg != nil && b.Ygg.VerificationRequired(r.Context()),
 		"oidc_enabled":         b.OIDCEnabled,
 		"serveraccess_enabled": b.ServerAccessEnabled != nil && b.ServerAccessEnabled(),
-		"footer":               footer,
+		"maintenance": map[string]bool{
+			"enabled":         maint.Truthy(optVal("maintenance_enabled")),
+			"block_protocols": maint.Truthy(optVal("maintenance_block_protocols")),
+		},
+		"footer": footer,
 	})
 }
 
