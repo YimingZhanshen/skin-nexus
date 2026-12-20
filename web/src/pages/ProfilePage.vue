@@ -1,16 +1,19 @@
 <script setup>
 // ProfilePage (A 级批次): 个人资料 —— 改昵称/改邮箱/改密码/头像（衣柜皮肤
 // 选设 + 重置）/删除账号（密码复核 + 双重确认；管理员不可自助删）。
-import { ref, computed, onMounted } from 'vue'
+import { ref, computed, inject, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { api } from '../api.js'
 import { guard401 } from '../session.js'
 import { confirmDialog } from '../dialog.js'
+import { promptReauth } from '../reauth.js'
+import { formatWhen } from '../format.js'
 import PluginSlot from '../components/plugin/PluginSlot.vue'
 import WearTexturePicker from '../components/WearTexturePicker.vue'
 import AccountSecurityCard from '../components/AccountSecurityCard.vue'
 
 const { t } = useI18n()
+const siteConfig = inject('siteConfig', null)
 
 // Same gating rule as the forgot-password link: a surface that cannot possibly
 // work on this deployment is not shown.
@@ -40,6 +43,73 @@ const delBusy = ref(false)
 
 const avatarUrl = computed(() => (me.value && me.value.avatarHash)
   ? `/textures/${me.value.avatarHash}` : '')
+
+// Third-party sign-in accounts (M5): bindings live server-side; the profile
+// lists them and offers bind/unbind. Unlinking the last way in is refused by
+// the server (409 external.last_method) and its message is shown inline.
+const identities = ref([])
+const identitiesLoaded = ref(false)
+const extBusy = ref('')
+const extErr = ref('')
+const extOk = ref('')
+
+const externalProviders = computed(() => {
+  const raw = siteConfig && siteConfig.value && siteConfig.value.external_providers
+  return Array.isArray(raw) ? raw : []
+})
+const providerKey = (p) => `${p.plugin}/${p.provider}`
+const boundKeys = computed(() => new Set(identities.value.map((it) => `${it.plugin}/${it.provider}`)))
+const availableProviders = computed(() => externalProviders.value.filter((p) => !boundKeys.value.has(providerKey(p))))
+const showExternal = computed(() => identitiesLoaded.value && (identities.value.length > 0 || externalProviders.value.length > 0))
+
+async function loadIdentities() {
+  extErr.value = ''
+  try {
+    const list = await api.externalIdentities()
+    identities.value = Array.isArray(list) ? list : []
+    identitiesLoaded.value = true
+  } catch (e) { if (!guard401(e)) extErr.value = e.message }
+}
+
+async function startExternalLink(p) {
+  if (extBusy.value) return
+  extErr.value = ''; extOk.value = ''
+  extBusy.value = providerKey(p)
+  try {
+    let res
+    try {
+      res = await api.externalStart(p.plugin, p.provider, { intent: 'link' })
+    } catch (e) {
+      if (e.status === 403 && e.data && e.data.code === 'auth.reauth_required') {
+        const ok = await promptReauth(!!(me.value && me.value.totp_enabled))
+        if (!ok) return
+        res = await api.externalStart(p.plugin, p.provider, { intent: 'link' })
+      } else {
+        throw e
+      }
+    }
+    if (res && res.redirect_url) {
+      location.assign(res.redirect_url)
+      return
+    }
+    extErr.value = t('auth.externalFailedErr')
+  } catch (e) { if (!guard401(e)) extErr.value = e.message }
+  finally { extBusy.value = '' }
+}
+
+async function unlinkExternal(it) {
+  if (extBusy.value) return
+  extErr.value = ''; extOk.value = ''
+  const label = it.label || `${it.plugin}/${it.provider}`
+  if (!(await confirmDialog(t('profile.externalUnlinkConfirm', { label }), { danger: true }))) return
+  extBusy.value = `unlink:${it.id}`
+  try {
+    await api.unlinkExternalIdentity(it.id)
+    extOk.value = t('profile.externalUnlinked')
+    await loadIdentities()
+  } catch (e) { if (!guard401(e)) extErr.value = e.message }
+  finally { extBusy.value = '' }
+}
 
 // 头像就是衣柜里的一张皮肤，所以候选集与「穿到角色」用的是同一个弹窗：以前这里
 // 是一条把整个衣柜摊进 <option> 的下拉，几百项时既没图也没法搜。
@@ -128,7 +198,17 @@ async function deleteAccount() {
   } catch (e) { if (!guard401(e)) err.value = e.message; delBusy.value = false }
 }
 
-onMounted(load)
+onMounted(async () => {
+  await load()
+  const q = new URLSearchParams(location.search)
+  if (q.get('ext') === 'linked') {
+    extOk.value = t('profile.externalLinkedOk')
+    q.delete('ext')
+    const s = q.toString()
+    history.replaceState(history.state, '', location.pathname + (s ? `?${s}` : ''))
+  }
+  await loadIdentities()
+})
 </script>
 
 <template>
@@ -183,6 +263,35 @@ onMounted(load)
     <!-- account security (M3): two-factor authentication + sign-in devices -->
     <AccountSecurityCard :me="me" @refresh="refreshProfileMe" />
 
+    <!-- third-party sign-in accounts (M5) -->
+    <section v-if="showExternal" class="external-section">
+      <h3>{{ t('profile.externalTitle') }}</h3>
+      <p class="field-hint">{{ t('profile.externalHint') }}</p>
+      <div class="error" role="alert" v-if="extErr">{{ extErr }}</div>
+      <div class="success" role="status" v-if="extOk">{{ extOk }}</div>
+      <ul v-if="identities.length" class="ext-list">
+        <li v-for="it in identities" :key="it.id" class="ext-item">
+          <div class="ext-meta">
+            <strong>{{ it.label || `${it.plugin}/${it.provider}` }}</strong>
+            <span class="muted" v-if="it.email">{{ it.email }}</span>
+            <span class="field-hint">{{ it.last_login_at ? t('profile.externalLastUsed', { when: formatWhen(it.last_login_at) }) : t('profile.externalLinkedAt', { when: formatWhen(it.created_at) }) }}</span>
+          </div>
+          <button class="secondary" :disabled="!!extBusy" @click="unlinkExternal(it)">{{ t('profile.externalUnlink') }}</button>
+        </li>
+      </ul>
+      <p v-else class="muted">{{ t('profile.externalNone') }}</p>
+      <div class="row ext-bind-row" v-if="availableProviders.length">
+        <button
+          v-for="p in availableProviders"
+          :key="providerKey(p)"
+          class="secondary"
+          :disabled="!!extBusy"
+          @click="startExternalLink(p)"
+        >{{ t('profile.externalBind', { label: p.label || p.provider || p.plugin }) }}</button>
+      </div>
+      <p class="field-hint" v-if="availableProviders.length">{{ t('profile.externalBindHint') }}</p>
+    </section>
+
     <!-- delete account (admins blocked server-side)：危险区独立描边小卡 -->
     <div class="danger-zone">
       <h3 class="danger-text">{{ t('profile.dangerZone') }}</h3>
@@ -223,6 +332,12 @@ h3 { font-size: var(--fs-s); margin: 20px 0 8px; color: var(--muted); font-weigh
 .avatar-empty { color: var(--muted); font-size: var(--fs-xs); }
 .fld { flex: 1; min-width: 220px; }
 .fld input { margin-top: 4px; }
+.external-section { margin-top: 24px; }
+.ext-list { list-style: none; padding: 0; margin: 8px 0; display: flex; flex-direction: column; gap: 8px; }
+.ext-item { display: flex; align-items: center; justify-content: space-between; gap: 12px; border: 1px solid var(--border); border-radius: var(--r-m); padding: 12px; }
+.ext-meta { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.ext-meta .field-hint { margin-bottom: 0; }
+.ext-bind-row { flex-wrap: wrap; gap: 8px; margin-bottom: 4px; }
 .danger-text { color: var(--danger); }
 /* 危险区独立成块：细 danger 描边小卡，与上方账号区安静分层 */
 .danger-zone {

@@ -28,6 +28,9 @@ const (
 	NotifSecurityTOTPDisabled = "security.totp_disabled"
 	NotifSecurityBackupCodes  = "security.backup_codes"
 	NotifSecurityTOTPReset    = "security.totp_reset"
+	// Third-party login bindings (M5). Ref carries the provider label.
+	NotifSecurityExternalLinked   = "security.external_linked"
+	NotifSecurityExternalUnlinked = "security.external_unlinked"
 )
 
 const notifRetention = 90 * 24 * time.Hour

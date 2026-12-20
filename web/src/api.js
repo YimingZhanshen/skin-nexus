@@ -64,6 +64,12 @@ export const api = {
   // 单次令牌，失败一律同一句话（不透露令牌属于哪种失败）。
   requestEmailVerification: () => req('POST', '/api/v1/email/verify'),
   confirmEmailVerification: (token) => req('POST', '/api/v1/email/confirm', { token }),
+  // Third-party login (M5): the core owns the round-trip; the page only asks
+  // for the authorize URL and hands the browser to the provider.
+  externalStart: (plugin, provider, body = {}) =>
+    req('POST', `/api/v1/auth/external/${encodeURIComponent(plugin)}/${encodeURIComponent(provider)}/start`, body),
+  externalIdentities: () => req('GET', '/api/v1/me/external-identities'),
+  unlinkExternalIdentity: (id) => req('DELETE', `/api/v1/me/external-identities/${encodeURIComponent(id)}`),
   // 站内通知 (2026-11-02): inbox 列表（分页 / 只看未读）与标记已读。
   notifications: (page, perPage, unread) =>
     req('GET', `/api/v1/me/notifications?page=${Number(page) || 1}&perPage=${Number(perPage) || 20}${unread ? '&unread=1' : ''}`),

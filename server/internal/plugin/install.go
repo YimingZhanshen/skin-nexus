@@ -277,6 +277,14 @@ func (m *Manager) Uninstall(ctx context.Context, name string, purge bool) error 
 		}
 	}
 	m.removeInstance(name)
+	var identCount, stateCount int64
+	if m.cfg.PurgeExternalLogin != nil {
+		var err error
+		identCount, stateCount, err = m.cfg.PurgeExternalLogin(ctx, name)
+		if err != nil {
+			return err
+		}
+	}
 	if purge {
 		if p, ok := m.platformStore().(DataPurger); ok {
 			if err := p.DeletePluginData(ctx, name); err != nil {
@@ -284,7 +292,10 @@ func (m *Manager) Uninstall(ctx context.Context, name string, purge bool) error 
 			}
 		}
 	}
-	m.audit(ctx, "plugin_uninstall", map[string]any{"plugin": name, "purge": purge})
+	m.audit(ctx, "plugin_uninstall", map[string]any{
+		"plugin": name, "purge": purge,
+		"external_identities_deleted": identCount, "external_states_deleted": stateCount,
+	})
 	return nil
 }
 

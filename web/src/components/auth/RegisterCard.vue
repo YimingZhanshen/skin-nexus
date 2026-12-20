@@ -11,6 +11,7 @@ import { computed, inject, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { api } from '../../api.js'
 import CaptchaWidget from '../CaptchaWidget.vue'
+import ExternalAuthButtons from './ExternalAuthButtons.vue'
 import PluginSlot from '../plugin/PluginSlot.vue'
 import PluginFields from '../plugin/PluginFields.vue'
 
@@ -31,6 +32,34 @@ const password = ref('')
 const invitationCode = ref('')
 const captchaRef = ref(null)
 const captchaCfg = computed(() => (siteConf.value && siteConf.value.captcha) || null)
+const externalProviders = computed(() => {
+  const list = siteConf.value && siteConf.value.external_providers
+  return Array.isArray(list) ? list : []
+})
+const extBusy = ref('')
+
+function extNext() {
+  if (location.pathname === '/login' || location.pathname === '/register') return ''
+  return location.pathname + location.search
+}
+
+async function startExternal(p) {
+  if (extBusy.value || authBusy.value) return
+  authErr.value = ''
+  extBusy.value = `${p.plugin}/${p.provider}`
+  try {
+    const res = await api.externalStart(p.plugin, p.provider, { intent: 'login', next: extNext() })
+    if (res && res.redirect_url) {
+      location.assign(res.redirect_url)
+      return
+    }
+    authErr.value = t('auth.externalFailedErr')
+  } catch (e) {
+    authErr.value = e.message
+  } finally {
+    extBusy.value = ''
+  }
+}
 
 async function doRegister() {
   authErr.value = ''
@@ -108,6 +137,12 @@ async function doRegister() {
       <input id="f-invite" v-model="invitationCode" @keyup.enter="doRegister" />
     </template>
     <PluginFields form="auth.register" v-model="pluginFormData" />
+    <ExternalAuthButtons
+      :providers="externalProviders"
+      :disabled="authBusy || !!extBusy"
+      :busy-key="extBusy"
+      @start="startExternal"
+    />
     <CaptchaWidget v-if="captchaCfg" ref="captchaRef"
                    :key="captchaCfg.provider + '|' + captchaCfg.site_key + '|' + captchaCfg.invisible"
                    :provider="captchaCfg.provider" :site-key="captchaCfg.site_key"

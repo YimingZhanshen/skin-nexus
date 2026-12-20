@@ -63,6 +63,23 @@
       "not_set": "This account has no email address, add one first",
       "verification_failed": "The verification mail could not be sent, try again later"
     },
+    "external": {
+      "already_bound": "This account is already linked to that provider",
+      "bound_elsewhere": "That third-party account is already linked to another account — sign in with it or contact the site owner",
+      "cancelled": "Third-party sign-in was cancelled",
+      "email_conflict": "That email belongs to another account on this site — sign in the usual way first, then link the provider from your profile",
+      "email_required": "The provider did not return a usable email address, so the account cannot be created",
+      "failed": "Third-party sign-in failed, please try again",
+      "identity_invalid": "The provider returned an invalid identity",
+      "identity_not_found": "No such link — it may already have been removed",
+      "invite_required": "This site currently requires an invitation code, so signing up through a provider is not available",
+      "last_method": "This is the only way to sign in to this account — set a password first",
+      "provider_unknown": "This third-party sign-in option is not available right now",
+      "register_capped": "This network has reached the signup limit, so a new account cannot be created through a provider right now",
+      "register_denied": "Site rules do not allow creating a new account through this provider",
+      "state_invalid": "The sign-in request expired — go back and start again",
+      "unavailable": "Third-party sign-in is temporarily unavailable, please try again later"
+    },
     "captcha": {
       "failed": "Human verification did not pass, try again",
       "not_configured": "Captcha is not configured yet: choose a provider and save both keys first",
@@ -354,7 +371,10 @@
     "captchaLoading": "Loading human verification…",
     "captchaLoadFailed": "Human verification could not load. Check that {provider} is reachable, then retry.",
     "captchaRequiredErr": "Complete the human verification before submitting.",
-    "nicknameRule": "2–24 characters: letters, digits, underscore or Chinese"
+    "nicknameRule": "2–24 characters: letters, digits, underscore or Chinese",
+    "externalOr": "Or use a third-party account",
+    "externalSignIn": "Sign in with {label}",
+    "externalFailedErr": "Third-party sign-in did not complete — try again, or sign in with your password."
   },
   "dashboard": {
     "uploadTitle": "Upload texture",
@@ -517,7 +537,18 @@
     "deleteBtn": "Delete my account",
     "deleteConfirm": "Confirm account deletion? Sessions/tokens/closet/profiles go with it; textures and audit stay. Irreversible!",
     "deleteDouble": "Confirm again: delete the account of “{name}”?",
-    "deleteHint": "All launcher authorizations die immediately; admin accounts cannot self-delete."
+    "deleteHint": "All launcher authorizations die immediately; admin accounts cannot self-delete.",
+    "externalTitle": "Third-party accounts",
+    "externalHint": "A linked account can sign in directly. Before unlinking, make sure you know your password or have another way in.",
+    "externalNone": "No third-party accounts linked yet",
+    "externalLinkedAt": "Linked {when}",
+    "externalLastUsed": "Last used {when}",
+    "externalUnlink": "Unlink",
+    "externalUnlinkConfirm": "Unlink “{label}”? You will no longer be able to sign in with it.",
+    "externalUnlinked": "Third-party account unlinked",
+    "externalBind": "Link {label}",
+    "externalBindHint": "Linking may ask you to confirm your password again.",
+    "externalLinkedOk": "Third-party account linked."
   },
   "device": {
     "title": "Device authorization",
@@ -571,7 +602,9 @@
         "totp_enabled": "Two-factor authentication was enabled for your account",
         "totp_disabled": "Two-factor authentication was disabled for your account",
         "backup_codes": "New backup codes were generated for your account",
-        "totp_reset": "An administrator reset two-factor authentication for your account"
+        "totp_reset": "An administrator reset two-factor authentication for your account",
+        "external_linked": "Third-party account “{name}” was linked to your account",
+        "external_unlinked": "Third-party account “{name}” was unlinked from your account"
       }
     }
   },
@@ -1596,6 +1629,8 @@
       "mail_test_failed": "Test email failed to send",
       "password_reset_mail_failed": "Password reset mail failed",
       "email_verify_mail_failed": "Verification mail failed",
+      "external_identity_link": "Third-party sign-in account linked",
+      "external_identity_unlink": "Third-party sign-in account unlinked",
       "mail_test_sent": "Test email sent",
       "indexnow_manual_push": "IndexNow manual push",
       "member_key_persist_failed": "Union member key could not be stored",

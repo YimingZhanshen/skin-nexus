@@ -21,6 +21,10 @@ import (
 // errTimeout is pushed into the VM when a hook exceeds its budget.
 var errTimeout = errors.New("plugin: hook timeout")
 
+// errRuntimeClosed is returned when a call lands on a runtime already closed
+// by Disable/Reload/Uninstall.
+var errRuntimeClosed = errors.New("plugin: runtime closed")
+
 // typed hook function shapes (match the frozen contract callbacks).
 type (
 	profileHookFn   func(context.Context, *UserProfileFilter) error
@@ -76,8 +80,9 @@ type runtime struct {
 	vm   *goja.Runtime
 	mu   sync.Mutex
 
-	hooks  hookSet
-	routes []routeEntry
+	hooks     hookSet
+	routes    []routeEntry
+	providers map[string]providerReg
 
 	lastErr    string
 	logs       []string
@@ -117,7 +122,7 @@ func newRuntime(info Info, t timeouts, logSink func(string), cfg *configState, s
 	if err != nil {
 		return nil, fmt.Errorf("read entrypoint: %w", err)
 	}
-	rt := &runtime{info: info, vm: goja.New(), defaults: t, logSink: logSink, config: cfg, store: store, hostInfo: hostInfo, account: account, jobStore: jobStore, jobHandlers: map[string]jobReg{}}
+	rt := &runtime{info: info, vm: goja.New(), defaults: t, logSink: logSink, config: cfg, store: store, hostInfo: hostInfo, account: account, jobStore: jobStore, jobHandlers: map[string]jobReg{}, providers: map[string]providerReg{}}
 	if info.hasPermission(PermNetHTTP) && info.Net != nil && info.Net.HTTP != nil {
 		h := info.Net.HTTP
 		timeout := time.Duration(h.TimeoutMS) * time.Millisecond
@@ -155,6 +160,13 @@ func newRuntime(info Info, t timeouts, logSink func(string), cfg *configState, s
 	for _, spec := range info.Jobs {
 		if _, ok := rt.jobHandlers[spec.Name]; !ok {
 			return nil, fmt.Errorf("declared job %s was not registered by the entrypoint", spec.Name)
+		}
+	}
+	if info.Login != nil {
+		for _, p := range info.Login.Providers {
+			if _, ok := rt.providers[p.ID]; !ok {
+				return nil, fmt.Errorf("declared login provider %s was not registered by the entrypoint", p.ID)
+			}
 		}
 	}
 	return rt, nil
@@ -212,7 +224,11 @@ func (rt *runtime) installAPI() {
 			"hasPlugin": rt.jsHasPlugin,
 		},
 		"net": map[string]interface{}{
-			"get": rt.jsNetGet,
+			"get":  rt.jsNetGet,
+			"post": rt.jsNetPost,
+		},
+		"login": map[string]interface{}{
+			"provider": rt.regLoginProvider,
 		},
 		"jobs": map[string]interface{}{
 			"register": rt.regJob,
@@ -271,6 +287,65 @@ func (rt *runtime) jsNetGet(call goja.FunctionCall) goja.Value {
 	return rt.vm.ToValue(map[string]any{"ok": true, "data": map[string]any{
 		"status": res.Status, "contentType": res.ContentType,
 		"bytes": len(res.Body), "bodyBase64": base64.StdEncoding.EncodeToString(res.Body),
+		"retryAfter": res.RetryAfter,
+	}})
+}
+
+// jsNetPost is skin.net.post(url, { headers?, body? }): a bounded POST for
+// OAuth-style token/userinfo endpoints. The same URL policy, response cap,
+// timeout and per-host rate limit as skin.net.get apply; headers are limited
+// to Accept, Content-Type and Authorization, and body to 64 KiB.
+func (rt *runtime) jsNetPost(call goja.FunctionCall) goja.Value {
+	if !rt.info.hasPermission(PermNetHTTP) {
+		rt.throw(errors.New("missing permission net:http"))
+	}
+	if rt.netClient == nil {
+		rt.throw(errors.New("net.unavailable: outbound surface is not configured"))
+	}
+	headers := map[string]string{}
+	body := ""
+	if a := call.Argument(1); a != nil && !goja.IsUndefined(a) && !goja.IsNull(a) {
+		obj := a.ToObject(rt.vm)
+		if obj != nil {
+			if hv := obj.Get("headers"); hv != nil && !goja.IsUndefined(hv) && !goja.IsNull(hv) {
+				exported := hv.Export()
+				m, ok := exported.(map[string]interface{})
+				if !ok {
+					return rt.vm.ToValue(map[string]any{"ok": false, "error": map[string]any{"code": "net.invalid_header", "message": "headers must be an object of strings"}})
+				}
+				for k, v := range m {
+					s, ok := v.(string)
+					if !ok {
+						return rt.vm.ToValue(map[string]any{"ok": false, "error": map[string]any{"code": "net.invalid_header", "message": "headers must be an object of strings"}})
+					}
+					headers[k] = s
+				}
+			}
+			if bv := obj.Get("body"); bv != nil && !goja.IsUndefined(bv) && !goja.IsNull(bv) {
+				s, ok := bv.Export().(string)
+				if !ok {
+					return rt.vm.ToValue(map[string]any{"ok": false, "error": map[string]any{"code": "net.invalid_body", "message": "body must be a string"}})
+				}
+				body = s
+			}
+		}
+	}
+	ctx := rt.routeCtx
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	res, err := rt.netClient.Post(ctx, call.Argument(0).String(), headers, []byte(body))
+	if err != nil {
+		var pe *outbound.PolicyError
+		if errors.As(err, &pe) {
+			return rt.vm.ToValue(map[string]any{"ok": false, "error": map[string]any{"code": pe.Code, "message": pe.Message}})
+		}
+		return rt.vm.ToValue(map[string]any{"ok": false, "error": map[string]any{"code": "net.unavailable", "message": err.Error()}})
+	}
+	return rt.vm.ToValue(map[string]any{"ok": true, "data": map[string]any{
+		"status": res.Status, "contentType": res.ContentType,
+		"bytes": len(res.Body), "body": string(res.Body),
+		"bodyBase64": base64.StdEncoding.EncodeToString(res.Body),
 		"retryAfter": res.RetryAfter,
 	}})
 }
@@ -407,7 +482,7 @@ func (rt *runtime) withTimeout(d time.Duration, run func() (goja.Value, error)) 
 	rt.mu.Lock()
 	defer rt.mu.Unlock()
 	if rt.vm == nil {
-		return nil, errors.New("plugin: runtime closed")
+		return nil, errRuntimeClosed
 	}
 	rt.calls++
 	vm := rt.vm

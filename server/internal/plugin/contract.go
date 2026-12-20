@@ -36,6 +36,21 @@ type Manifest struct {
 	Media     *MediaSpec    `json:"media,omitempty"`
 	Requires  *RequiresSpec `json:"requires,omitempty"`
 	Conflicts []string      `json:"conflicts,omitempty"`
+	Login     *LoginSpec    `json:"login,omitempty"`
+}
+
+// LoginSpec declares third-party login providers contributed by the plugin.
+// The host owns the whole security flow (state, PKCE, callback, account rules,
+// 2FA, sessions); the plugin only builds the authorize URL and exchanges a
+// code for an identity.
+type LoginSpec struct {
+	Providers []LoginProviderSpec `json:"providers"`
+}
+
+// LoginProviderSpec is one provider a plugin offers to the sign-in page.
+type LoginProviderSpec struct {
+	ID    string `json:"id"`
+	Label string `json:"label"`
 }
 
 // Permission strings (declarative, audited on load).
@@ -70,6 +85,7 @@ const (
 	PermAccountRead       = "account:read"
 	PermPlayersRead       = "players:read"
 	PermPlayersWrite      = "players:write"
+	PermLoginProvider     = "login:provider"
 )
 
 // EventPayload is the safe, host-built shape delivered to generic event

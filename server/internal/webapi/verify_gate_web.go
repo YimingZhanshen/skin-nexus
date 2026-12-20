@@ -143,9 +143,14 @@ var webGateOpenRoutes = map[string]string{
 // same bytes an anonymous visitor gets.
 
 // webGateExemptPrefix covers non-account surfaces under /api/v1 that a player
-// browsing the library still needs (rendered previews of public skins).
+// browsing the library still needs (rendered previews of public skins), and
+// the third-party login round-trip: start is an anonymous sign-in step like
+// POST /login, the callback is a state+cookie-bound token exchange that must
+// stay reachable while a pending session is only a cookie. The prefix matcher
+// exists because start/callback carry {plugin}/{provider} path segments, which
+// the exact-string map above cannot express.
 func webGateExemptPrefix(path string) bool {
-	for _, p := range []string{"/api/v1/texture-render/", "/api/v1/assets/", "/api/v1/render/"} {
+	for _, p := range []string{"/api/v1/texture-render/", "/api/v1/assets/", "/api/v1/render/", "/api/v1/auth/external/"} {
 		if strings.HasPrefix(path, p) {
 			return true
 		}

@@ -1,6 +1,7 @@
 package outbound
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"io"
@@ -12,6 +13,9 @@ import (
 	"sync"
 	"time"
 )
+
+// MaxPostBytes bounds the request body of Scoped.Post.
+const MaxPostBytes = 64 << 10
 
 // Policy bounds one plugin's outbound HTTP surface.
 type Policy struct {
@@ -46,9 +50,10 @@ type PolicyError struct {
 
 func (e *PolicyError) Error() string { return e.Code + ": " + e.Message }
 
-// Scoped is a per-plugin outbound GET client. It never follows redirects,
-// never sends cookies or Authorization, and only connects to validated
-// public addresses (unless AllowLoopback is set in tests).
+// Scoped is a per-plugin outbound HTTP client (GET plus a bounded POST). It
+// never follows redirects, never carries cookies, and only connects to
+// validated public addresses (unless AllowLoopback is set in tests). GET adds
+// no credentials; POST only sends the allowlisted headers the plugin passed.
 type Scoped struct {
 	policy Policy
 	http   *http.Client
@@ -102,27 +107,28 @@ func (s *Scoped) userAgent() string {
 	return "SkinNexus-Plugin/1.0"
 }
 
-// Fetch performs a GET after validating host/path policy and rate limits.
-func (s *Scoped) Fetch(ctx context.Context, raw string) (FetchResult, error) {
+// prepare validates a target URL against the policy (scheme, userinfo, port,
+// host syntax and the declared host/path rules) before any dial or rate slot.
+func (s *Scoped) prepare(raw string) (*url.URL, string, *PolicyError) {
 	u, err := url.Parse(raw)
 	if err != nil || u.Host == "" {
-		return FetchResult{}, &PolicyError{Code: "net.invalid_url", Message: "invalid URL"}
+		return nil, "", &PolicyError{Code: "net.invalid_url", Message: "invalid URL"}
 	}
 	if u.Scheme != "https" && u.Scheme != "http" {
-		return FetchResult{}, &PolicyError{Code: "net.invalid_url", Message: "only http(s) is allowed"}
+		return nil, "", &PolicyError{Code: "net.invalid_url", Message: "only http(s) is allowed"}
 	}
 	if u.User != nil {
-		return FetchResult{}, &PolicyError{Code: "net.invalid_url", Message: "userinfo is not allowed"}
+		return nil, "", &PolicyError{Code: "net.invalid_url", Message: "userinfo is not allowed"}
 	}
 	if u.Port() != "" && u.Port() != "80" && u.Port() != "443" && !s.policy.AllowLoopback {
-		return FetchResult{}, &PolicyError{Code: "net.invalid_url", Message: "only ports 80/443 are allowed"}
+		return nil, "", &PolicyError{Code: "net.invalid_url", Message: "only ports 80/443 are allowed"}
 	}
 	host := strings.ToLower(u.Hostname())
 	if host == "" || strings.HasSuffix(host, ".") || strings.HasSuffix(host, ".local") {
-		return FetchResult{}, &PolicyError{Code: "net.blocked_host", Message: "host is not allowed"}
+		return nil, "", &PolicyError{Code: "net.blocked_host", Message: "host is not allowed"}
 	}
 	if net.ParseIP(host) != nil && !s.policy.AllowLoopback {
-		return FetchResult{}, &PolicyError{Code: "net.blocked_host", Message: "IP literals are not allowed"}
+		return nil, "", &PolicyError{Code: "net.blocked_host", Message: "IP literals are not allowed"}
 	}
 	staticOK := hostAllowed(host, s.policy.Hosts)
 	userOK := false
@@ -130,18 +136,90 @@ func (s *Scoped) Fetch(ctx context.Context, raw string) (FetchResult, error) {
 		userOK = userHostPathSafe(u.Path) && pathAllowed(u.Path, s.policy.UserHostPaths)
 	}
 	if !staticOK && !userOK {
-		return FetchResult{}, &PolicyError{Code: "net.blocked_host", Message: "host or path is not allowed"}
+		return nil, "", &PolicyError{Code: "net.blocked_host", Message: "host or path is not allowed"}
+	}
+	return u, host, nil
+}
+
+// Fetch performs a GET after validating host/path policy and rate limits.
+func (s *Scoped) Fetch(ctx context.Context, raw string) (FetchResult, error) {
+	u, host, perr := s.prepare(raw)
+	if perr != nil {
+		return FetchResult{}, perr
 	}
 	if !s.allow(host) {
 		return FetchResult{}, &PolicyError{Code: "net.rate_limited", Message: "outbound rate limit exceeded"}
 	}
-
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
 	if err != nil {
 		return FetchResult{}, &PolicyError{Code: "net.invalid_url", Message: err.Error()}
 	}
 	req.Header.Set("User-Agent", s.userAgent())
 	req.Header.Set("Accept", "*/*")
+	return s.do(req)
+}
+
+// allowedPostHeaders is the closed set Scoped.Post will forward. Everything
+// else (Host, Cookie, Proxy-*, X-Forwarded-*, User-Agent, …) is refused so a
+// plugin cannot smuggle headers the host never agreed to send.
+var allowedPostHeaders = map[string]bool{
+	"content-type":  true,
+	"accept":        true,
+	"authorization": true,
+}
+
+// Post performs a bounded POST under the same URL policy and rate limit as
+// Fetch. body is capped at MaxPostBytes; headers are limited to the allowlist.
+func (s *Scoped) Post(ctx context.Context, raw string, headers map[string]string, body []byte) (FetchResult, error) {
+	u, host, perr := s.prepare(raw)
+	if perr != nil {
+		return FetchResult{}, perr
+	}
+	if len(body) > MaxPostBytes {
+		return FetchResult{}, &PolicyError{Code: "net.invalid_body", Message: "request body exceeds size limit"}
+	}
+	clean := make(map[string]string, len(headers))
+	total := 0
+	for k, v := range headers {
+		lk := strings.ToLower(strings.TrimSpace(k))
+		if !allowedPostHeaders[lk] {
+			return FetchResult{}, &PolicyError{Code: "net.invalid_header", Message: "header is not allowed"}
+		}
+		if strings.ContainsAny(v, "\r\n\x00") || len(v) > 2048 {
+			return FetchResult{}, &PolicyError{Code: "net.invalid_header", Message: "invalid header value"}
+		}
+		if _, dup := clean[lk]; dup {
+			return FetchResult{}, &PolicyError{Code: "net.invalid_header", Message: "duplicate header"}
+		}
+		total += len(lk) + len(v)
+		if total > 8<<10 {
+			return FetchResult{}, &PolicyError{Code: "net.invalid_header", Message: "request headers exceed size limit"}
+		}
+		clean[lk] = v
+	}
+	if !s.allow(host) {
+		return FetchResult{}, &PolicyError{Code: "net.rate_limited", Message: "outbound rate limit exceeded"}
+	}
+	var reader io.Reader
+	if len(body) > 0 {
+		reader = bytes.NewReader(body)
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, u.String(), reader)
+	if err != nil {
+		return FetchResult{}, &PolicyError{Code: "net.invalid_url", Message: err.Error()}
+	}
+	req.Header.Set("User-Agent", s.userAgent())
+	if _, ok := clean["accept"]; !ok {
+		req.Header.Set("Accept", "*/*")
+	}
+	for k, v := range clean {
+		req.Header.Set(k, v)
+	}
+	return s.do(req)
+}
+
+func (s *Scoped) do(req *http.Request) (FetchResult, error) {
+	u := req.URL
 	resp, err := s.http.Do(req)
 	if err != nil {
 		var pe *PolicyError

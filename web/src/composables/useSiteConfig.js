@@ -26,6 +26,7 @@ export function useSiteConfig() {
   const siteConf = ref({
     site_name: '', invite_required: false, mail_configured: false,
     verify_gate_enabled: false, union_enabled: false, oidc_enabled: false, serveraccess_enabled: false, max_upload_kb: 0,
+    external_providers: [],
     footer: defaultFooter(),
   })
   const confLoaded = ref(false)

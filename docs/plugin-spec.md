@@ -27,7 +27,7 @@ description: "SkinNexus 插件创作规范（宿主 v2）：plugin.json 清单�
 | [§7](#_7-路由-skin-route-manifest-routes) 路由 | 五档位、CSRF、body 上限 |
 | [§8](#_8-ui-ui) UI | iframe 页面/插槽、bridge、宿主表单 |
 | [§9](#_9-事件与-guard) 事件与 guard | 目录、payload、onError 策略 |
-| [§10](#_10-基础-hook) 基础 hook | 过滤器、头像、内省、桥、出站、任务 |
+| [§10](#_10-基础-hook) 基础 hook | 过滤器、头像、内省、桥、出站、任务、第三方登录 |
 | [§11](#_11-示例与官方插件) 示例与官方插件 | 夹具、12 个官方插件、投稿 |
 | [§12](#_12-非目标与边界) 非目标与边界 | 不做什么、兼容策略 |
 | [§13](#_13-给-ai-的提示词模板) AI 提示词模板 | 整段粘给 LLM |
@@ -105,7 +105,8 @@ name/version 不一致、zip 越界一律拒绝。
 | `store` | ⬜ | v2 命名空间数据声明（见 §6） |
 | `routes` | ⬜ | v2 路由声明（见 §7） |
 | `ui` | ⬜ | v2 页面/插槽/表单/资源/i18n（见 §8） |
-| `net` | ⬜ | 受控出站 HTTP（见 §10.4） |
+| `net` | ⬜ | 受控出站 HTTP（GET 与有界 POST，见 §10.4） |
+| `login` | ⬜ | 第三方登录 provider 声明（`providers:[{id,label}]`，必须同时声明 `login:provider`，见 §10.6） |
 | `jobs` | ✅ | 持久任务处理器声明（`schedule:jobs`，见 §10.5）；名称唯一、≤8 条，超时与重试上限由宿主校验 |
 | `media` | ✅ | 外部媒体重定向白名单，如 `{"avatarHosts":["cdn.example.com"]}`（`media:avatar`，见 §10.1） |
 | `requires` / `conflicts` | ✅ | 安装/启用计划强制执行：宿主版本不满足、缺依赖或撞冲突 → `canInstall=false` 并列出原因 |
@@ -137,7 +138,8 @@ name/version 不一致、zip 越界一律拒绝。
 | `players:read` / `players:write` | `skin.players.list/get` / `create/rename/delete/setTexture` |
 | `events:subscribe` | `skin.events.on` |
 | `auth:guards` | `skin.guards.on` |
-| `net:http` | `skin.net.get`；manifest 必须声明 `net.http` |
+| `net:http` | `skin.net.get` / `skin.net.post`；manifest 必须声明 `net.http` |
+| `login:provider` | `skin.login.provider`；manifest 必须声明 `login`（见 §10.6） |
 | `mail:send` / `cli:commands` / `plugins:invoke` / `audit:write` | 合法权限名，但宿主当前不提供对应运行时面；声明它们不会多出任何能力 |
 | `schedule:jobs` | `skin.jobs.register/submit/list/status/cancel/resume`；manifest 必须声明 `jobs` |
 | `plugins:read` | `skin.host.info()` / `skin.host.hasPlugin()` 只读内省 |
@@ -431,7 +433,8 @@ skin.host.hasPlugin("player-notes");
 ```
 
 能力表（`capabilities`）：`host.introspect.v1`、`slots.v1`、`forms.v1`、
-`avatar.filter.v1`、`bearer-auth.v1`、`binary-body.v1`、`account.v1`、`net.http.v1`、`jobs.v1`。
+`avatar.filter.v1`、`bearer-auth.v1`、`binary-body.v1`、`account.v1`、`net.http.v1`、`jobs.v1`、
+`login.provider.v1`。
 新能力只增不改；插件应据此降级，而不是试探报错。
 
 ### 10.3 账号/角色/纹理桥（`skin.account` / `players` / `textures` / `library`）
@@ -477,14 +480,20 @@ manifest 必须声明 `net.http`：
 
 ```js
 skin.net.get(url) // -> {ok:true,data:{status,contentType,bytes,bodyBase64,retryAfter}}
+skin.net.post(url, { headers: {"Content-Type":"application/x-www-form-urlencoded"}, body: "..." })
+// -> {ok:true,data:{status,contentType,bytes,body,bodyBase64,retryAfter}}（body 为 UTF-8 文本）
 ```
 
 - 只允许 http/https、80/443、无 userinfo、无重定向、固定 UA、无 Cookie/Authorization。
 - 静态 `hosts` 精确/`*.` 后缀匹配；用户提供的域名还必须命中 `userHostPaths`。
 - 传输层只拨号公网 IP（拒绝 loopback/私网/链路本地/云元数据，防 DNS rebinding），
   响应受 `maxBytes` 与 `timeoutMS` 限制；每 host 2 req/s（burst 4）。
+- `post` 面向 token/userinfo 交换：body ≤64 KiB 的字符串；`headers` 只接受
+  `Content-Type`、`Accept`、`Authorization`（单个值 ≤2048 字节、合计 ≤8 KiB，拒绝 CRLF 与重复键）。
+  不开重定向，仍受同一 host 白名单、超时与限流约束。
 - 失败码：`net.invalid_url`、`net.blocked_host`、`net.blocked_redirect`、
-  `net.too_large`、`net.timeout`、`net.rate_limited`、`net.unavailable`。
+  `net.too_large`、`net.timeout`、`net.rate_limited`、`net.unavailable`、
+  `net.invalid_header`、`net.invalid_body`。
 - 不要把它用于用户可控的任意目标；只在产品确实需要外部源时声明。
 
 ### 10.5 持久任务（`skin.jobs`，需 `schedule:jobs`）
@@ -529,6 +538,79 @@ skin.jobs.cancelRequested(id); // 只读；job 步内也可调用（步不是 ad
 
 </details>
 
+### 10.6 第三方登录 Provider（`skin.login`，需 `login:provider`）
+
+核心**不内置任何第三方登录提供商**；每个提供商由一个声明 `login` 块的插件提供。
+安全相关的每一步都由宿主完成——state、PKCE（S256）、回调校验、单次消费、身份解析、
+注册规则、绑定、两步验证、会话与审计——插件只做两件事：拼授权地址、拿 code 换身份。
+
+manifest：
+
+```json
+{
+  "permissions": ["login:provider", "net:http"],
+  "login": { "providers": [{ "id": "acme", "label": "Acme SSO" }] },
+  "net": { "http": { "hosts": ["idp.example.com", "api.idp.example.com"], "maxBytes": 65536, "timeoutMS": 5000 } }
+}
+```
+
+- `login` 与 `login:provider` 必须成对出现；`providers` 1–8 个，`id` 匹配
+  `^[a-z0-9][a-z0-9_-]{0,31}$` 且同插件内唯一，`label` 1–32 字（按字符计）。
+- 入口脚本必须为 manifest 声明的每个 id 调用 `skin.login.provider`，缺一个即加载失败。
+
+```js
+skin.login.provider("acme", {
+  authorize: function (input) {
+    // input = {state, codeChallenge, codeChallengeMethod: "S256", redirectUri, intent: "login"|"link"}
+    // 返回要跳转的授权地址（字符串）
+    return "https://idp.example.com/authorize?response_type=code"
+      + "&client_id=" + skin.config.get("client_id")
+      + "&redirect_uri=" + encodeURIComponent(input.redirectUri)
+      + "&state=" + encodeURIComponent(input.state)
+      + "&code_challenge=" + encodeURIComponent(input.codeChallenge)
+      + "&code_challenge_method=" + input.codeChallengeMethod;
+  },
+  exchange: function (input) {
+    // input = {code, state, redirectUri, codeVerifier}
+    // 用 skin.net.post 换 token 与 userinfo，再只返回身份字段
+    var res = skin.net.post("https://idp.example.com/token", {
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: "grant_type=authorization_code&code=" + encodeURIComponent(input.code)
+        + "&redirect_uri=" + encodeURIComponent(input.redirectUri)
+        + "&code_verifier=" + encodeURIComponent(input.codeVerifier)
+        + "&client_id=" + skin.config.get("client_id")
+        + "&client_secret=" + skin.config.get("client_secret")
+    });
+    // ...解析 res.data.body 并读取 userinfo...
+    return { subject: "12345", email: "player@example.com", emailVerified: true, displayName: "Player" };
+  }
+});
+```
+
+宿主契约：
+
+- 回调地址固定为 `{siteurl}/api/v1/auth/external/{plugin}/{provider}/callback`，
+  由宿主交给 `authorize` 的 `redirectUri`，不要自己拼。
+- `authorize` 返回值必须是合法 URL：`https`（本地开发允许 `http://localhost` / `http://127.0.0.1`），
+  无 userinfo，≤4096 字符；超时 5 秒。
+- `exchange` 返回值必须是对象：`subject` 必填且匹配 `^[\x21-\x7e]{1,255}$`；
+  `email` 可选（trim+小写；格式非法或超 255 视为无）；`emailVerified` 可选布尔
+  （给了非布尔值判身份无效）；`displayName` ≤255 字；其它字段忽略。超时 10 秒。
+- 同一插件的 VM 是串行的：一次慢 `exchange` 会阻塞该插件的其它插件调用直到超时。
+- 核心保证（插件不必也不应重复实现）：state 为 64 位十六进制、10 分钟有效、与
+  `skin_ext_state` HttpOnly 同站 cookie 绑定且单次消费；PKCE verifier 加密存储；
+  回调校验 state cookie、过期、插件/提供商一致；**绝不按邮箱自动绑定已有账号**
+  （邮箱已被占用 → `external.email_conflict`）；注册受邀请码、邮箱必填、同 IP 注册上限与
+  `user.registration.check` guard 约束；封禁与 `auth.login.check` guard 照常生效；
+  开启 TOTP 的账号仍需第二步验证码；绑定（`intent=link`）需要已登录且 10 分钟内通过过密码复核；
+  解绑最后一个登录方式会被拒绝；插件卸载会删除该插件的全部绑定与待处理 state；
+  停用插件只隐藏入口、保留绑定；日志只记插件/提供商/阶段/结果/耗时，不记回调 query、
+  code、state 或邮箱。
+- 通过第三方首次登录创建的账号没有密码（`password_algo='none'`，密码登录不可用），
+  用户可在「忘记密码」里设置密码后再用密码登录。
+- 不要把 `emailVerified` 未确认的邮箱当作已验证；`client_secret` 等密钥用配置 schema
+  的 `format: "secret"` 保存；始终把 `state`/`codeChallenge`/`codeVerifier` 当作不透明字符串透传。
+
 ## 11. 示例与官方插件
 
 主仓库只保留三个最小夹具（供文档与测试）：
@@ -563,7 +645,8 @@ CI 环境密钥签名并更新 registry/Pages → 主站市场 10 分钟内可�
 > 为 SkinNexus 插件宿主 v2 写一个插件：目录 `<name>/` 含 `plugin.json`（必要时加 `ui/` 与 `index.js`）。
 > 约束：`hookApi=2`；只声明必需权限（config / store:kv / store:docs / ui:forms / media:avatar /
 > http:routes:session / net:http / schedule:jobs 等）；数据只用 `skin.store`，配置只用 `skin.config`，
-> 路由必须与 manifest `routes` 完全一致；外部请求只能走 `skin.net.get` 并在 manifest `net.http` 声明 host/path；
+> 路由必须与 manifest `routes` 完全一致；外部请求只能走 `skin.net.get` / `skin.net.post` 并在 manifest `net.http` 声明 host/path；
+> 第三方登录只能通过 `login.providers` + `skin.login.provider(id, {authorize, exchange})` 提供，核心负责 state/PKCE/回调/账号规则，不得自行按邮箱绑定账号；
 > 长任务只能用 `skin.jobs` 的 step + cursor，不得把循环爬取塞进一次请求；UI 页面/插槽用 iframe + postMessage bridge，表单字段用 `ui.forms`（不收集密码/密钥）；
 > guard 必须显式 `onError`；头像外链 host 必须写进 `media.avatarHosts`；
 > 过滤器/事件 fail-open，不改变 Yggdrasil 的 204/错误体/签名顺序。产物需通过 manifest 校验并在管理面板启用。

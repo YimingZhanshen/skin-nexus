@@ -8,6 +8,7 @@ import (
 	"path"
 	"regexp"
 	"strings"
+	"unicode/utf8"
 
 	"skin-nexus/server/internal/marketfmt"
 )
@@ -174,6 +175,7 @@ const (
 	CapAccount        = "account.v1"
 	CapNetHTTP        = "net.http.v1"
 	CapJobs           = "jobs.v1"
+	CapLoginProvider  = "login.provider.v1"
 )
 
 var hostCapabilities = []string{
@@ -186,6 +188,7 @@ var hostCapabilities = []string{
 	CapAccount,
 	CapNetHTTP,
 	CapJobs,
+	CapLoginProvider,
 }
 
 var allowedRouteMethods = map[string]bool{
@@ -215,6 +218,9 @@ func validateV2Manifest(m *Manifest, dir string) error {
 		return err
 	}
 	if err := validateNet(m); err != nil {
+		return err
+	}
+	if err := validateLogin(m); err != nil {
 		return err
 	}
 	if err := validateJobs(m); err != nil {
@@ -265,6 +271,46 @@ func validateNet(m *Manifest) error {
 	}
 	if h.TimeoutMS != 0 && (h.TimeoutMS < 100 || h.TimeoutMS > 10000) {
 		return errors.New("net.http.timeoutMS must be 100..10000")
+	}
+	return nil
+}
+
+const maxLoginProviders = 8
+
+var loginProviderIDRe = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,31}$`)
+
+func validateLogin(m *Manifest) error {
+	has := m.hasPermission(PermLoginProvider)
+	if m.Login == nil {
+		if has {
+			return errors.New("login:provider permission requires a login block")
+		}
+		return nil
+	}
+	if !has {
+		return errors.New("login block requires the login:provider permission")
+	}
+	if len(m.Login.Providers) == 0 {
+		return errors.New("login.providers must not be empty")
+	}
+	if len(m.Login.Providers) > maxLoginProviders {
+		return fmt.Errorf("too many login providers (max %d)", maxLoginProviders)
+	}
+	seen := map[string]bool{}
+	for i := range m.Login.Providers {
+		p := &m.Login.Providers[i]
+		p.ID = strings.TrimSpace(p.ID)
+		p.Label = strings.TrimSpace(p.Label)
+		if !loginProviderIDRe.MatchString(p.ID) {
+			return fmt.Errorf("invalid login provider id %q", p.ID)
+		}
+		if seen[p.ID] {
+			return fmt.Errorf("duplicate login provider id %q", p.ID)
+		}
+		seen[p.ID] = true
+		if n := utf8.RuneCountInString(p.Label); n < 1 || n > 32 {
+			return fmt.Errorf("login provider %q label must be 1..32 characters", p.ID)
+		}
 	}
 	return nil
 }

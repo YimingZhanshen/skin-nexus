@@ -72,6 +72,8 @@ func TestWebGateExemptionListIsLiveAndDeclared(t *testing.T) {
 		"POST /api/v1/skinlib/{tid}/report",
 		"POST /api/v1/union/bind",
 		"POST /api/v1/me/password",
+		"GET /api/v1/me/external-identities",
+		"DELETE /api/v1/me/external-identities/{id}",
 	} {
 		if !registered[must] {
 			t.Fatalf("%s is no longer registered — this list needs to be re-read, not deleted", must)
@@ -79,6 +81,29 @@ func TestWebGateExemptionListIsLiveAndDeclared(t *testing.T) {
 		if _, exempt := webGateOpenRoutes[must]; exempt {
 			t.Fatalf("%s became exempt from the gate: that is the account acting as itself, which is what the gate refuses", must)
 		}
+	}
+}
+
+// The third-party login round-trip carries {plugin}/{provider} segments, which
+// the exact-string exemption map cannot match — they are covered by the prefix
+// matcher instead, and this test keeps that coverage from silently falling off.
+func TestExternalAuthRoutesAreOpenByPrefix(t *testing.T) {
+	seen := 0
+	for _, r := range registeredRoutes(t) {
+		_, path, ok := strings.Cut(r, " ")
+		if !ok || !strings.HasPrefix(path, "/api/v1/auth/external/") {
+			continue
+		}
+		seen++
+		if _, exact := webGateOpenRoutes[r]; exact {
+			t.Fatalf("%s must use the prefix matcher, not the exact map", r)
+		}
+		if !webGateExemptPrefix(path) {
+			t.Fatalf("%s is not covered by webGateExemptPrefix", r)
+		}
+	}
+	if seen < 2 {
+		t.Fatalf("expected start + callback registrations under /api/v1/auth/external/, saw %d", seen)
 	}
 }
 

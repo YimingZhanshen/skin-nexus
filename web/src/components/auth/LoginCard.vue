@@ -15,13 +15,14 @@
 // Captcha (M4): when the site has one enabled, the widget sits above the
 // submit row; a submit without a token only shows the hint (no request), and
 // the widget is reset after every submit that was actually sent.
-import { computed, inject, ref } from 'vue'
+import { computed, inject, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { api } from '../../api.js'
 import CaptchaWidget from '../CaptchaWidget.vue'
+import ExternalAuthButtons from './ExternalAuthButtons.vue'
 import PluginSlot from '../plugin/PluginSlot.vue'
 
-const { t, locale } = useI18n()
+const { t, te, locale } = useI18n()
 const auth = inject('authState')
 const goto = inject('gotoView')
 const {
@@ -36,6 +37,59 @@ const code = ref('')
 const backupMode = ref(false)
 const captchaRef = ref(null)
 const captchaCfg = computed(() => (siteConf.value && siteConf.value.captcha) || null)
+const externalProviders = computed(() => {
+  const list = siteConf.value && siteConf.value.external_providers
+  return Array.isArray(list) ? list : []
+})
+const extBusy = ref('')
+
+// Only resume a logged-out page that is not the auth card itself; passing
+// /login or /register as next would just bounce the player back here.
+function extNext() {
+  if (location.pathname === '/login' || location.pathname === '/register') return ''
+  return location.pathname + location.search
+}
+
+async function startExternal(p) {
+  if (extBusy.value || authBusy.value || locked.value) return
+  authErr.value = ''
+  extBusy.value = `${p.plugin}/${p.provider}`
+  try {
+    const res = await api.externalStart(p.plugin, p.provider, { intent: 'login', next: extNext() })
+    if (res && res.redirect_url) {
+      location.assign(res.redirect_url)
+      return
+    }
+    authErr.value = t('auth.externalFailedErr')
+  } catch (e) {
+    authErr.value = e.message
+  } finally {
+    extBusy.value = ''
+  }
+}
+
+// Callback failures land here as ?ext_error=<code>; a TOTP account lands on
+// ?twofa=1 with the scoped skin_2fa challenge cookie. Both are consumed once
+// and stripped from the address bar (next must survive for finishAuth).
+onMounted(() => {
+  const q = new URLSearchParams(location.search)
+  const extErr = q.get('ext_error')
+  if (extErr) {
+    const key = `errors.${extErr}`
+    authErr.value = te(key) ? t(key) : t('auth.externalFailedErr')
+  }
+  if (q.get('twofa') === '1') {
+    step.value = '2fa'
+    code.value = ''
+    backupMode.value = false
+  }
+  if (extErr || q.has('twofa')) {
+    q.delete('ext_error')
+    q.delete('twofa')
+    const s = q.toString()
+    history.replaceState(history.state, '', location.pathname + (s ? `?${s}` : '') + location.hash)
+  }
+})
 
 async function afterLogin() {
   // New backends return `permission` on login; fall back to /me only for
@@ -147,6 +201,12 @@ function backToLogin() {
         <a href="/help" class="muted" @click.prevent="goto('help')">{{ t('nav.help') }}</a>
         <a href="/forgot-password" class="muted" v-if="mailEnabled" @click.prevent="forgotSent = false; goto('forgot')">{{ t('auth.forgotLink') }}</a>
       </div>
+      <ExternalAuthButtons
+        :providers="externalProviders"
+        :disabled="authBusy || locked || !!extBusy"
+        :busy-key="extBusy"
+        @start="startExternal"
+      />
       <CaptchaWidget v-if="captchaCfg" ref="captchaRef"
                      :key="captchaCfg.provider + '|' + captchaCfg.site_key + '|' + captchaCfg.invisible"
                      :provider="captchaCfg.provider" :site-key="captchaCfg.site_key"

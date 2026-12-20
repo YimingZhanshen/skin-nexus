@@ -383,8 +383,11 @@ func main() {
 		Store:           pluginStore{st: st},
 		SecretBox:       pluginSecrets,
 		SessionResolver: pluginSessionResolver{st: st},
-		SessionCookie:   "skin_session",
-		ClientIP:        ygg.ClientIP,
+		// Uninstall removes this plugin's external-login bindings and pending
+		// states; disabling keeps them (the entry hides, the bindings stay).
+		PurgeExternalLogin: st.DeleteExternalLoginByPlugin,
+		SessionCookie:      "skin_session",
+		ClientIP:           ygg.ClientIP,
 		AccessLog: func(ctx context.Context, name, method, path, ip string, status, ms int64, tier string, uid int64) {
 			outcome := accesslog.OutcomeOK
 			switch {
@@ -566,6 +569,16 @@ func main() {
 			} else if n > 0 {
 				slog.Info("ygg_join_sessions: purged expired row(s)", "count", n)
 			}
+			if n, err := st.PurgeExpiredExternalLoginStates(bg); err != nil {
+				slog.Warn("external_login_states: purge failed", "error", err)
+			} else if n > 0 {
+				slog.Info("external_login_states: purged expired row(s)", "count", n)
+			}
+			if n, err := st.PurgeExpiredLoginChallenges(bg); err != nil {
+				slog.Warn("login_challenges: purge failed", "error", err)
+			} else if n > 0 {
+				slog.Info("login_challenges: purged expired row(s)", "count", n)
+			}
 		}
 	}()
 	backend := webapi.New(st, ts, yggSvc)
@@ -619,6 +632,9 @@ func main() {
 	backend.PluginUI = pluginHost.UI
 	backend.PluginHostInfo = pluginHost.HostInfo
 	backend.PluginFormData = pluginHost.ValidateFormData
+	backend.ExternalProviders = pluginHost.ExternalProviders
+	backend.CallExternalAuthorize = pluginHost.CallExternalAuthorize
+	backend.CallExternalExchange = pluginHost.CallExternalExchange
 	backend.Account = &account.Service{
 		Store: st, Textures: ts, MaxChars: 3, OIDCEnabled: cfg.OIDCEnabled,
 		CheckGuard: pluginHost.CheckGuard, EmitEvent: pluginHost.EmitEvent,

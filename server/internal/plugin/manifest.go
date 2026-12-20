@@ -52,6 +52,7 @@ type manifestFile struct {
 	Media     *MediaSpec    `json:"media,omitempty"`
 	Requires  *RequiresSpec `json:"requires,omitempty"`
 	Conflicts []string      `json:"conflicts,omitempty"`
+	Login     *LoginSpec    `json:"login,omitempty"`
 
 	Title       string `json:"title,omitempty"`
 	Author      string `json:"author,omitempty"`
@@ -103,6 +104,7 @@ var knownPermissions = map[string]bool{
 	PermAccountRead:       true,
 	PermPlayersRead:       true,
 	PermPlayersWrite:      true,
+	PermLoginProvider:     true,
 }
 
 // loadManifest reads and validates <dir>/plugin.json. dirName is the parent
@@ -211,6 +213,7 @@ func validate(raw manifestFile, dir, dirName string) (Info, error) {
 			Media:       raw.Media,
 			Requires:    raw.Requires,
 			Conflicts:   raw.Conflicts,
+			Login:       raw.Login,
 		},
 		Title:      raw.Title,
 		Author:     raw.Author,

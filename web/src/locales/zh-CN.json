@@ -63,6 +63,23 @@
       "not_set": "这个账号还没有填写邮箱，请先补充邮箱",
       "verification_failed": "验证邮件发送失败，请稍后重试"
     },
+    "external": {
+      "already_bound": "这个账号已经绑定过该登录方式",
+      "bound_elsewhere": "该第三方账号已绑定到其他账号，请先用原账号登录或联系站长",
+      "cancelled": "已取消第三方登录",
+      "email_conflict": "该邮箱已被本站其他账号使用，请先用原方式登录，再到个人资料里绑定第三方账号",
+      "email_required": "第三方账号没有返回可用的邮箱地址，无法完成注册",
+      "failed": "第三方登录失败，请稍后重试",
+      "identity_invalid": "第三方返回的身份信息无效",
+      "identity_not_found": "没有找到这条绑定，可能已经解绑",
+      "invite_required": "本站当前需要邀请码，暂时无法通过第三方登录直接注册",
+      "last_method": "这是当前账号唯一的登录方式，不能解绑；请先设置密码",
+      "provider_unknown": "这个第三方登录入口当前不可用",
+      "register_capped": "当前网络注册账号数量已达上限，暂时无法通过第三方注册",
+      "register_denied": "当前站点规则不允许通过第三方登录注册新账号",
+      "state_invalid": "登录请求已失效，请返回重新发起",
+      "unavailable": "第三方登录服务暂时不可用，请稍后再试"
+    },
     "captcha": {
       "failed": "人机验证未通过，请重试",
       "not_configured": "验证码尚未配置完整：请选择服务商并填好站点密钥和密钥后保存",
@@ -354,7 +371,10 @@
     "resetDone": "密码已重置——所有启动器授权已失效，请用新密码登录。",
     "resetInvalid": "重置链接无效或已过期，请重新申请。",
     "resetMismatch": "两次输入的新密码不一致",
-    "nicknameRule": "2–24 位：字母、数字、下划线或中文"
+    "nicknameRule": "2–24 位：字母、数字、下划线或中文",
+    "externalOr": "或使用第三方账号",
+    "externalSignIn": "使用 {label} 登录",
+    "externalFailedErr": "第三方登录暂时失败，请稍后重试，或改用账号密码登录。"
   },
   "dashboard": {
     "uploadTitle": "上传材质",
@@ -517,7 +537,18 @@
     "deleteBtn": "删除我的账号",
     "deleteConfirm": "确认删除账号？会话/令牌/衣柜/角色一并删除，材质与审计保留。不可恢复！",
     "deleteDouble": "再次确认：删除「{name}」的账号？",
-    "deleteHint": "删除后所有启动器授权立即失效；管理员账号不可自助删除。"
+    "deleteHint": "删除后所有启动器授权立即失效；管理员账号不可自助删除。",
+    "externalTitle": "第三方账号",
+    "externalHint": "绑定第三方账号后可以直接用它登录；解绑前请确认你还记得密码或还有其他登录方式。",
+    "externalNone": "还没有绑定第三方账号",
+    "externalLinkedAt": "绑定于 {when}",
+    "externalLastUsed": "最近使用：{when}",
+    "externalUnlink": "解绑",
+    "externalUnlinkConfirm": "确定解绑「{label}」？解绑后不能再用它登录。",
+    "externalUnlinked": "已解绑第三方账号",
+    "externalBind": "绑定 {label}",
+    "externalBindHint": "绑定前可能需要重新输入密码确认身份。",
+    "externalLinkedOk": "第三方账号绑定成功。"
   },
   "device": {
     "title": "设备授权",
@@ -571,7 +602,9 @@
         "totp_enabled": "你的账号已开启两步验证",
         "totp_disabled": "你的账号已关闭两步验证",
         "backup_codes": "你的账号已重新生成备用码",
-        "totp_reset": "管理员已将你的账号两步验证重置"
+        "totp_reset": "管理员已将你的账号两步验证重置",
+        "external_linked": "你的账号已绑定第三方账号「{name}」",
+        "external_unlinked": "你的账号已解绑第三方账号「{name}」"
       }
     }
   },
@@ -1596,6 +1629,8 @@
       "mail_test_failed": "发信测试失败",
       "password_reset_mail_failed": "找回密码邮件发送失败",
       "email_verify_mail_failed": "邮箱验证邮件发送失败",
+      "external_identity_link": "绑定第三方登录账号",
+      "external_identity_unlink": "解绑第三方登录账号",
       "mail_test_sent": "发信测试成功",
       "indexnow_manual_push": "IndexNow 手动推送",
       "member_key_persist_failed": "联盟成员密钥未能保存",

@@ -71,6 +71,8 @@ func (m *Mysql) DeleteUser(ctx context.Context, uid int64) error {
 		{`DELETE FROM user_totp WHERE uid = ?`, []any{uid}},
 		{`DELETE FROM user_backup_codes WHERE uid = ?`, []any{uid}},
 		{`DELETE FROM login_challenges WHERE uid = ?`, []any{uid}},
+		{`DELETE FROM external_identities WHERE uid = ?`, []any{uid}},
+		{`DELETE FROM external_login_states WHERE uid = ?`, []any{uid}},
 		{`DELETE FROM uuid_map WHERE player_id IN (SELECT id FROM players WHERE uid = ?)`, []any{uid}},
 		{`DELETE FROM players WHERE uid = ?`, []any{uid}},
 		{`DELETE FROM users WHERE id = ?`, []any{uid}},

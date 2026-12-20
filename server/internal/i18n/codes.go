@@ -168,6 +168,26 @@ const (
 	// is saved yet.
 	MsgCaptchaNotConfigured = "captcha.not_configured"
 
+	// third-party login (M5): the core owns state/PKCE/callback and the
+	// account rules; a plugin only builds the authorize URL and exchanges the
+	// callback code. These codes travel as JSON errors on the start/unlink
+	// endpoints and as the ?ext_error= value the callback redirect carries.
+	MsgExternalProviderUnknown  = "external.provider_unknown"
+	MsgExternalUnavailable      = "external.unavailable"
+	MsgExternalFailed           = "external.failed"
+	MsgExternalCancelled        = "external.cancelled"
+	MsgExternalStateInvalid     = "external.state_invalid"
+	MsgExternalIdentityInvalid  = "external.identity_invalid"
+	MsgExternalEmailConflict    = "external.email_conflict"
+	MsgExternalEmailRequired    = "external.email_required"
+	MsgExternalInviteRequired   = "external.invite_required"
+	MsgExternalRegisterCapped   = "external.register_capped"
+	MsgExternalRegisterDenied   = "external.register_denied"
+	MsgExternalBoundElsewhere   = "external.bound_elsewhere"
+	MsgExternalAlreadyBound     = "external.already_bound"
+	MsgExternalLastMethod       = "external.last_method"
+	MsgExternalIdentityNotFound = "external.identity_not_found"
+
 	// indexnow (manual push from the settings panel)
 	// The operator pressed the button before the feature was usable: the
 	// sentence names the missing half so the fix is obvious.

@@ -134,6 +134,45 @@ description: "SkinNexus 变更日志：按日期倒序的迭代历史，只记�
   invalid-input-response）」→ CLI `disable-captcha`（二次运行 nothing changed、多带参数退出码 1，
   密钥保留、审计脱敏核对）→ 重启后 site-config/CSP/页面均无第三方源、纯密码登录恢复 →
   `doctor --json` 十一项；截图 `Temp/cdp-m4-*.png`。
+- **同日五轮（第三方登录插件接口，不内置任何提供商）**：
+  - **插件层**：新增权限 `login:provider` 与 manifest `login.providers`（`id` 规则
+    `^[a-z0-9][a-z0-9_-]{0,31}$`、`label` 1–32 字、每插件 ≤8 个、权限与块须成对、入口必须为每个
+    声明 id 调用 `skin.login.provider(id, {authorize, exchange})` 否则加载失败）；新能力
+    `login.provider.v1`；`skin.net.post(url, {headers?, body?})` 扩展受控出站（body ≤64 KiB，
+    头白名单 `Content-Type`/`Accept`/`Authorization`，仍走同 host 白名单、公网拨号、无重定向、
+    限流与超时）；宿主调用 `authorize` 5 秒 / `exchange` 10 秒超时并统一错误语义（同 VM 串行）。
+  - **存储与迁移 `0038_external_login.sql`（三树）**：`external_identities`（按
+    `(plugin,provider,subject)` 唯一、按 uid 索引、邮箱/显示名/邮箱已验证快照、`last_login_at`）与
+    `external_login_states`（state 哈希主键、intent/uid、加密 verifier、安全 next、过期索引）；
+    state 单事务校验+删除保证单次消费；`DeleteExternalIdentity` 内在事务里判定「最后登录方式」；
+    插件卸载事务删除该插件全部绑定与待处理 state 并审计删除数；`login_challenges` 与过期 state
+    并入 6h janitor；删账号级联清理绑定与 state。
+  - **核心流程**（`internal/webapi/external_login.go`）：`POST /api/v1/auth/external/{plugin}/{provider}/start`
+    （同源校验、按 IP 限流、state 32B hex、PKCE S256、10 分钟 TTL、`skin_ext_state` HttpOnly 同站
+    cookie、校验授权 URL：https 或本地 http）、`GET .../callback`（清 cookie、校验 state/cookie/
+    插件/提供商、单次消费、调 `exchange`、解析身份）、`GET /api/v1/me/external-identities`、
+    `DELETE /api/v1/me/external-identities/{id}`；`site-config` 增加 `external_providers`
+    （仅启用且已注册的插件）。登录：已有绑定直接登录并校验封禁、`auth.login.check` guard、TOTP
+    第二步（`skin_2fa` 挑战 + 303 `/login?twofa=1&next=`）；未绑定按邀请码、邮箱必填、邮箱占用
+    `external.email_conflict`（绝不自动绑定）、`regs_per_ip`、`user.registration.check` 规则建
+    `password_algo='none'` 的账号（昵称取可用 displayName 否则 `ext_<8hex>`，验证门开启且邮箱未
+    验证时按注册路径发验证信）。绑定 `intent=link` 需会话且 10 分钟内通过密码复核，拒绝已绑他人
+    （`external.bound_elsewhere`）/已绑该提供商（`external.already_bound`）；解绑最后方式 409
+    `external.last_method`；成功写站内通知与审计（`external_identity_link`/`_unlink`）。失败统一
+    303 `/login?ext_error=<点分错误码>`；日志只记 plugin/provider/阶段/结果/耗时，不记 query、
+    code、state 或邮箱。路由闸：`/api/v1/auth/external/` 走前缀放行，`/api/v1/me/external-identities*`
+    在门内；15 个新错误码与通知 kind 双语文案。
+  - **前端**：登录/注册卡按 `site-config.external_providers` 渲染第三方登录按钮
+    （`ExternalAuthButtons.vue`，点击 start 后整页跳授权地址）；登录卡读取 `?ext_error=`（错误码
+    词典兜底）与 `?twofa=1`（进入两步验证步骤）并清理查询串；个人资料新增「第三方账号」区——列出
+    已绑（label/邮箱/时间）、解绑（确认框，最后方式 409 文案就地显示）、可用提供商的「绑定」按钮
+    （遇 `auth.reauth_required` 先弹密码复核再重试），`?ext=linked` 显示成功并清查询串。
+  - **文档**：`plugin-spec.md` 新增 §10.6「第三方登录 Provider」、权限表/能力表/§10.4 POST 与
+    §13 提示词更新；`compat-matrix.md` §4 记加性行为。
+- 验证：`gofmt` / `go build` / `go vet` / 全量 `go test`（51 包，含新出站 POST 策略、插件 provider
+  清单/注册/超时/卸载清理、store 单次消费与最后方式、webapi 用真实 JS provider 插件跑通全部回调
+  场景与日志脱敏、路由闸前缀豁免）通过；前端构建、单测（213 项）与 `check-locales` / `check-docs` /
+  `check-a11y` / `check-modal-chrome` / `check-theme-contract` 通过。
 
 ## 2026-12-06 · IndexNow 提交 URL 与 canonical 对齐
 

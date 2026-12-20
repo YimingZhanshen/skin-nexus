@@ -50,6 +50,7 @@ var testTables = []string{
 	"plugin_meta", "plugin_secrets", "plugin_kv", "plugin_docs", "plugin_migrations", "plugin_install_tx",
 	"host_jobs", "texture_reports", "texture_tombstones",
 	"email_verify_tokens", "notifications",
+	"external_identities", "external_login_states",
 	"legacy_users", "legacy_players", "legacy_textures", "legacy_uuid",
 	"legacy_options", "legacy_user_closet", "legacy_invitation_codes",
 }

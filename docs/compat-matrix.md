@@ -179,6 +179,7 @@ JWT access token 实测形状：`aud="2"（shared_client_id）、sub=uid、scope
 | 认证限流返回 429 | 🔧 偏差备案 | legacy 契约从未定义限流；只追加 TooManyRequests，冻结的错误体形状不变，阈值面板可调 |
 | 两步验证（2FA）与登录设备 | 🔧 加性行为（2026-12-21 起） | 仅对在网页开启 TOTP 的账号生效：启动器密码栏填「原密码 + 当前 6 位验证码」（直接拼接、无空格、不接受备用码、refresh 不变）；未开启的账号交互与现行完全一致（深说见下） |
 | 人机验证（验证码） | 🔧 加性行为（2026-12-21 起） | 默认关闭；开启后注册/密码登录/找回密码需带 `X-Captcha-Response` 令牌，校验失败或不可用一律拒绝；不影响 Yggdrasil 与已登录会话（深说见下） |
+| 第三方登录 | 🔧 加性行为（2026-12-21 起） | 不内置任何提供商；由声明 `login:provider` 的插件提供，核心负责 state/PKCE/回调校验/账号规则/2FA/审计；首次登录建无密码账号（可找回密码设密），不按邮箱自动绑定（深说见下） |
 | 老站 `password` 列为空的账号 | 🔧 偏差备案（2026-11-07 起） | 空摘要一律先拒；空密码列不再能用任何密码登录，需找回密码或管理员代设（深说见下） |
 | `skinDomains` 带端口条目 | 🔧 偏差备案（2026-11-09 起） | 为带端口条目追加去端口孪生（只增不改）；无端口部署输出一模一样（深说见下） |
 | `skinDomains` 条目的大小写 | 🔧 偏差备案（2026-11-13 起） | 为条目追加小写孪生（只增不改）；另归一 `bs_root` 消重复行（深说见下） |
@@ -286,5 +287,14 @@ JWT access token 实测形状：`aud="2"（shared_client_id）、sub=uid、scope
   仅作用于注册、密码登录、找回密码三个网页入口（`/api/yggdrasil/*` 等游戏协议与已登录会话不受影响，
   老站无此门）；`/api/v1/site-config` 仅在启用时下发服务商/站点密钥，CSP 按服务商自动追加源。
   逃生口：CLI `disable-captcha`（审计 `cli_disable_captcha`，保留已存密钥）。
+- **第三方登录**：核心不内置任何提供商，只提供插件接口（`login:provider` + manifest `login` 块，
+  详见 [`plugin-spec.md`](plugin-spec.md) §10.6），社区插件负责拼授权地址与用 `skin.net.post` 换身份。
+  回调固定为 `{siteurl}/api/v1/auth/external/{plugin}/{provider}/callback`；state 与
+  `skin_ext_state` cookie 绑定、单次消费、10 分钟有效，PKCE S256 verifier 加密存储。
+  首次登录需提供商返回可用邮箱且站内未占用（**绝不按邮箱自动绑定**已有账号，提示先用原方式登录再到
+  个人资料绑定），受邀请码、`regs_per_ip` 与注册 guard 约束；新账号 `password_algo='none'`，
+  密码登录不可用，可走「忘记密码」设密。绑定需已登录且 10 分钟内通过密码复核；解绑最后一个登录方式
+  被拒（409 `external.last_method`）；插件停用只隐藏入口、卸载才删绑定与待处理 state。
+  开启 TOTP 的账号登录后仍进两步验证；老站无此接口，不属兼容缺口。
 
 </details>

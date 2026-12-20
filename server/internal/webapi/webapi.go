@@ -127,6 +127,11 @@ type Backend struct {
 	PluginHostInfo func() plugin.HostInfo
 	// PluginFormData validates host-rendered plugin form fields (nil = none).
 	PluginFormData func(formID string, data map[string]any) (map[string]any, error)
+	// External login (M5): enabled plugin providers and the two calls into
+	// their JS. Nil = no providers; start answers provider_unknown/unavailable.
+	ExternalProviders     func() []plugin.ExternalProvider
+	CallExternalAuthorize func(ctx context.Context, pluginName, providerID string, input map[string]any) (string, error)
+	CallExternalExchange  func(ctx context.Context, pluginName, providerID string, input map[string]any) (map[string]any, error)
 
 	// union is the MUA Union hub client (nil or disabled -> no /api/v1/union/*
 	// routes exist at all: zero surface for non-alliance deployments).
@@ -320,6 +325,12 @@ func (b *Backend) Handler() http.Handler {
 	mux.HandleFunc("POST /api/v1/login", b.handleLogin)
 	// Second step of a password sign-in when TOTP is confirmed; open route.
 	mux.HandleFunc("POST /api/v1/login/2fa", b.handleLogin2FA)
+	// Third-party login (M5): provider start + callback are open auth routes
+	// (see webGateExemptPrefix); identity management is session-scoped.
+	mux.HandleFunc("POST /api/v1/auth/external/{plugin}/{provider}/start", b.handleExternalStart)
+	mux.HandleFunc("GET /api/v1/auth/external/{plugin}/{provider}/callback", b.handleExternalCallback)
+	mux.HandleFunc("GET /api/v1/me/external-identities", b.handleExternalIdentitiesList)
+	mux.HandleFunc("DELETE /api/v1/me/external-identities/{id}", b.handleExternalIdentityUnlink)
 	mux.HandleFunc("POST /api/v1/logout", b.handleLogout)
 	mux.HandleFunc("GET /api/v1/me", b.handleMe)
 	mux.HandleFunc("GET /api/v1/plugins/ui", b.handlePluginUI)
@@ -647,6 +658,7 @@ func (b *Backend) handleSiteConfig(w http.ResponseWriter, r *http.Request) {
 			"verify_gate_enabled":  b.Ygg != nil && b.Ygg.VerificationRequired(r.Context()),
 			"oidc_enabled":         b.OIDCEnabled,
 			"serveraccess_enabled": b.ServerAccessEnabled != nil && b.ServerAccessEnabled(),
+			"external_providers":   b.externalProviders(),
 			"maintenance": map[string]bool{
 				"enabled":         maint.Truthy(optVal("maintenance_enabled")),
 				"block_protocols": maint.Truthy(optVal("maintenance_block_protocols")),

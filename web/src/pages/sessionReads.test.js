@@ -54,6 +54,7 @@ const vite = await createServer({
       if (source === '../skinModel.js') return '\0page-session-skin-model'
       if (source === '../textureLabel.js') return '\0page-session-texture-label'
       if (source === '../format.js') return '\0page-session-format'
+      if (source === '../reauth.js') return '\0page-session-reauth'
       if (source.endsWith('.vue')) {
         const id = `\0page-session-stub-${source}`
         stubs.set(id, source)
@@ -68,7 +69,8 @@ const vite = await createServer({
       if (id === '\0page-session-dialog') return 'export async function confirmDialog(){ return true }'
       if (id === '\0page-session-skin-model') return 'export async function detectSkinModel(){ return "default" }'
       if (id === '\0page-session-texture-label') return 'export function nameFromFile(name){ return name }'
-      if (id === '\0page-session-format') return 'export function formatBytes(){ return "0 B" }'
+      if (id === '\0page-session-format') return 'export function formatBytes(){ return "0 B" }; export function formatWhen(){ return "when" }'
+      if (id === '\0page-session-reauth') return 'export async function promptReauth(){ return false }'
       if (stubs.get(id)?.includes('WearTexturePicker.vue')) return 'import { h } from "vue"; export default { setup(_props,{emit}){ return () => h("button", { class: "avatar-pick-action", onClick: () => emit("pick", 42) }, "Pick avatar") } }'
       if (stubs.has(id)) return 'import { h } from "vue"; export default { setup(){ return () => h("div", { class: "page-stub" }, "Stub") } }'
     },
