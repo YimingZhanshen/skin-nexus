@@ -32,6 +32,7 @@ func (m *Mysql) AdminSetPassword(ctx context.Context, uid int64, hash string) er
 // the account keep working, in one transaction:
 //
 //	web_sessions / ygg_tokens / oidc refresh+access / user_closet /
+//	user_totp / user_backup_codes / login_challenges /
 //	uuid_map of their players / players / the users row last.
 //
 // textures.uid (uploaded library files) and audit_log.actor_uid are
@@ -67,6 +68,9 @@ func (m *Mysql) DeleteUser(ctx context.Context, uid int64) error {
 		// that spelling and compare text to an integer otherwise).
 		{`DELETE FROM oidc_auth_requests WHERE subject = ?`, []any{strconv.FormatInt(uid, 10)}},
 		{`DELETE FROM user_closet WHERE user_uid = ?`, []any{uid}},
+		{`DELETE FROM user_totp WHERE uid = ?`, []any{uid}},
+		{`DELETE FROM user_backup_codes WHERE uid = ?`, []any{uid}},
+		{`DELETE FROM login_challenges WHERE uid = ?`, []any{uid}},
 		{`DELETE FROM uuid_map WHERE player_id IN (SELECT id FROM players WHERE uid = ?)`, []any{uid}},
 		{`DELETE FROM players WHERE uid = ?`, []any{uid}},
 		{`DELETE FROM users WHERE id = ?`, []any{uid}},

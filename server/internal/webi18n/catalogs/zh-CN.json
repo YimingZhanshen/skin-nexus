@@ -102,6 +102,7 @@
   "ui.langSwitch": "语言",
   "ui.langZh": "中文",
   "ui.langEn": "English",
+  "ui.yggTotpHint": "该账号已开启两步验证：请在密码后直接接上验证器应用中的 6 位验证码（不要加空格），一起填入密码栏。备用码不能用于启动器登录。",
   "viewer.likeFailed": "操作失败，请稍后重试",
   "viewer.network": "网络异常，请稍后重试",
   "viewer.reportDone": "举报已提交，管理员会尽快处理。",

@@ -8,6 +8,7 @@ import { guard401 } from '../session.js'
 import { confirmDialog } from '../dialog.js'
 import PluginSlot from '../components/plugin/PluginSlot.vue'
 import WearTexturePicker from '../components/WearTexturePicker.vue'
+import AccountSecurityCard from '../components/AccountSecurityCard.vue'
 
 const { t } = useI18n()
 
@@ -178,6 +179,9 @@ onMounted(load)
       <button :disabled="pwBusy" @click="changePassword">{{ t('auth.pwSubmit') }}</button>
     </div>
     <span class="field-hint">{{ t('auth.pwHint') }}</span>
+
+    <!-- account security (M3): two-factor authentication + sign-in devices -->
+    <AccountSecurityCard :me="me" @refresh="refreshProfileMe" />
 
     <!-- delete account (admins blocked server-side)：危险区独立描边小卡 -->
     <div class="danger-zone">

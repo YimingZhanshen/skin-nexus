@@ -46,6 +46,7 @@ export const api = {
   // email field + forgot flow available-or-hidden (A1 UX 收敛).
   siteConfig: () => req('GET', '/api/v1/site-config'),
   login: (identifier, password) => req('POST', '/api/v1/login', { identifier, password }),
+  login2fa: (code) => req('POST', '/api/v1/login/2fa', { code }),
   register: (email, nickname, password, invitationCode, pluginData) => req('POST', '/api/v1/register', { email, nickname, password, invitationCode, pluginData }),
   logout: () => req('POST', '/api/v1/logout'),
   changePassword: (currentPassword, newPassword) => req('POST', '/api/v1/me/password', { currentPassword, newPassword }),
@@ -89,6 +90,16 @@ export const api = {
   // avatar / own-player rename+delete.
   updateProfile: (nickname, email) => req('PUT', '/api/v1/me/profile', { nickname, email }),
   deleteAccount: (password) => req('DELETE', '/api/v1/me', { password }),
+  // Account security (M3): TOTP enrollment, recent-password re-auth for
+  // sensitive actions, and the login-device list.
+  totpSetup: (password) => req('POST', '/api/v1/me/2fa/setup', { password }),
+  totpEnable: (code) => req('POST', '/api/v1/me/2fa/enable', { code }),
+  totpDisable: (password) => req('POST', '/api/v1/me/2fa/disable', { password }),
+  totpBackupCodes: (password) => req('POST', '/api/v1/me/2fa/backup-codes', { password }),
+  reauth: (password, code = '') => req('POST', '/api/v1/me/reauth', code ? { password, code } : { password }),
+  sessions: () => req('GET', '/api/v1/me/sessions'),
+  revokeSession: (id) => req('DELETE', `/api/v1/me/sessions/${encodeURIComponent(id)}`),
+  revokeOtherSessions: () => req('POST', '/api/v1/me/sessions/revoke-others'),
   setAvatar: (textureId) => req('PUT', '/api/v1/me/avatar', { textureId }),
   resetAvatar: () => req('DELETE', '/api/v1/me/avatar'),
   renamePlayer: (pid, name) => req('PUT', `/api/v1/me/players/${pid}/name`, { name }),

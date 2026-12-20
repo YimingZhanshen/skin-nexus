@@ -18,7 +18,9 @@ import (
 
 	"skin-nexus/server/internal/auth"
 	"skin-nexus/server/internal/migrate"
+	"skin-nexus/server/internal/plugin"
 	"skin-nexus/server/internal/store"
+	"skin-nexus/server/internal/totp"
 	"skin-nexus/server/internal/ygg"
 )
 
@@ -307,6 +309,104 @@ func TestCLISetPasswordRevokesSessionsAndTokens(t *testing.T) {
 	}
 	if ok, _ := st.VerifyPassword(ctx, uid, "thirdpassword"); !ok {
 		t.Error("a refused set-password changed the stored password")
+	}
+}
+
+func TestCLIDisable2FAClearsTOTPAndBackupCodes(t *testing.T) {
+	st, _ := cliFixture(t)
+	ctx := context.Background()
+	box, err := plugin.NewSecretBox("", filepath.Join(t.TempDir(), "account-secrets.key"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	st.SetAccountSecrets(box)
+	uid, err := st.CreateUser(ctx, "alice@example.test", "alice", "hash", 3, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	secret, err := totp.GenerateSecret()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.CreatePendingTOTP(ctx, uid, secret); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.EnableTOTP(ctx, uid, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.ReplaceBackupCodes(ctx, uid, []string{"h1", "h2"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.CreateSession(ctx, "sid-keep", uid, time.Now().Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+
+	code, stdout, stderr := runCLITest([]string{"disable-2fa", "ALICE@example.test"}, "")
+	if code != 0 {
+		t.Fatalf("disable-2fa exit = %d, stderr=%q stdout=%q", code, stderr, stdout)
+	}
+	if !strings.Contains(stdout, "disabled for uid "+strconv.FormatInt(uid, 10)) {
+		t.Errorf("stdout = %q", stdout)
+	}
+	if on, err := st.TOTPEnabled(ctx, uid); err != nil || on {
+		t.Errorf("TOTP still enabled: on=%v err=%v", on, err)
+	}
+	if left, err := st.CountBackupCodesLeft(ctx, uid); err != nil || left != 0 {
+		t.Errorf("backup codes left = %d err=%v", left, err)
+	}
+	if _, err := st.SessionUser(ctx, "sid-keep"); err != nil {
+		t.Errorf("disable-2fa revoked a web session: %v", err)
+	}
+	var notes int
+	if err := st.DB().QueryRowContext(ctx,
+		`SELECT COUNT(*) FROM notifications WHERE uid = ? AND kind = 'security.totp_reset'`, uid).Scan(&notes); err != nil {
+		t.Fatal(err)
+	}
+	if notes != 1 {
+		t.Errorf("reset notifications = %d, want 1", notes)
+	}
+	if got := cliAuditCount(t, st, "cli_disable_2fa"); got != 1 {
+		t.Errorf("cli_disable_2fa audit rows = %d, want 1", got)
+	}
+
+	// Nothing enrolled: a no-op message and no extra audit row.
+	code, stdout, _ = runCLITest([]string{"disable-2fa", "alice"}, "")
+	if code != 0 || !strings.Contains(stdout, "nothing changed") {
+		t.Errorf("idempotent run: code=%d stdout=%q", code, stdout)
+	}
+	if got := cliAuditCount(t, st, "cli_disable_2fa"); got != 1 {
+		t.Errorf("no-op run added audit rows: %d", got)
+	}
+
+	// By numeric uid works too.
+	secret2, err := totp.GenerateSecret()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.CreatePendingTOTP(ctx, uid, secret2); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.EnableTOTP(ctx, uid, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	code, stdout, stderr = runCLITest([]string{"disable-2fa", strconv.FormatInt(uid, 10)}, "")
+	if code != 0 || !strings.Contains(stdout, "disabled for uid") {
+		t.Fatalf("disable-2fa by uid exit = %d stderr=%q stdout=%q", code, stderr, stdout)
+	}
+
+	// Refusals.
+	for _, c := range []struct {
+		name string
+		args []string
+		want string
+	}{
+		{"unknown user", []string{"disable-2fa", "nobody@example.test"}, "not found"},
+		{"missing identifier", []string{"disable-2fa"}, "usage:"},
+	} {
+		code, _, stderr := runCLITest(c.args, "")
+		if code != 1 || !strings.Contains(stderr, c.want) {
+			t.Errorf("%s: code=%d stderr=%q (want %q)", c.name, code, stderr, c.want)
+		}
 	}
 }
 

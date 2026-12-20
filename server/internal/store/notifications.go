@@ -22,6 +22,12 @@ const (
 	NotifModerationLifted = "moderation.lifted" // the violation verdict was lifted
 	NotifAccountBanned    = "account.banned"
 	NotifAccountUnbanned  = "account.unbanned"
+	// Account-security notices (M3). Written best-effort by the security
+	// endpoints and the admin/CLI reset paths.
+	NotifSecurityTOTPEnabled  = "security.totp_enabled"
+	NotifSecurityTOTPDisabled = "security.totp_disabled"
+	NotifSecurityBackupCodes  = "security.backup_codes"
+	NotifSecurityTOTPReset    = "security.totp_reset"
 )
 
 const notifRetention = 90 * 24 * time.Hour

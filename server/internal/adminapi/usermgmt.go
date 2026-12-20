@@ -313,6 +313,39 @@ func (b *Backend) handleUserSetVerification(w http.ResponseWriter, r *http.Reque
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
+// DELETE /api/admin/v1/users/{id}/2fa — reset a player's two-factor state:
+// removes the TOTP enrollment (pending or confirmed) and every backup code so
+// a locked-out player can enroll again. The inline guards apply (no self
+// edit, only strictly lower-ranked targets). Live sessions are left alone;
+// the next web or launcher sign-in is password-only again.
+func (b *Backend) handleUserReset2FA(w http.ResponseWriter, r *http.Request) {
+	id, ok := idParam(r)
+	if !ok {
+		writeErrCode(w, http.StatusBadRequest, "bad id", i18n.MsgBadID)
+		return
+	}
+	if reason := b.inlineGuard(r, id); reason != guardOK {
+		writeGuard(w, reason)
+		return
+	}
+	had, err := b.Store.DisableTOTP(r.Context(), id)
+	if err != nil {
+		writeErrCode(w, http.StatusInternalServerError, "update failed", i18n.MsgInternal)
+		return
+	}
+	if !had {
+		if _, uerr := b.Store.UserByID(r.Context(), id); errors.Is(uerr, store.ErrNotFound) {
+			writeErrCode(w, http.StatusNotFound, "user not found", i18n.MsgUserNotFound)
+			return
+		}
+		writeErrCode(w, http.StatusConflict, "two-factor authentication is not enabled", i18n.MsgTotpNotEnabled)
+		return
+	}
+	_ = b.Store.InsertNotification(r.Context(), id, store.NotifSecurityTOTPReset, 0, "")
+	b.Store.InsertAudit(r.Context(), actorUID(r), "user_2fa_reset", map[string]any{"target": id})
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
 // PUT /api/admin/v1/users/{id}/permission {permission} — change the legacy
 // blessing permission. Three guards (archive §6.2, blessing source-verified):
 //   - only strictly-lower-permission targets (inlineGuard, incl. no self)

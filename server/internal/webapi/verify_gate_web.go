@@ -122,6 +122,7 @@ var webGateOpenRoutes = map[string]string{
 	"POST /api/v1/logout":          "leaving is never a privilege, and a player who cannot sign out cannot hand the browser to someone else",
 	"POST /api/v1/register":        "signup is the state before the gate exists; the email requirement is enforced inside the handler",
 	"POST /api/v1/login":           "signing in is what reveals the state; the refusal lands on what you do next, not on the attempt",
+	"POST /api/v1/login/2fa":       "second step of signing in: the scoped challenge cookie is its only credential, and refusing it would strand a verified-password account before the gate can even be explained",
 	"GET /api/v1/site-config":      "public capability advertisement; the register form reads the gate off this before it can show anything",
 	"GET /api/v1/announcement":     "the site notice is addressed to visitors as much as to members, and carries no account data",
 	"GET /api/v1/skinlib":          "public browsing (option B): the library answers for anonymous visitors, so a pending subject sees nothing new",

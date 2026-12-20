@@ -474,7 +474,7 @@ hub 会主动回调本站 `api/union/member/*`，每次请求带三头签名，�
 | `SKIN_PLUGINS_DIR` | 可选 | `<data>/plugins` | 插件包目录 |
 | `SKIN_SIGN_KEY` | 可选 | `<data>/sign-key.pem` | Yggdrasil 纹理签名私钥，**丢失 = 全网皮肤失效，务必纳入定期备份** |
 | `SKIN_PLUGIN_STATE_DIR` | 可选 | `<data>/plugins/.state` | 安装/回滚缓存，**需备份** |
-| `SKIN_PLUGIN_SECRET_KEY` | 可选 | 无 → 自动生成 `<data>/plugin-secrets.key` | 插件配置密钥的主密钥（AES-256-GCM），**需一并备份** |
+| `SKIN_PLUGIN_SECRET_KEY` | 可选 | 无 → 自动生成 `<data>/plugin-secrets.key` 与 `<data>/account-secrets.key` | 插件配置与账号两步验证（TOTP）密钥的加密主密钥（AES-256-GCM），**需一并备份** |
 | `SKIN_LEGACY_ENV` | 可选 | 无 | **从老站迁移且用户密码非 bcrypt/argon2 PHC 格式时必设**：指向挂载进容器的老站 `.env`（盐链来源），否则这些存量用户无法登录（见 [migration.md](migration.md)） |
 
 **建表与迁移**
@@ -625,7 +625,7 @@ docker compose pull && docker compose up -d    # 只换容器，卷不动，数�
 
 | 卷 | 内容 | 备份方式 |
 |---|---|---|
-| `skin-data` | textures/、sign-key.pem、oidc-key.pem、themes/、union 密钥、logs/、backups/ | 见下 |
+| `skin-data` | textures/、sign-key.pem、oidc-key.pem、plugin-secrets.key、account-secrets.key、themes/、union 密钥、logs/、backups/ | 见下 |
 | `skin-db` | 内置 MySQL 数据（外部库模式无此卷，用你自己的 mysqldump 方案） | `mysqldump` |
 
 ```bash
@@ -643,6 +643,9 @@ docker compose exec db sh -c 'exec mysqldump -uskin -p"$MYSQL_PASSWORD" skin_nex
 > `sign-key.pem` 是纹理签名私钥（**首次启动自动生成**，RSA-4096），建议额外**加密后异地**备份一份；
 > `oidc-key.pem` 与它分离（免密登录 token 专用），**仅在 `SKIN_OIDC_ENABLED=true` 时生成**——
 > OIDC 关闭时文件不存在属正常，开启后首启自动生成。两钥互不代替，都纳入备份。
+> `account-secrets.key` 是账号两步验证（TOTP）密钥密文的加密钥匙（首次启动自动生成；设置了
+> `SKIN_PLUGIN_SECRET_KEY` 时改用该 env 值、不落此文件）。丢了它，已开启两步验证的账号无法校验
+> 验证码——用管理员面板「重置两步验证」或 CLI `disable-2fa` 让玩家重新绑定即可恢复。
 
 服务器接入的租户、服务器、策略、白名单、封禁、事件、凭据摘要/吊销状态与删除期限都在数据库备份中。`skin-data` 还需覆盖插件主密钥 `plugin-secrets.key`；可选 verify-proxy 的凭据文件与私有 CA 不在数据库内，必须单独加密备份并限制为 owner-only。备份不包含任何可恢复的 credential secret 明文。
 
@@ -873,6 +876,7 @@ docker compose logs --tail 50 db          # 内置库日志
 | `doctor [--json]` | 只读体检（十一项）：配置、未识别的 `SKIN_*` 变量、数据库引擎版本、待执行迁移、数据目录可写（含已创建的 `logs` 目录，未创建不算错）、最近一份迁移前备份、前端静态资源、Yggdrasil 签名密钥指纹、信任 keyring、SMTP 配置（不联网）、插件清单；打 `fail` 时退出码 1，`--json` 输出 `{checks:[{id,state,detail}]}` |
 | `backup [--out <路径>]` | 手工写一份 SQLite 快照（默认 `<data>/backups/manual-<UTC>.db`，不覆盖已存在文件）；MySQL/PostgreSQL 打印各自的导出命令并退出码 2 |
 | `set-password <邮箱\|昵称\|uid>` | 重置用户密码。新密码只从 stdin 读一行（≥8 字符，不走命令行参数以免进 shell 历史）；成功后吊销该用户的全部网页会话、Yggdrasil 令牌与 OIDC 授权，并写审计 `cli_set_password` |
+| `disable-2fa <邮箱\|昵称\|uid>` | 清除该用户的两步验证绑定与全部备用码（玩家丢了验证器和备用码时的逃生口）；不动会话与令牌，写站内通知与审计 `cli_disable_2fa` |
 | `clear-custom-code` | 清空 `custom_css` / `custom_js` / `custom_head_html` 三项自定义代码，其他外观设置不动；写审计 `cli_clear_custom_code`（自定义代码把页面弄坏时的逃生口） |
 | `maintenance [on\|off\|status]` | 开关/查看维护模式（默认 `status`：打印开关、协议开关与说明摘要）；变更写审计 `cli_maintenance` |
 
@@ -882,6 +886,7 @@ docker compose logs --tail 50 db          # 内置库日志
 docker compose exec skin-nexus /app/skin-nexus doctor --json
 docker compose exec skin-nexus /app/skin-nexus maintenance on
 printf '%s\n' 'new-password-here' | docker compose exec -T skin-nexus /app/skin-nexus set-password admin@example.com
+docker compose exec skin-nexus /app/skin-nexus disable-2fa admin@example.com
 docker compose exec skin-nexus /app/skin-nexus clear-custom-code
 docker compose exec skin-nexus /app/skin-nexus backup --out /data/backups/pre-upgrade.db
 ```
@@ -890,6 +895,26 @@ docker compose exec skin-nexus /app/skin-nexus backup --out /data/backups/pre-up
 重试或删除，也可「重试全部失败 / 删除全部失败」（只处理打开页面那一刻已存在的失败任务），支持按
 状态、插件筛选与「只看失败」。插件没加载时它的任务无法重试（会提示所属插件未加载），需要先让插件
 恢复加载。
+
+### 2.10 两步验证与登录设备（账号安全）
+
+玩家在「个人资料 → 账号安全」自行开启 TOTP 两步验证（RFC 6238：HMAC-SHA1、6 位、30 秒、±1 步）；
+确认时一次性显示 10 个备用码（仅网页可用），同一区域可查看并撤销登录设备。
+
+**启动器怎么填**（开启了两步验证的账号）：
+
+- HMCL / PCL2 等使用外置登录（authlib-injector）的启动器只有一个密码框：填「原密码 + 当前 6 位
+  验证码」，**直接拼接、不加空格**（例：密码 `hunter2` + 验证码 `123456` → `hunter2123456`）。
+- 备用码不能用于启动器登录；`refresh` 不要求密码，已登录的启动器到令牌到期前不受影响。
+- 填错时登录接口仍回冻结的 403 `ForbiddenOperationException`，`errorMessage` 是本地化提示
+  （说明拼接规则，不含密码或验证码）；失败次数与网页共用 `2fa:<uid>` 锁定，锁定后回 429 +
+  `Retry-After`。细节见 [compat-matrix.md](compat-matrix.md) §4。
+
+**排障**：玩家丢了验证器和备用码时，管理员在「管理 → 用户管理」对应行点「重置两步验证」
+（`DELETE /api/admin/v1/users/{id}/2fa`，审计 `user_2fa_reset`），或在服务器上运行
+`skin-nexus disable-2fa <邮箱|昵称|uid>`（审计 `cli_disable_2fa`）。两种方式都会清掉 TOTP 绑定与
+全部备用码并写站内通知，玩家下次登录只需密码即可重新绑定。TOTP 密文用 `account-secrets.key`
+（或 `SKIN_PLUGIN_SECRET_KEY`）加密，务必随数据卷备份——丢失后同样走上面的重置途径恢复。
 
 ## 三、Nginx 反代（前置 HTTPS 证书）
 

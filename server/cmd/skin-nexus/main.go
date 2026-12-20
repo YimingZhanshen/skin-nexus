@@ -335,6 +335,15 @@ func main() {
 	} else {
 		pluginSecrets = box
 	}
+	// Account security (M3): TOTP secrets at rest use their own box so rotating
+	// plugin secrets never orphans two-factor enrollments. Same env override as
+	// the plugin box; the default key file is account-secrets.key in the data
+	// directory and must travel with the data volume's backups.
+	if box, err := plugin.NewSecretBox(os.Getenv("SKIN_PLUGIN_SECRET_KEY"), filepath.Join(cfg.DataDir, "account-secrets.key")); err != nil {
+		slog.Warn("account security: secret box disabled; two-factor setup will fail until the key is readable", "error", err)
+	} else {
+		st.SetAccountSecrets(box)
+	}
 	var trustKeys signedpkg.Keyring
 	if cfg.PluginTrustKeys != "" {
 		if keys, err := signedpkg.ParseKeys(cfg.PluginTrustKeys); err != nil {
@@ -699,6 +708,11 @@ func main() {
 	rateLimiter := ratelimit.New(cfg.RateLimitAuth, 10*time.Minute, cfg.LoginFailLimit, 15*time.Minute)
 	yggSvc.Limiter = rateLimiter
 	backend.Limiter = rateLimiter
+	// Launcher two-factor (M3.3): an account with TOTP confirmed on the web
+	// logs in with "password + 6-digit code" in the single launcher field; the
+	// failure counter and lockout share 2fa:<uid> with the web login.
+	yggSvc.TOTP = st
+	yggSvc.TotpHint = func(lang string) string { return webi18n.T(lang, "ui.yggTotpHint") }
 	if unionOut != nil {
 		backend.MountUnion(unionOut, ustack.names) // registers /api/v1/union/* (zero surface when disabled)
 	}

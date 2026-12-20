@@ -58,6 +58,40 @@ description: "SkinNexus 变更日志：按日期倒序的迭代历史，只记�
 - 验证：`gofmt` / `go build` / `go vet` / 全量 `go test`（49 包）通过；前端构建、单测（210 项）与
   `check-locales` 通过；隔离 SQLite 实例真机走通日志筛选/翻页/自动刷新、诊断包下载解压与脱敏核对、
   设置热更新、待迁移自动备份与备份失败中止启动，`doctor --json`（十一项）与 `backup` CLI 通过。
+- **同日三轮（两步验证、登录设备与安全通知）**：
+  - **TOTP 两步验证**（`internal/totp`、迁移 `0037_account_security.sql` 三树）：RFC 6238
+    （HMAC-SHA1、6 位、30 秒、±1 步），密钥密文落库（AES-256-GCM，独立密钥盒
+    `<data>/account-secrets.key` 或 `SKIN_PLUGIN_SECRET_KEY`），已用步号条件更新防同码重放；
+    10 个一次性备用码（去歧义字母表，条件消费只成功一次）；5 分钟一次性登录挑战（5 次错码作废）。
+    `web_sessions` 新增 `ip` / `user_agent` / `last_auth_at` 列；删除账号同步清理 TOTP/备用码/挑战行。
+  - **网页流程**：`POST /api/v1/me/2fa/{setup,enable,disable,backup-codes}`、
+    `POST /api/v1/me/reauth`（10 分钟重验）、`GET /api/v1/me/sessions`、`DELETE /api/v1/me/sessions/{id}`、
+    `POST /api/v1/me/sessions/revoke-others`；登录拆两步（密码 → `two_factor_required` + 仅限
+    `/api/v1/login/2fa` 的 5 分钟 `skin_2fa` cookie → 验证码或备用码）；`2fa:<uid>` 失败锁定与启动器
+    共用同一 limiter；`/me` 追加 `totp_enabled` / `backup_codes_left`；`POST /api/v1/login/2fa`
+    列入验证门开放路由。会话内的复核失败（改邮箱密码、验证码错、重验密码错）回 403 而不是 401，
+    401 只留给未登录——前端把任何 401 当掉线登出，否则输错一次密码就会被踢回登录页。
+  - **Yggdrasil 加性行为**（冻结 wire 零改动，契约测试零改动）：开启 2FA 的账号密码栏填
+    「原密码 + 6 位验证码」直接拼接；备用码不接受；`refresh` 不受影响；`signout` 同规则；
+    失败仍 403 `ForbiddenOperationException`，`errorMessage` 换本地化提示（`ui.yggTotpHint`）；
+    锁定回 429 + `Retry-After`。未开启账号走原路径。`compat-matrix.md` §4 记为加性偏差。
+  - **管理端 / CLI**：`DELETE /api/admin/v1/users/{id}/2fa`（审计 `user_2fa_reset`）；
+    用户管理新增 2FA 列与「重置两步验证」；CLI `disable-2fa <邮箱|昵称|uid>`（审计
+    `cli_disable_2fa`）；两种重置都清 TOTP + 全部备用码并写站内通知 `security.totp_reset`。
+  - **前端**：登录卡两步验证（验证码/备用码切换、挑战过期回退登录）；个人资料新增「账号安全」区——
+    二维码（新增 `qrcode` 依赖）+ 可复制密钥 + 确认码 + 一次性备用码、剩余数量与重生成/关闭（密码
+    复核）；登录设备列表（时间/IP/UA/当前标记、单个撤销、退出其他设备）；敏感操作重验弹窗
+    （`promptReauth`，供后续绑定第三方/通行密钥复用）；用户管理 2FA 列；帮助页写清启动器拼法。
+  - `docs/deploy.md` 补 `account-secrets.key` 备份说明、CLI `disable-2fa` 与「两步验证与登录设备」一节。
+- 验证：`gofmt` / `go build` / `go vet` / 全量 `go test`（50 包，含新增 totp、store 安全方法、
+  webapi 全流程、ygg 拼接/回退/共享锁定、admin、CLI 用例）通过，既有 ygg 契约测试零改动；
+  前端构建、单测（210 项）与 `check-locales` / `check-docs` / `check-a11y` 通过；隔离 SQLite 实例 +
+  headless Edge 真机（`Temp/m3_accept.mjs`）走通：启用 2FA（密码 → 二维码 data URL + 32 位密钥 →
+  确认 → 10 个一次性备用码）→ 设备列表逐个撤销与退出其他设备 → 两步验证登录（错码原地报错不丢
+  会话、对码成功）→ 备用码登录 → Yggdrasil 密码+验证码 200、只密码/错码/备用码形状 403 中英提示、
+  同码重放 403、refresh 200、signout 无码 204 不吊销 / 带码吊销 → 管理面板「重置两步验证」→
+  页面关闭（密码复核）→ CLI `disable-2fa`（二次运行 nothing changed、未知用户非 0）→
+  `doctor --json` 十一项；截图 `Temp/cdp-m3-*.png`。
 
 ## 2026-12-06 · IndexNow 提交 URL 与 canonical 对齐
 

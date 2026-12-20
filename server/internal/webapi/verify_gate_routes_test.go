@@ -103,6 +103,7 @@ func TestWebGateExemptionSetIsExactlyTheAgreedWaysOut(t *testing.T) {
 		"POST /api/v1/email/confirm",
 		"POST /api/v1/email/verify",
 		"POST /api/v1/login",
+		"POST /api/v1/login/2fa",
 		"POST /api/v1/logout",
 		"POST /api/v1/password/forgot",
 		"POST /api/v1/password/reset",

@@ -9,6 +9,7 @@ import (
 	"errors"
 	"log/slog"
 	"net"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -27,7 +28,24 @@ var (
 	ErrEmailUnverified = errors.New("ygg: email not verified")    // 403 (join gate, fork behavior)
 	ErrPlayerMismatch  = errors.New("ygg: player mismatch")       // 403 player.not-match (live-captured legacy wording)
 	ErrAccessDenied    = errors.New("ygg: account access denied") // local policy denial; never fall back upstream
+	// ErrTOTPRequired: the account confirmed TOTP in the web panel, so the
+	// launcher password field must carry the 6-digit code appended to the
+	// password. Additive behavior; only reachable on TOTP-enabled accounts.
+	ErrTOTPRequired = errors.New("ygg: totp code required")
 )
+
+// TOTPLockedError reports that the shared second-factor failure counter
+// (limiter key 2fa:<uid>, the same key the web login uses) is locked out.
+type TOTPLockedError struct{ RetryAfter time.Duration }
+
+func (e *TOTPLockedError) Error() string { return "ygg: totp attempts locked" }
+
+// TOTPStore is the account-security half of two-factor launcher login (M3).
+// store.Mysql implements it; nil keeps the legacy password-only behavior.
+type TOTPStore interface {
+	TOTPEnabled(ctx context.Context, uid int64) (bool, error)
+	VerifyTOTP(ctx context.Context, uid int64, code string, now time.Time) (bool, error)
+}
 
 // ---- storage ports (DB-backed impls land in M1; memory impls in tests) ----
 
@@ -131,6 +149,11 @@ type Service struct {
 	// Limiter protects authenticate/refresh from credential guessing
 	// (nil = off; main wires settings-panel thresholds).
 	Limiter *ratelimit.Limiter
+	// TOTP, when set, enables the additive two-factor launcher login for
+	// accounts that confirmed TOTP on the web (nil = password-only, unchanged).
+	// TotpHint renders the explanatory 403 errorMessage (nil = English default).
+	TOTP     TOTPStore
+	TotpHint func(lang string) string
 	// windows holds the static dual-TTL defaults; windowsResolver, when set,
 	// resolves them per request (admin panel writes ygg_token_expire_1/2 and
 	// they apply without restart — RequireVerificationResolver pattern).
@@ -417,14 +440,21 @@ func (s *Service) Authenticate(ctx context.Context, username, password, clientTo
 	if !u.CanJoinServer {
 		return Token{}, nil, ErrBadCredentials
 	}
-	ok, err := s.store.VerifyPassword(ctx, u.ID, password)
+	ok, totpProtected, err := s.verifyLauncherPassword(ctx, u.ID, password)
 	if err != nil {
+		var locked *TOTPLockedError
+		if errors.As(err, &locked) {
+			return Token{}, nil, locked
+		}
 		// Frozen wire keeps the 403 body, but a verify/db fault must not be
 		// indistinguishable from bad credentials in ops logs (review P2).
 		slog.Warn("ygg authenticate: verify", "uid", u.ID, "error", err)
 		return Token{}, nil, ErrBadCredentials
 	}
 	if !ok {
+		if totpProtected {
+			return Token{}, nil, ErrTOTPRequired
+		}
 		return Token{}, nil, ErrBadCredentials
 	}
 	if clientToken == "" {
@@ -559,9 +589,83 @@ func (s *Service) SignOut(ctx context.Context, username, password string) {
 	if err != nil {
 		return
 	}
-	if ok, _ := s.store.VerifyPassword(ctx, u.ID, password); ok {
+	if ok, _, err := s.verifyLauncherPassword(ctx, u.ID, password); err == nil && ok {
 		_ = s.store.InvalidateUserTokens(ctx, u.ID)
 	}
+}
+
+// verifyLauncherPassword checks the password column plus — when TOTP is wired
+// and the account confirmed it — a 6-digit code appended directly to the
+// password (the launcher has no second field). totpProtected reports that the
+// account needs the suffix, which is what turns a miss into the explanatory
+// 403 even when the password half itself was wrong: a launcher user cannot be
+// told "wrong password" and left to guess the concatenation rule. Failures
+// and the lockout share limiter key 2fa:<uid> with the web login.
+func (s *Service) verifyLauncherPassword(ctx context.Context, uid int64, password string) (ok, totpProtected bool, err error) {
+	if s.TOTP == nil {
+		ok, err = s.store.VerifyPassword(ctx, uid, password)
+		return ok, false, err
+	}
+	enabled, err := s.TOTP.TOTPEnabled(ctx, uid)
+	if err != nil {
+		return false, false, err
+	}
+	if !enabled {
+		ok, err = s.store.VerifyPassword(ctx, uid, password)
+		return ok, false, err
+	}
+	limKey := "2fa:" + strconv.FormatInt(uid, 10)
+	if s.Limiter != nil && s.Limiter.Locked(limKey) {
+		return false, true, &TOTPLockedError{RetryAfter: s.Limiter.RetryAfter(limKey)}
+	}
+	passOK := false
+	code := ""
+	if len(password) > 6 && allASCIIDigits(password[len(password)-6:]) {
+		code = password[len(password)-6:]
+		passOK, err = s.store.VerifyPassword(ctx, uid, password[:len(password)-6])
+		if err != nil {
+			return false, true, err
+		}
+	}
+	if passOK {
+		codeOK, verr := s.TOTP.VerifyTOTP(ctx, uid, code, s.now())
+		if verr != nil {
+			return false, true, verr
+		}
+		if codeOK {
+			if s.Limiter != nil {
+				s.Limiter.Succeed(limKey)
+			}
+			return true, true, nil
+		}
+	}
+	if s.Limiter != nil {
+		s.Limiter.Fail(limKey)
+	}
+	return false, true, nil
+}
+
+func allASCIIDigits(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+// totpHint is the explanatory errorMessage for TOTP misses. It never echoes
+// the submitted password or code.
+func (s *Service) totpHint(lang string) string {
+	if s.TotpHint != nil {
+		if h := strings.TrimSpace(s.TotpHint(lang)); h != "" {
+			return h
+		}
+	}
+	return "Two-factor authentication is enabled for this account. Append the 6-digit code from your authenticator app directly to your password (no space)."
 }
 
 // Join records a join session (sessionserver/join, 204 at HTTP layer).

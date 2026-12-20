@@ -31,6 +31,7 @@
       "nickname_taken": "Nickname is already taken",
       "password_too_short": "Password must be at least 8 characters",
       "password_unchanged": "New password must differ from the current one",
+      "reauth_required": "Confirm your password again to continue",
       "reset_link_invalid": "Reset link is invalid or expired, request a new one",
       "self_delete_forbidden": "Admin accounts cannot delete themselves",
       "banned": "This account is suspended by an administrator and cannot sign in. Check your notifications for the reason, or contact the site admin."
@@ -192,6 +193,16 @@
       "invite_invalid": "The invitation is invalid, expired, or already used",
       "not_implemented": "Export is not implemented yet"
     },
+    "session": {
+      "not_found": "Sign-in device not found or already revoked"
+    },
+    "totp": {
+      "already_enabled": "Two-factor authentication is already enabled",
+      "challenge_invalid": "The two-factor prompt expired, sign in again",
+      "invalid": "The verification code is not valid, or was already used",
+      "not_enabled": "Two-factor authentication is not enabled",
+      "setup_required": "Start the two-factor setup first"
+    },
     "user": {
       "admin_protected": "This account is protected and cannot be deleted",
       "not_found": "User not found"
@@ -326,6 +337,14 @@
     "verifyMailed": "Account created. To join the server, open the link in the verification mail sent to {email}. It can land in spam — if nothing arrived, resend it below.",
     "verifyMailedNoMail": "Account created, but this site has no mail service configured, so the verification link could not be sent and you cannot join the server yet. Ask the site owner to configure mail, then resend it below.",
     "verifyBackToProfile": "Open profile",
+    "twoFactorTitle": "Two-factor verification",
+    "twoFactorPrompt": "Enter the 6-digit code from your authenticator app.",
+    "twoFactorCode": "6-digit code",
+    "twoFactorBackupCode": "Backup code",
+    "twoFactorSubmit": "Verify",
+    "twoFactorUseBackup": "Use a backup code instead",
+    "twoFactorUseTotp": "Use an authenticator code instead",
+    "twoFactorBack": "Back to sign in",
     "nicknameRule": "2–24 characters: letters, digits, underscore or Chinese"
   },
   "dashboard": {
@@ -538,8 +557,62 @@
       },
       "texture": {
         "hidden": "“{name}” was taken down and marked a violation"
+      },
+      "security": {
+        "totp_enabled": "Two-factor authentication was enabled for your account",
+        "totp_disabled": "Two-factor authentication was disabled for your account",
+        "backup_codes": "New backup codes were generated for your account",
+        "totp_reset": "An administrator reset two-factor authentication for your account"
       }
     }
+  },
+  "security": {
+    "title": "Account security",
+    "twoFactor": "Two-factor authentication",
+    "twoFactorOn": "Enabled",
+    "twoFactorOff": "Not enabled",
+    "twoFactorIntro": "Protect your account with a 6-digit code from an authenticator app — needed on the web and in the launcher.",
+    "enable": "Enable two-factor authentication",
+    "passwordPrompt": "Confirm your current password to continue",
+    "passwordPlaceholder": "Current password",
+    "continue": "Continue",
+    "cancel": "Cancel",
+    "disable": "Disable two-factor authentication",
+    "disableConfirm": "Disable two-factor authentication? The next sign-in will use your password alone.",
+    "scanHint": "Scan this QR code with your authenticator app (Google Authenticator, Microsoft Authenticator, 1Password, …), or add the key below by hand.",
+    "secretLabel": "Setup key",
+    "copy": "Copy",
+    "copied": "Copied",
+    "copyFailed": "Copy failed — select the key and copy it by hand.",
+    "qrAlt": "Two-factor setup QR code",
+    "codeLabel": "6-digit code from the app",
+    "confirmEnable": "Confirm and enable",
+    "backupTitle": "Backup codes",
+    "backupHint": "These 10 codes are shown only once. Each one signs you in when the authenticator is unavailable — store them somewhere safe.",
+    "backupSaved": "I saved these codes",
+    "backupLeft": "{n} backup codes left",
+    "regen": "Regenerate backup codes",
+    "regenConfirm": "Regenerate backup codes? The old codes stop working immediately.",
+    "enabledOk": "Two-factor authentication is now enabled.",
+    "disabledOk": "Two-factor authentication is disabled.",
+    "regenOk": "New backup codes generated.",
+    "reauthTitle": "Confirm your identity",
+    "reauthPrompt": "Sensitive actions ask for your password again. If two-factor authentication is on, include the current code.",
+    "reauthCode": "Authenticator code",
+    "devices": "Sign-in devices",
+    "devicesHint": "Browsers and app sessions currently signed in to this account.",
+    "current": "This device",
+    "revoke": "Revoke",
+    "revokeConfirm": "Sign this device out?",
+    "revokeOthers": "Sign out other devices",
+    "revokeOthersConfirm": "Sign every other device out? This browser stays signed in.",
+    "revokedOthers": "Signed out {n} other device(s).",
+    "deviceCreated": "Signed in",
+    "deviceLastAuth": "Last password check",
+    "deviceIP": "IP",
+    "deviceAgent": "Device",
+    "actions": "Actions",
+    "noDevices": "No other devices are signed in."
   },
   "myreports": {
     "title": "My reports",
@@ -927,6 +1000,9 @@
     "userTotal": "{total} users total",
     "colPermission": "Permission",
     "colVerified": "Verified",
+    "colTotp": "2FA",
+    "reset2FA": "Reset 2FA",
+    "reset2FAConfirm": "Reset two-factor authentication for {name} (uid {id})? Their authenticator enrollment and backup codes are removed; the next sign-in is password-only.",
     "perm-1": "Banned",
     "perm0": "Normal",
     "perm1": "Admin",
@@ -1488,8 +1564,10 @@
       "admin_user_password_reset": "User password reset",
       "admin_user_permission_update": "User's permission changed",
       "admin_user_verification_update": "User's email-verification state changed",
+      "user_2fa_reset": "User two-factor reset",
       "appearance_save": "Appearance saved",
       "cli_clear_custom_code": "Custom code cleared from the CLI",
+      "cli_disable_2fa": "Two-factor disabled from the CLI",
       "cli_maintenance": "Maintenance mode switched from the CLI",
       "cli_set_password": "User password reset from the CLI",
       "diagnostics_export": "Diagnostics bundle exported",
@@ -1631,6 +1709,8 @@
     "nameBody": "Nickname: 2–24 characters — letters, digits, underscore or Chinese — used to sign in and displayed here. Profile name: by default 3–16 letters, digits or underscore (admins can widen it), and it is the name you show in game. Renaming never changes the UUID and does not revoke existing grants.",
     "passwordTitle": "Forgotten or changed passwords",
     "passwordBody": "\"Forgot password\" on the sign-in card sends a reset mail (the site needs a configured mail service) and the link works for half an hour. Changing a password invalidates every launcher grant, so the next start needs a fresh login. If mail never arrives, check spam, then ask the site admin.",
+    "twoFactorTitle": "Two-factor authentication (2FA)",
+    "twoFactorBody": "Turn it on under Account security on the profile page: scan the QR code with an authenticator app, confirm a 6-digit code, and save the 10 backup codes shown once. On the website, signing in then asks for the app code or a backup code. In the launcher (HMCL / PCL2 or any authlib-injector external-login launcher) the password field has no second box: type your password and the current 6-digit code with no space between them — a password of hunter2 with code 123456 is entered as hunter2123456. Backup codes do not work in the launcher. If you lose both the app and the backup codes, ask the site admin (or run the disable-2fa command on the server) to reset it.",
     "serverTitle": "I run a server: how do I connect it",
     "serverLead": "Once the site enables server access, server owners connect in three steps; a platform admin creates the tenant first.",
     "serverStep1": "1. Create the server under Servers, then generate a URL key credential - it is shown once, keep it safe.",

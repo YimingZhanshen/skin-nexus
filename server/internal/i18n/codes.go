@@ -83,6 +83,17 @@ const (
 	// which check failed, and the code must not leak it either.
 	MsgResetLink = "auth.reset_link_invalid"
 
+	// two-factor authentication (TOTP) and session re-authentication.
+	// totp.invalid covers a wrong code, an expired window and a replayed step
+	// alike: the endpoint never says which one, so it must not leak a hint.
+	MsgTotpAlreadyEnabled = "totp.already_enabled"
+	MsgTotpNotEnabled     = "totp.not_enabled"
+	MsgTotpNotStarted     = "totp.setup_required"
+	MsgTotpInvalid        = "totp.invalid"
+	MsgTotpChallenge      = "totp.challenge_invalid" // missing, expired or burnt login challenge
+	MsgReauthRequired     = "auth.reauth_required"   // recent password (+TOTP) proof needed
+	MsgSessionNotFound    = "session.not_found"      // login-device row gone or not yours
+
 	// invitation gate
 	MsgInviteRequired = "invite.required"
 	MsgInviteInvalid  = "invite.invalid"

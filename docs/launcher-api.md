@@ -27,6 +27,10 @@ description: "面向桌面启动器的 Launcher API v1 摘要：设备码登录�
 3. 之后所有请求带 `Authorization: Bearer <access_token>`，不使用 cookie/CSRF。
 4. `401` 时刷新或重新认证；改名/删角后旧游戏 token 可能失效，需刷新。
 
+账号在网页开启两步验证（TOTP）后：设备码登录不受影响；走 Yggdrasil 密码认证时，密码字段按
+「原密码 + 当前 6 位验证码」直接拼接（无空格，备用码不可用），失败回 403
+`ForbiddenOperationException`、`errorMessage` 给出本地化提示（详见 [compat-matrix.md](compat-matrix.md) §4）。
+
 ## 能力
 
 - 账号：昵称、头像 URL、角色上限/数量、存储用量

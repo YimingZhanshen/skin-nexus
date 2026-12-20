@@ -102,6 +102,7 @@
   "ui.langSwitch": "Language",
   "ui.langZh": "中文",
   "ui.langEn": "English",
+  "ui.yggTotpHint": "Two-factor authentication is enabled for this account. Append the 6-digit code from your authenticator app directly to your password, with no space. Backup codes cannot be used in the launcher.",
   "viewer.likeFailed": "That did not work — please try again.",
   "viewer.network": "Network problem — please try again.",
   "viewer.reportDone": "Report submitted — an administrator will review it.",
