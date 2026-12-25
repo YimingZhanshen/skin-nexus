@@ -9,6 +9,7 @@ import DashboardView from './admin/DashboardView.vue'
 import UsersView from './admin/UsersView.vue'
 import PlayersView from './admin/PlayersView.vue'
 import InvitationView from './admin/InvitationView.vue'
+import InviteApplicationsView from './admin/InviteApplicationsView.vue'
 import SettingsView from './admin/SettingsView.vue'
 import StatusView from './admin/StatusView.vue'
 import UnionView from './admin/UnionView.vue'
@@ -34,6 +35,7 @@ const adminIcons = {
   users: '<path d="M9 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7zM2 21c0-3.5 3.1-5.5 7-5.5s7 2 7 5.5"/><path d="M17 4.5a3 3 0 0 1 0 5.7M18 15c2.4.6 4 2.3 4 4.5"/>',
   players: '<path d="M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4 21c0-4 3.6-6 8-6s8 2 8 6"/>',
   invitation: '<path d="M3 6h18v4a2 2 0 0 0 0 4v4H3v-4a2 2 0 0 0 0-4z"/><path d="M13 8v2M13 14v2"/>',
+  applications: '<path d="M4 13l3-8h10l3 8v6H4z"/><path d="M4 13h5l1 2h4l1-2h5"/>',
   settings: '<path d="M4 6h16M4 12h16M4 18h16"/><circle cx="8" cy="6" r="2"/><circle cx="16" cy="12" r="2"/><circle cx="10" cy="18" r="2"/>',
   status: '<path d="M3 12h4l2-7 4 14 2-7h6"/>',
   access: '<path d="M6 3h9l4 4v14H6zM15 3v5h5"/><path d="M9 12h7M9 16h7"/>',
@@ -51,6 +53,9 @@ const nav = [
   { id: 'users', labelKey: 'admin.navUsers', comp: UsersView, icon: adminIcons.users },
   { id: 'players', labelKey: 'admin.navPlayers', comp: PlayersView, icon: adminIcons.players },
   { id: 'invitation', labelKey: 'admin.navInvitation', comp: InvitationView, icon: adminIcons.invitation },
+  // Always listed: reviews and the 48-hour receipts outlive both the invite gate
+  // and the submission key, so neither switch may hide the queue.
+  { id: 'invite-applications', labelKey: 'admin.navInviteApplications', comp: InviteApplicationsView, icon: adminIcons.applications },
   { id: 'settings', labelKey: 'admin.navSettings', comp: SettingsView, icon: adminIcons.settings },
   { id: 'status', labelKey: 'admin.navStatus', comp: StatusView, icon: adminIcons.status },
   { id: 'access', labelKey: 'admin.navAccess', comp: AccessLogsView, icon: adminIcons.access },

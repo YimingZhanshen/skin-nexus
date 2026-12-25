@@ -532,8 +532,12 @@
       },
       "texture": {
         "hidden": "「{name}」已被下架并标记为违规"
+      },
+      "invite": {
+        "application": "校外申请 {name} 等待审核"
       }
-    }
+    },
+    "reviewNote": "校外申请需要在管理面板审批。标记已读只清除提醒，不代表已审批。"
   },
   "myreports": {
     "title": "我的举报",
@@ -940,6 +944,7 @@
     "navUsers": "用户管理",
     "navPlayers": "角色管理",
     "navInvitation": "邀请码",
+    "navInviteApplications": "校外申请",
     "navSettings": "站点设置",
     "navStatus": "运行状态",
     "navUnion": "Union",
@@ -1428,6 +1433,58 @@
     "themeTrustUnsigned": "未签名",
     "themeTrustUnknownKey": "未知签名密钥",
     "themeTrustInvalid": "校验失败"
+  },
+  "adminApplications": {
+    "title": "校外申请审核",
+    "hint": "访客在官网提交的邀请码申请。待审保留 7 天，任一管理员的首个决定生效，决定后申请人可用私链查看 48 小时。",
+    "filterLabel": "按状态筛选",
+    "listLabel": "申请列表",
+    "detailLabel": "申请详情",
+    "total": "共 {n} 条",
+    "statusPending": "待审核",
+    "statusApproved": "已通过",
+    "statusUsed": "已核销",
+    "statusRejected": "已拒绝",
+    "statusExpired": "已过期",
+    "statusAll": "全部",
+    "empty": "没有符合条件的申请",
+    "emptyPending": "没有待审核的申请",
+    "pick": "选择一条申请查看详情",
+    "back": "返回列表",
+    "scrubbedName": "资料已清理",
+    "leftDays": "剩余 {n} 天",
+    "leftHours": "剩余 {n} 小时",
+    "leftSoon": "不足 1 小时",
+    "ref": "申请短号",
+    "email": "邮箱（脱敏，未验证）",
+    "emailEmpty": "未填写",
+    "createdAt": "申请时间",
+    "reviewBy": "审核截止",
+    "receiptUntil": "私链有效至",
+    "expiredAt": "过期时间",
+    "reviewedBy": "审批人",
+    "reviewedAt": "审批时间",
+    "reason": "申请说明",
+    "publicReason": "拒绝说明（申请人可见）",
+    "outcomeApproved": "邀请码已生成，等待申请人注册。",
+    "outcomeUsed": "申请人已用邀请码完成注册。",
+    "outcomeRejected": "申请人可用私链查看拒绝说明。",
+    "outcomeExpired": "申请已过期，个人资料与未使用的邀请码已清理。",
+    "approve": "通过并生成邀请码",
+    "approveTitle": "通过这条申请？",
+    "approveBody": "将为「{name}」生成一个邀请码，申请人用私链查看，48 小时内有效。决定提交后不能更改。",
+    "approvedDone": "已通过，邀请码已生成。",
+    "reject": "拒绝申请",
+    "rejectTitle": "拒绝这条申请？",
+    "rejectBody": "「{name}」会看到下面的说明。决定提交后不能更改。",
+    "rejectLabel": "拒绝说明",
+    "rejectHint": "申请人可见，请勿填写隐私信息",
+    "rejectLength": "请填写 1–{max} 字的拒绝说明",
+    "rejectedDone": "已拒绝，申请人可查看说明。",
+    "conflict": "本次审批未生效：申请已由其他管理员处理或已过期。下方是最新状态。",
+    "unconfirmed": "未能确认审批结果（{message}）。已重新读取，请以下方状态为准。",
+    "notFound": "申请不存在或已被清理",
+    "badLink": "链接中的申请短号无效，请从列表中选择。"
   },
   "audit": {
     "action": {

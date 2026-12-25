@@ -120,7 +120,7 @@ Full feature list: [docs site](https://docs.skin.yimingzhanshen.cn/). Under the 
 | Integrate a launcher | [docs.skin.yimingzhanshen.cn/launcher-api](https://docs.skin.yimingzhanshen.cn/launcher-api) |
 | Browse the knowledge handbook | [docs.skin.yimingzhanshen.cn/handbook](https://docs.skin.yimingzhanshen.cn/handbook/) |
 
-**Status** · The backend adds opt-in [invitation applications](docs/invite-applications.md) with admin inbox delivery, session-only review and expiring private receipts ([change history](docs/CHANGELOG.md)).
+**Status** · Opt-in [invitation applications](docs/invite-applications.md) now reach administrators through the inbox and are decided on a session-only review page, with expiring private receipts ([change history](docs/CHANGELOG.md)).
 
 ## Compatibility promise
 
