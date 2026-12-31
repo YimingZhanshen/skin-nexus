@@ -19,8 +19,13 @@ const props = defineProps({
   type: { type: String, default: 'skin' }, // 'skin' | 'cape'
   textureId: { type: [Number, String], default: 0 },
   textureName: { type: String, default: '' },
+  // 只有一个角色时没什么可选的，点了「穿上」就直接穿。从链接（#wear-…）进来的不算
+  // 点过，仍然先问一句。
+  auto: { type: Boolean, default: false },
+  // 服务端只收衣柜里的材质。从皮肤库穿时先收进衣柜再穿，不让人先被拒一次。
+  collect: { type: Boolean, default: false },
 })
-const emit = defineEmits(['close', 'worn', 'need-player'])
+const emit = defineEmits(['close', 'worn', 'need-player', 'collected'])
 
 const { t } = useI18n()
 const players = ref([])
@@ -45,6 +50,7 @@ async function load() {
   try {
     const r = await api.players()
     players.value = r.players || []
+    if (props.open && props.auto && players.value.length === 1 && !worn(players.value[0])) await wear(players.value[0])
   } catch (e) { if (!guard401(e)) err.value = e.message } finally { loading.value = false }
 }
 
@@ -55,13 +61,20 @@ async function wear(p) {
   if (!pid || busyId.value) return
   err.value = ''
   busyId.value = pid
+  let kept = false
   try {
+    if (props.collect) {
+      await api.closetAdd(props.textureId)
+      kept = true
+      emit('collected')
+    }
     if (isCape.value) await api.setCape(pid, props.textureId)
     else await api.setSkin(pid, props.textureId)
     emit('worn', { name: p.Name || p.name, type: props.type, textureName: props.textureName })
     emit('close')
   } catch (e) {
-    if (!guard401(e)) err.value = e.message
+    // 收进衣柜成功、穿上失败，两件事分开说
+    if (!guard401(e)) err.value = kept ? t('wear.keptNotWorn', { reason: e.message }) : e.message
   } finally { busyId.value = 0 }
 }
 </script>
@@ -76,14 +89,14 @@ async function wear(p) {
     @ok="emit('close')"
     @cancel="emit('close')"
   >
-    <p class="muted wear-target-hint">{{ isCape ? t('wear.capeHint') : t('wear.skinHint', { name: textureName }) }}</p>
+    <p class="muted wear-target-hint">{{ isCape ? t('wear.capeHint') : textureName ? t('wear.skinHint', { name: textureName }) : t('wear.skinHintPlain') }}</p>
     <div class="error" role="alert" v-if="err">{{ err }}</div>
     <p class="muted" v-if="loading">{{ t('common.loading') }}</p>
     <template v-else-if="players.length">
       <button
         v-for="p in players"
         :key="p.ID ?? p.id"
-        class="wear-target"
+        class="secondary wear-target"
         :class="{ current: worn(p) }"
         :disabled="worn(p) || busyId === (p.ID ?? p.id)"
         @click="wear(p)"
@@ -104,8 +117,8 @@ async function wear(p) {
 <style scoped>
 .wear-target-hint { margin: 0 0 8px; font-size: var(--fs-s); }
 .wear-target {
-  display: flex; align-items: center; gap: 10px; width: 100%;
-  margin: 6px 0; text-align: left; min-height: 44px;
+  display: flex; align-items: center; gap: 12px; width: 100%;
+  margin: 8px 0; text-align: left; min-height: 44px;
 }
 .wear-target.current { opacity: 0.55; }
 .wt-avatar { image-rendering: pixelated; border-radius: 4px; }

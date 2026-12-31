@@ -17,7 +17,7 @@ import (
 )
 
 func TestUploadModelBadgeGatedOnFile(t *testing.T) {
-	src := webAsset(t, "web", "src", "pages", "DashboardPage.vue")
+	src := webAsset(t, "web", "src", "pages", "UploadPage.vue")
 	if !strings.Contains(src, "uploadType === 'skin' && uploadFile") {
 		t.Error("the model badge must be gated on a picked file (uploadType skin AND uploadFile) — it describes the file, not the form")
 	}
@@ -27,7 +27,7 @@ func TestUploadModelBadgeGatedOnFile(t *testing.T) {
 }
 
 func TestUploadFileControlsMerged(t *testing.T) {
-	src := webAsset(t, "web", "src", "pages", "DashboardPage.vue")
+	src := webAsset(t, "web", "src", "pages", "UploadPage.vue")
 	if n := strings.Count(src, `class="secondary pick-file"`); n != 1 {
 		t.Errorf("want exactly one choose-file control (inside the drop zone), found %d — stacked controls read as two ways to do one thing", n)
 	}

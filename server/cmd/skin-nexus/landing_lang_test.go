@@ -39,7 +39,7 @@ func TestLandingRendersEnglish(t *testing.T) {
 	html := renderLandingLang(t, "en")
 	for _, want := range []string{
 		`<html lang="en">`,
-		"Open the user center",
+		"Enter my space",
 		"Browse the skin library",
 		"Registered users",
 		"Game profiles",
@@ -63,7 +63,7 @@ func TestLandingChineseUnchanged(t *testing.T) {
 	html := renderLandingLang(t, "zh-CN")
 	for _, want := range []string{
 		`<html lang="zh-CN">`,
-		"进入用户中心",
+		"进入后台",
 		"浏览皮肤库",
 		"注册用户",
 		"游戏角色",

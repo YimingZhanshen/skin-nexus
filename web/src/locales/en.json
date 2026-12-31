@@ -259,31 +259,36 @@
     "delete": "Delete",
     "dataLoadFailed": "Failed to load data: {message}",
     "footerLinks": "Footer links",
-    "breadcrumb": "Breadcrumb",
-    "capeFlat": "A cape is shown unfolded. See how it hangs on the profiles page."
+    "capeFlat": "This is the outer side of the cape. See how it hangs in the fitting room.",
+    "language": "Language",
+    "required": "Please fill this in first"
   },
   "nav": {
-    "home": "Home",
     "menu": "Menu",
-    "userCenter": "User center",
-    "manageGroup": "Manage",
-    "dashboard": "Dashboard",
+    "dashboard": "Fitting room",
     "skinlib": "Skin library",
     "closet": "Closet",
     "players": "Profiles",
     "profile": "Profile",
     "notifications": "Notifications",
     "myReports": "My reports",
-    "adminPanel": "Admin panel",
     "apps": "Authorized apps",
     "union": "Union binding",
     "servers": "Server access",
-    "backToDashboard": "Back to dashboard",
-    "help": "Help"
+    "backToDashboard": "Back to the fitting room",
+    "help": "Help",
+    "mine": "My space",
+    "upload": "Upload",
+    "account": "Account",
+    "messages": "Messages",
+    "access": "Connect",
+    "accessHome": "Launcher",
+    "admin": "Admin",
+    "rooms": "My space navigation",
+    "unread": "{n} unread"
   },
   "skinlib": {
     "title": "Skin library",
-    "subtitle": "Browse community skins and capes — hit ♥ to collect one into your closet",
     "tabSkin": "Skins",
     "tabCape": "Capes",
     "tabSteve": "Steve",
@@ -307,7 +312,8 @@
     "uploadCta": "Upload my texture",
     "closetBadge": "in closet",
     "likedTip": "In your closet — click to take it out",
-    "unlikeConfirm": "Take “{name}” out of your closet? The texture stays in the library and you can collect it again any time."
+    "unlikeConfirm": "Take “{name}” out of your closet? The texture stays in the library and you can collect it again any time.",
+    "sort": "Sort by"
   },
   "site": {
     "name": "SkinNexus",
@@ -468,22 +474,25 @@
     "texNoMatch": "No textures match"
   },
   "closet": {
-    "title": "Closet ({count})",
+    "title": "Tidy the closet ({count})",
     "tabAll": "All",
-    "searchPlaceholder": "Search as you type: alias / name / fingerprint…",
-    "colName": "Note name",
+    "searchPlaceholder": "Search by name",
     "setAvatar": "Set as avatar",
     "rename": "Rename alias",
     "remove": "Remove",
     "renamePrompt": "Enter a new note name",
     "removeConfirm": "Remove “{name}” from the closet?",
     "avatarSet": "Avatar updated",
-    "orphanNoAvatar": "This closet entry points at a texture that no longer exists, so it cannot become your avatar",
+    "orphanNoAvatar": "This texture was deleted, so it cannot be an avatar",
     "empty": "Nothing to wear yet — your closet is empty",
     "emptyFiltered": "No matching entries",
     "emptyHint": "Uploads land here automatically; you can also tap ♥ in the skin library to collect one.",
     "goUpload": "Upload a texture",
-    "goSkinlib": "Collect from the skin library"
+    "goSkinlib": "Collect from the skin library",
+    "wearTo": "Click an item to dress",
+    "wearOnly": "Click an item to put it on {role}",
+    "more": "More actions for “{name}”",
+    "orphan": "Texture deleted"
   },
   "wear": {
     "title": "Wear on a character",
@@ -495,7 +504,9 @@
     "pick": "Wear it",
     "noPlayers": "You have no characters yet. A character's name is your in-game name — the skin applies to that name.",
     "goPlayers": "Create one first",
-    "done": "Wore “{texture}” on {player}"
+    "done": "Wore “{texture}” on {player}",
+    "keptNotWorn": "Saved to your closet, but not worn: {reason}",
+    "skinHintPlain": "Which character should wear this skin?"
   },
   "picker": {
     "titleSkin": "Pick a skin from your closet",
@@ -526,7 +537,9 @@
     "empty": "No profiles yet — create one",
     "nameRule": "3–16 characters: letters, digits or underscore (the site rule can be adjusted by admins)",
     "pickSkin": "Pick a skin",
-    "pickCape": "Pick a cape"
+    "pickCape": "Pick a cape",
+    "wear": "Change outfit",
+    "noSkin": "No skin"
   },
   "profile": {
     "title": "Profile",
@@ -1117,7 +1130,7 @@
     "colCreated": "Created",
     "navDashboard": "Dashboard",
     "navUsers": "Users",
-    "navPlayers": "Profiles",
+    "navPlayers": "All profiles",
     "navInvitation": "Invitations",
     "navSettings": "Settings",
     "maintenanceNotice": "Maintenance mode is on — visitors currently only see the maintenance page",
@@ -1432,7 +1445,7 @@
     "colType": "Type",
     "state": "State",
     "navTextures": "Textures",
-    "navCloset": "Closet",
+    "navCloset": "User closets",
     "closetManage": "Player closet",
     "closetUidPh": "User UID",
     "closetSearchPh": "Search alias / name / hash",
@@ -1644,7 +1657,10 @@
     "themeTrustInvalid": "Validation failed",
     "colPasskeys": "Passkeys",
     "resetPasskeys": "Reset passkeys",
-    "resetPasskeysConfirm": "Reset all passkeys for {name} (uid {id})? Every registered passkey will stop working and must be registered again."
+    "resetPasskeysConfirm": "Reset all passkeys for {name} (uid {id})? Every registered passkey will stop working and must be registered again.",
+    "reportsResolveConfirm": "Mark the report on “{name}” as handled? The texture stays public.",
+    "reportsDismissPrompt": "Why dismiss the report on “{name}”? The reason goes into the audit log.",
+    "reportsLiftConfirm": "Let the uploader make “{name}” public again?"
   },
   "audit": {
     "action": {
@@ -2045,5 +2061,54 @@
       "label": "Passkeys (WebAuthn)",
       "desc": "Lets players register passkeys from their profile and sign in without a password; passkey sign-in skips two-factor verification. Off by default; enabling requires an https site URL (http://localhost is allowed for local testing) and a non-IP host. Passkeys are bound to the site URL (site_url): after a domain change, previously registered passkeys stop working and must be registered again."
     }
+  },
+  "sky": {
+    "label": "Sky",
+    "auto": "Auto",
+    "day": "Day",
+    "dusk": "Dusk",
+    "rain": "Rain",
+    "night": "Night"
+  },
+  "room": {
+    "stage": "Current outfit",
+    "stageLabel": "What {role} looks like now",
+    "noSkin": "This profile has no skin yet. Pick one from the closet.",
+    "noRole": "Create a profile first. Its name is your in-game name.",
+    "makeRole": "Create a profile",
+    "roles": "Choose a profile",
+    "ward": "Closet",
+    "takeOffSkin": "Take off skin",
+    "takeOffCape": "Take off cape",
+    "hint": "Click an item to wear it. It saves right away.",
+    "saving": "Saving…",
+    "on": "Wearing",
+    "wore": "{role} is now wearing “{name}”",
+    "skinOff": "{role} took off the skin",
+    "capeOff": "{role} took off the cape",
+    "undo": "Change back",
+    "wearFailed": "Not saved, the previous outfit is back: {reason}",
+    "emptyHint": "Upload a skin or save some from the skin library. They will show up here.",
+    "tidy": "Tidy the closet",
+    "todoTitle": "To do",
+    "todoNone": "All set. Nothing needs your attention.",
+    "todoRole": "Create your first profile",
+    "todoMail": "Verify your email",
+    "todoTotp": "Turn on two-step verification",
+    "todoInbox": "Read {n} unread messages"
+  },
+  "upload": {
+    "arms": "Arm width in the preview",
+    "armWide": "Wide arms",
+    "armSlim": "Slim arms",
+    "goWear": "Wear it in the fitting room"
+  },
+  "access": {
+    "deviceTitle": "Did your launcher show a code?",
+    "deviceBody": "Some launchers show a device code and ask you to confirm the login on the website.",
+    "deviceGo": "Enter the device code",
+    "stuckTitle": "Skin not showing in game?",
+    "stuckBody": "Check that the launcher signs in with the address above, then that the profile name matches your in-game name.",
+    "stuckGo": "Open help"
   }
 }

@@ -100,10 +100,17 @@ func (b *Backend) handleReportResolve(w http.ResponseWriter, r *http.Request) {
 	}
 	var body struct {
 		Action string `json:"action"`
+		// Optional. The panel asks for one before it dismisses a report; it is
+		// kept in the audit entry, next to who decided and when.
+		Reason string `json:"reason"`
 	}
 	if err := jsonDecode(r, &body); err != nil {
 		writeErrCode(w, http.StatusBadRequest, "invalid JSON", i18n.MsgBadBody)
 		return
+	}
+	reason := strings.TrimSpace(body.Reason)
+	if r := []rune(reason); len(r) > 500 {
+		reason = string(r[:500])
 	}
 	row, err := b.Store.GetReport(r.Context(), id)
 	if err != nil {
@@ -125,9 +132,11 @@ func (b *Backend) handleReportResolve(w http.ResponseWriter, r *http.Request) {
 		if status == "dismissed" {
 			event = "texture_report_dismiss"
 		}
-		b.Store.InsertAudit(r.Context(), handledBy, event, map[string]any{
-			"report": row.ID, "texture": row.TextureID,
-		})
+		detail := map[string]any{"report": row.ID, "texture": row.TextureID}
+		if reason != "" {
+			detail["reason"] = reason
+		}
+		b.Store.InsertAudit(r.Context(), handledBy, event, detail)
 		kind := store.NotifReportResolved
 		if status == "dismissed" {
 			kind = store.NotifReportDismissed

@@ -1,16 +1,17 @@
 <script setup>
-// PlayersPage (A 级批次): 用户侧角色管理 —— 卡片网格（大预览 + 披风同框）
-// + 改名 + 删除（双确认）+ 皮肤/披风更换。UUID 零漂移由后端保证（改名不碰 uuid_map.uuid）。
-import { ref, onMounted } from 'vue'
+// PlayersPage — 自己的角色：建、改名、删（双确认）、换皮肤和披风。预览是服务端缩略图，
+// 有多少角色都不占 WebGL；想看 3D 去更衣间。UUID 零漂移由后端保证（改名不碰 uuid_map.uuid）。
+import { inject, ref, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { api } from '../api.js'
 import { guard401 } from '../session.js'
 import { confirmDialog, promptDialog } from '../dialog.js'
-import SkinPreview from '../components/SkinPreview.vue'
 import PluginSlot from '../components/plugin/PluginSlot.vue'
 import WearTexturePicker from '../components/WearTexturePicker.vue'
+import { rememberRole } from '../composables/useWardrobe.js'
 
 const { t } = useI18n()
+const goto = inject('gotoView', null)
 
 const players = ref([])
 // While the material dialog is open: which character, which slot. The list it
@@ -122,12 +123,10 @@ async function pickTexture(v) {
   finally { busyId.value = 0; try { await load() } catch (ex) { if (!guard401(ex)) err.value = ex.message } }
 }
 
-// The preview must agree with the mounted skin: an Alex (slim) skin rendered on
-// the Steve model looks wrong and used to be indistinguishable from a broken
-// upload. /me/players carries SkinModel for every mounted skin.
-function currentModel(p) {
-  const fromPlayer = p.SkinModel || p.skinModel || ''
-  return fromPlayer === 'slim' ? 'slim' : 'default'
+// 带着这个角色去更衣间
+function dressUp(p) {
+  rememberRole(pid(p))
+  goto('dashboard')
 }
 
 onMounted(load)
@@ -138,7 +137,7 @@ onMounted(load)
     <h2 style="margin-top: 0;">{{ t('players.title', { count: players.length }) }}</h2>
     <p class="muted">{{ t('players.hint') }}</p>
     <div class="row">
-      <input v-model="newName" :placeholder="t('dashboard.newPlayerName')" style="max-width: 220px;" @keyup.enter="createPlayer" />
+      <input v-model="newName" :placeholder="t('dashboard.newPlayerName')" :aria-label="t('dashboard.newPlayerName')" style="max-width: 220px;" @keyup.enter="createPlayer" />
       <button :disabled="creating" @click="createPlayer">{{ creating ? t('common.pleaseWait') : t('dashboard.createPlayer') }}</button>
     </div>
     <span class="field-hint">{{ t('players.nameRule') }}</span>
@@ -147,8 +146,8 @@ onMounted(load)
     <div class="player-grid" v-if="players.length">
       <article class="player-card" v-for="p in players" :key="pid(p)">
         <div class="pc-preview">
-          <SkinPreview :url="p.SkinURL || p.skinurl" :cape-url="p.CapeURL || p.capeurl"
-                       :model-type="currentModel(p)" :width="160" :height="240" />
+          <span v-if="p.SkinPreviewURL" class="fig"><img :src="p.SkinPreviewURL" alt="" loading="lazy" decoding="async" /></span>
+          <span v-else class="muted">{{ t('players.noSkin') }}</span>
         </div>
         <div class="pc-body">
           <h3 class="pc-name" :title="pname(p)">{{ pname(p) }}</h3>
@@ -170,6 +169,7 @@ onMounted(load)
             </button>
             <span class="muted pc-mounted">{{ mountedLabel(p, 'cape') }}</span>
           </div>
+          <button @click="dressUp(p)">{{ t('players.wear') }}</button>
           <div class="pc-actions">
             <button class="secondary" :disabled="busyId === pid(p)" @click="renamePlayer(p)">{{ t('players.rename') }}</button>
             <button class="secondary danger-outline" :disabled="busyId === pid(p)" @click="deletePlayer(p)">{{ t('common.delete') }}</button>
@@ -201,11 +201,9 @@ onMounted(load)
 }
 .pc-preview {
   display: flex; justify-content: center; align-items: center;
-  background: var(--bg); padding: 8px 0;
+  background: radial-gradient(60% 60% at 50% 45%, var(--spot), transparent), var(--hover-wash); padding: 16px 0; min-height: 240px;
 }
-/* 160×240 is what SkinPreview is told to render; pinning the display size keeps
-   the backing store and the box equal, so the skin is not resampled. */
-.pc-preview :deep(canvas) { width: 160px; height: 240px; display: block; }
+.pc-preview .fig { --fh: 208px; }
 .pc-body { padding: 12px 12px 12px; display: flex; flex-direction: column; gap: 8px; }
 .pc-name { margin: 0; font-size: var(--fs-m); font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pc-meta { display: flex; flex-direction: column; gap: 2px; font-size: var(--fs-xs); }

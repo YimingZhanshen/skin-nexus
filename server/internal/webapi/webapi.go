@@ -1286,6 +1286,10 @@ type playerView struct {
 	CapeTID  int64  `json:"CapeTID"`
 	SkinHash string `json:"SkinHash"`
 	CapeHash string `json:"CapeHash"`
+	// The server-rendered thumbnail of the mounted skin (left half back, right
+	// half front), empty when nothing is mounted. Lists draw it instead of
+	// opening one WebGL context per character.
+	SkinPreviewURL string `json:"SkinPreviewURL"`
 }
 
 func (b *Backend) handleListPlayers(w http.ResponseWriter, r *http.Request) {
@@ -1338,12 +1342,18 @@ func (b *Backend) handleListPlayers(w http.ResponseWriter, r *http.Request) {
 	// the projection can pair the launcher-shaped view with the store-side ids.
 	views := make([]playerView, 0, len(players))
 	for i := range players {
+		preview := ""
+		if rows[i].SkinTID != 0 && rows[i].SkinHash != "" {
+			preview = previewThumbURL(rows[i].SkinTID)
+		}
 		views = append(views, playerView{
 			Player:   players[i],
 			SkinTID:  rows[i].SkinTID,
 			CapeTID:  rows[i].CapeTID,
 			SkinHash: rows[i].SkinHash,
 			CapeHash: rows[i].CapeHash,
+
+			SkinPreviewURL: preview,
 		})
 	}
 	writeJSON(w, http.StatusOK, map[string]interface{}{"players": views})

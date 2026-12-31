@@ -1143,6 +1143,13 @@ func main() {
 		if c, err := r.Cookie("skin_session"); err == nil {
 			if id, err := st.SessionUser(ctx, c.Value); err == nil {
 				d.LoggedIn = true
+				last := ""
+				if rc, err := r.Cookie("skin_role"); err == nil {
+					last = rc.Value
+				}
+				if ps, err := st.PlayersByUID(ctx, id); err == nil {
+					d.Cast = landingCast(ps, last)
+				}
 				// Same source as the SPA sidebar badge; a count failure hides the badge.
 				if n, err := st.UnreadNotificationCount(ctx, id); err == nil {
 					d.Unread = n
@@ -1170,12 +1177,15 @@ func main() {
 				if r.Type == "cape" {
 					u = "/textures/" + r.Hash
 				}
-				s.Featured = append(s.Featured, landingTexture{TID: r.TID, Name: r.Name, URL: u})
+				s.Featured = append(s.Featured, landingTexture{TID: r.TID, Name: r.Name, URL: u, Flat: r.Type == "cape"})
 			}
 			return s, nil
 		})
 		d.Users, d.Players, d.Textures = stats.Users, stats.Players, stats.Textures
 		d.Featured = stats.Featured
+		if len(d.Cast) == 0 {
+			d.Cast = landingSamples(stats.Featured)
+		}
 		return d
 	}
 	// A signed-in viewer boots the interactive app, so the shell must not also

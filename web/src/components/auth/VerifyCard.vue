@@ -27,14 +27,14 @@ const {
     <template v-else-if="verifyState === 'done'">
       <p class="success" role="status">{{ t('auth.verifyDone') }}</p>
       <div class="row" style="margin-top: 16px;">
-        <button @click="goto(user ? 'profile' : 'login')">{{ user ? t('nav.userCenter') : t('common.login') }}</button>
+        <button @click="goto(user ? 'profile' : 'login')">{{ user ? t('nav.mine') : t('common.login') }}</button>
       </div>
     </template>
     <template v-else-if="verifyState === 'ready'">
       <p class="muted">{{ t('auth.verifyConfirmHint') }}</p>
       <div class="row" style="margin-top: 16px;">
         <button @click="doEmailVerify">{{ t('auth.verifyConfirm') }}</button>
-        <button class="secondary" @click="goto(user ? 'profile' : 'login')">{{ user ? t('nav.userCenter') : t('common.login') }}</button>
+        <button class="secondary" @click="goto(user ? 'profile' : 'login')">{{ user ? t('nav.mine') : t('common.login') }}</button>
       </div>
     </template>
     <!-- Gated signup: the account exists, the link is in the mailbox (or the
@@ -46,7 +46,7 @@ const {
       <p class="muted" role="status" v-if="verifyMailNote">{{ verifyMailNote }}</p>
       <div class="row" style="margin-top: 16px;">
         <button class="secondary" v-if="mailEnabled" :disabled="verifyMailBusy" @click="resendVerificationMail">{{ verifyMailBusy ? t('auth.verifySubmitting') : t('auth.verifySubmit') }}</button>
-        <button @click="goto('profile')">{{ t('nav.userCenter') }}</button>
+        <button @click="goto('profile')">{{ t('nav.mine') }}</button>
       </div>
     </template>
     <template v-else>

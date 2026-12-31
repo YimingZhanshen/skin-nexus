@@ -28,6 +28,8 @@ const ClosetPage = asyncPage(() => import('./pages/ClosetPage.vue'))
 const SkinlibPage = asyncPage(() => import('./pages/SkinlibPage.vue'))
 const PlayersPage = asyncPage(() => import('./pages/PlayersPage.vue'))
 const ProfilePage = asyncPage(() => import('./pages/ProfilePage.vue'))
+const UploadPage = asyncPage(() => import('./pages/UploadPage.vue'))
+const AccessPage = asyncPage(() => import('./pages/AccessPage.vue'))
 const HelpPage = asyncPage(() => import('./pages/HelpPage.vue'))
 const PluginPage = asyncPage(() => import('./components/plugin/PluginPage.vue'))
 import { loadPluginUI, navPages, pageByPath, pluginLabel } from './pluginUI.js'
@@ -35,13 +37,14 @@ import { useSiteConfig } from './composables/useSiteConfig.js'
 import { useSession } from './composables/useSession.js'
 import { useGoto } from './composables/useGoto.js'
 import { viewURLs, legacyRoutes } from './routes.js'
+import { buildRooms, roomOf } from './roomNav.js'
 import LoginCard from './components/auth/LoginCard.vue'
 import RegisterCard from './components/auth/RegisterCard.vue'
 import ForgotCard from './components/auth/ForgotCard.vue'
 import ResetCard from './components/auth/ResetCard.vue'
 import VerifyCard from './components/auth/VerifyCard.vue'
 import TopBar from './components/shell/TopBar.vue'
-import UserSide from './components/shell/UserSide.vue'
+import RoomNav from './components/shell/RoomNav.vue'
 import SiteFooter from './components/shell/SiteFooter.vue'
 import { setLocale } from './i18n.js'
 import { clearLegacyAdminToken, setUnauthorizedHandler } from './session.js'
@@ -112,55 +115,35 @@ provide('gotoView', (v) => { view.value = v })
 const booting = ref(true)
 const bootErr = ref('')
 
-// Sidebar nav (blessing parity: 用户中心/管理 两组). device/apps/union are
-// user-center entries too — kept out of the sidebar to preserve the
-// launcher-OAuth flow's focused page (reachable from the dashboard copy).
-// v3: nav items carry consistent line icons (1.7px stroke, currentColor).
-const navIcons = {
-  dashboard: '<path d="M3 3h7v7H3zM14 3h7v5h-7zM14 12h7v9h-7zM3 14h7v7H3z"/>',
-  skinlib: '<path d="M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z"/>',
-  closet: '<path d="M12 3l9 5-9 5-9-5 9-5zM3 13l9 5 9-5M3 17l9 5 9-5"/>',
-  players: '<path d="M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4 21c0-4 3.6-6 8-6s8 2 8 6"/>',
-  profile: '<path d="M3 5h18v14H3zM7 9h4M7 13h8M7 17h6"/>',
-  apps: '<path d="M14 7a4 4 0 1 1 3 6.9L12 18l-3 3-2-2 3-3-4.1-5A4 4 0 0 1 14 7z"/>',
-  union: '<path d="M12 3a9 9 0 1 0 9 9M12 3a9 9 0 0 1 9 9M12 8a4 4 0 1 0 4 4"/>',
-  servers: '<path d="M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z"/>',
-  notifications: '<path d="M18 8a6 6 0 1 0-12 0c0 7-3 9-3 9h18s-3-2-3-9M13.7 21a2 2 0 0 1-3.4 0"/>',
-  help: '<circle cx="12" cy="12" r="9"/><path d="M9.5 9a2.5 2.5 0 1 1 3.5 2.3c-.7.4-1 .9-1 1.7v.5M12 17h.01"/>',
-  myreports: '<path d="M5 21V4l14 3-3 5 3 5-14 3"/>',
-  admin: '<path d="M12 3l7 3v6c0 4.5-3 7.5-7 9-4-1.5-7-4.5-7-9V6l7-3zM9.5 12l2 2 3.5-4"/>',
-}
-const navGroups = computed(() => {
-  if (!user.value) return []
-  const perm = Number(user.value.permission || 0)
-  const pluginItems = navPages('user')
-    .filter((p) => perm >= Number(p.perm || 0))
-    .map((p) => ({ id: 'ext:' + p.path, label: pluginLabel(p.plugin, 'nav.' + p.id, p.nav.label), path: p.path, icon: navIcons.apps }))
-  const groups = [{
-    items: [
-      { id: 'dashboard', labelKey: 'nav.dashboard', icon: navIcons.dashboard },
-      { id: 'skinlib', labelKey: 'nav.skinlib', icon: navIcons.skinlib },
-      { id: 'closet', labelKey: 'nav.closet', icon: navIcons.closet },
-      { id: 'players', labelKey: 'nav.players', icon: navIcons.players },
-      { id: 'profile', labelKey: 'nav.profile', icon: navIcons.profile },
-      {
-        id: 'notifications', labelKey: 'nav.notifications', icon: navIcons.notifications,
-        badge: Number(user.value.unreadNotifications || 0),
-      },
-      { id: 'myreports', labelKey: 'nav.myReports', icon: navIcons.myreports },
-      // The apps page lists OIDC grants — the route only exists when the
-      // provider is mounted, so the entry must not outlive the capability.
-      ...(oidcEnabled.value ? [{ id: 'apps', labelKey: 'nav.apps', icon: navIcons.apps }] : []),
-      { id: 'help', labelKey: 'nav.help', icon: navIcons.help },
-      ...(unionEnabled.value ? [{ id: 'union', labelKey: 'nav.union', icon: navIcons.union }] : []),
-      ...(serverAccessEnabled.value ? [{ id: 'servers', labelKey: 'nav.servers', icon: navIcons.servers }] : []),
-      ...pluginItems,
-    ],
-  }]
-  if (isAdmin.value) groups.push({ items: [{ id: 'admin', labelKey: 'nav.adminPanel', icon: navIcons.admin }] })
-  return groups
+// 我的后台的八间屋子（模型在 roomNav.js）。插件页按清单里的权限过滤后排在「接入」后面。
+const rooms = computed(() => {
+  const perm = Number((user.value && user.value.permission) || 0)
+  return buildRooms({
+    user: user.value,
+    isAdmin: isAdmin.value,
+    oidc: oidcEnabled.value,
+    union: unionEnabled.value,
+    servers: serverAccessEnabled.value,
+    plugins: navPages('user')
+      .filter((p) => perm >= Number(p.perm || 0))
+      .map((p) => ({ path: p.path, label: pluginLabel(p.plugin, 'nav.' + p.id, p.nav.label) })),
+  })
 })
+const inRoom = computed(() => !!roomOf(view.value, extPath.value))
+// 以读和填为主的页面收窄；左边线和其它页一样，切换时不横移。
+const slimPage = computed(() => ['profile', 'apps', 'notifications', 'myreports', 'access', 'union', 'help'].includes(view.value))
 
+// 顶栏「我的后台」。没登录时先去登录页，地址换成干净的 /login：上一次带来的 ?next=
+// 不该把这一次点击带去别处，登录完走 finishAuth 的默认落点，也就是更衣间。
+// 不写 pendingView：注册卡用它判断「是不是有别的流程在等着接手」。
+function goMine() {
+  menuOpen.value = false
+  if (user.value) { view.value = 'dashboard'; return }
+  pendingView.value = ''
+  pendingExt.value = ''
+  if (location.pathname !== '/login' || location.search) history.pushState({ view: 'login' }, '', '/login')
+  view.value = 'login'
+}
 
 // Brand mark: the N plate (favicon.svg same artwork, brand colors) — the
 // topbar/auth-scene signature. Logo colors are brand assets: never retheme.
@@ -180,6 +163,7 @@ const brandSVG = '<svg viewBox="0 0 512 512" xmlns="http://www.w3.org/2000/svg">
 let syncingURL = false
 watch(view, (v) => {
   menuOpen.value = false
+  window.scrollTo?.(0, 0)
   let u = viewURLs[v]
   // The panel owns the segment below /admin (tab / plugin page). Entering the
   // panel surface must not clobber a deep link like /admin/users back to /admin
@@ -208,6 +192,10 @@ function onPopState() {
   } else {
     const v = legacyRoutes[location.pathname]
     if (v) view.value = v
+    // 「我的后台」会往历史里写 /login，前进后退要认得它。
+    else if (location.pathname === '/login' || location.pathname === '/register') {
+      view.value = user.value ? 'dashboard' : location.pathname.slice(1)
+    }
     else if (location.pathname === '/') view.value = user.value ? 'dashboard' : 'login'
   }
   syncingURL = false
@@ -288,6 +276,11 @@ function applyInitialRoute() {
     // the tab/plugin from the URL); logged out → login card, resume after auth.
     if (user.value) view.value = 'admin'
     else pendingView.value = 'admin'
+  }
+  // 旧链接 /user/dashboard#upload：上传已经搬到自己的一页
+  else if (location.pathname === '/user/dashboard' && location.hash === '#upload') {
+    if (user.value) view.value = 'upload'
+    else pendingView.value = 'upload'
   }
   else if (legacyRoutes[location.pathname]) {
     // launcher deep link: logged in → straight there; logged out → login card,
@@ -420,17 +413,17 @@ onMounted(() => {
     <a class="skip-link" href="#main-content">{{ t('common.skipToContent') }}</a>
     <!-- 顶栏：品牌区 + 语言 + 会话操作（sticky 玻璃带） -->
     <TopBar :view="view" :menu-open="menuOpen" :site-name="siteName"
-            :brand-svg="brandSVG" @toggle-menu="menuOpen = !menuOpen" @logout="doLogout" />
+            :brand-svg="brandSVG" @toggle-menu="menuOpen = !menuOpen" @logout="doLogout" @mine="goMine" />
 
     <!-- 手动维护提示：管理员照常使用全站，但别忘了关掉维护（M1.2） -->
     <div v-if="isAdmin && siteConf.maintenance && siteConf.maintenance.enabled" class="maint-notice" role="status">
-      <div class="maint-notice-inner" :class="{ wide: view === 'admin' }">
+      <div class="maint-notice-inner">
         <span>{{ t('admin.maintenanceNotice') }}<template v-if="siteConf.maintenance.block_protocols">{{ t('admin.maintenanceNoticeProtocols') }}</template></span>
         <a href="/admin/settings">{{ t('admin.maintenanceNoticeLink') }}</a>
       </div>
     </div>
 
-    <div id="main-content" class="container" :class="{ wide: view === 'admin' }" tabindex="-1">
+    <div id="main-content" class="container" tabindex="-1">
     <!-- AUTH VIEWS: 分栏场景式（左=远山+N 牌，右=表单）。独立 v-if：error 横幅
          不参与视图条件链 -->
     <template v-if="['login', 'register', 'forgot', 'reset', 'verify'].includes(view)">
@@ -527,17 +520,17 @@ onMounted(() => {
       </div>
     </template>
 
-    <!-- logged-in shell: sidebar + page (blessing 用户中心布局) -->
+    <!-- 登录后的外壳：标题导航 + 页面。皮肤库和帮助不属于后台，不带标题导航。 -->
     <template v-else-if="user">
       <div class="user-shell">
-        <UserSide v-if="view !== 'admin'" :view="view" :ext-path="extPath"
-                  :nav-groups="navGroups" :user="user"
-                  @open-ext="openExt" @logout="doLogout" />
-        <main class="user-main">
+        <RoomNav v-if="inRoom" :view="view" :ext-path="extPath" :rooms="rooms" @open-ext="openExt" />
+        <main class="user-main" :class="{ slim: slimPage }">
           <DashboardPage v-if="view === 'dashboard'" :read-me="readMe" />
           <SkinlibPage v-else-if="view === 'skinlib'" :user="user" @login="skinlibLogin" />
           <ClosetPage v-else-if="view === 'closet'" />
           <PlayersPage v-else-if="view === 'players'" />
+          <UploadPage v-else-if="view === 'upload'" />
+          <AccessPage v-else-if="view === 'access'" :oidc-enabled="oidcEnabled" />
           <ProfilePage v-else-if="view === 'profile'" :mail-enabled="mailEnabled" :read-me="readMe" />
           <NotificationsPage v-else-if="view === 'notifications'" @read="onInboxRead" />
           <MyReportsPage v-else-if="view === 'myreports'" />

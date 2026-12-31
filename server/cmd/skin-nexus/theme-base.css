@@ -70,6 +70,22 @@
   --shadow: inset 0 1px 0 rgba(233, 237, 241, .045);
   --shadow-lift: inset 0 1px 0 rgba(233, 237, 241, .06), 0 16px 32px -24px rgba(0, 0, 0, .55);
   --topbar-h: 56px;
+  --shell-w: 1440px;    /* 顶栏、标题导航与内容共用的最大宽度：三者不同宽，切页就会左右跳 */
+  /* ── 玻璃与场景（2026-12-31 V4） ──
+     全部从上面的键派生，主题包只盖契约键也能得到同色的玻璃与布景；四种天色在
+     theme-sky.css 里给更细的值。 */
+  --glass: color-mix(in srgb, var(--panel) 78%, transparent);
+  --glass-solid: color-mix(in srgb, var(--panel) 94%, transparent);
+  --glass-blur: blur(12px);
+  --rim: var(--border);       /* 玻璃描边 */
+  --rim-hi: rgba(233, 237, 241, .08); /* 玻璃上沿高光 */
+  --cast: 0 16px 32px -24px rgba(0, 0, 0, .55); /* 玻璃下方软影 */
+  --spot: var(--hover-wash);  /* 选中物脚下的一团光 */
+  --scene-top: var(--ink-3);  /* 布景：天顶 / 天边 / 地面 */
+  --scene-low: var(--ink-2);
+  --scene-ground: var(--mtn-near);
+  --scene-deco: none;         /* 布景上叠的一层：灯光、雨丝 */
+  --btn-sheen: none;          /* 主按钮上的玻璃高光 */
   /* ── 间距刻度（4px 基） ── */
   --sp-1: 4px;
   --sp-2: 8px;

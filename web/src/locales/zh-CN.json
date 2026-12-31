@@ -259,31 +259,36 @@
     "delete": "删除",
     "dataLoadFailed": "数据加载失败：{message}",
     "footerLinks": "页面底部链接",
-    "breadcrumb": "面包屑导航",
-    "capeFlat": "披风是展开图，穿到角色后的样子请到角色管理查看。"
+    "capeFlat": "这是披风朝外那一面的图案，穿上的样子去更衣间看。",
+    "language": "语言",
+    "required": "请先填写这一项"
   },
   "nav": {
-    "home": "首页",
     "menu": "菜单",
-    "userCenter": "用户中心",
-    "manageGroup": "管理",
-    "dashboard": "仪表盘",
+    "dashboard": "更衣间",
     "skinlib": "皮肤库",
     "closet": "衣柜",
-    "players": "角色管理",
+    "players": "角色",
     "profile": "个人资料",
     "notifications": "站内通知",
     "myReports": "我的举报",
-    "adminPanel": "管理面板",
     "apps": "授权管理",
     "union": "联盟绑定",
     "servers": "服务器接入",
-    "backToDashboard": "返回个人页",
-    "help": "帮助中心"
+    "backToDashboard": "回到更衣间",
+    "help": "帮助",
+    "mine": "我的后台",
+    "upload": "上传",
+    "account": "账号",
+    "messages": "消息",
+    "access": "接入",
+    "accessHome": "启动器",
+    "admin": "管理",
+    "rooms": "我的后台导航",
+    "unread": "{n} 条未读"
   },
   "skinlib": {
     "title": "皮肤库",
-    "subtitle": "浏览社区上传的皮肤与披风，点 ♥ 收进衣柜",
     "tabSkin": "皮肤",
     "tabCape": "披风",
     "tabSteve": "Steve",
@@ -307,7 +312,8 @@
     "uploadCta": "上传我的材质",
     "closetBadge": "在柜",
     "likedTip": "已在衣柜，点击移出",
-    "unlikeConfirm": "把「{name}」移出衣柜？材质还在皮肤库里，随时能再收回来。"
+    "unlikeConfirm": "把「{name}」移出衣柜？材质还在皮肤库里，随时能再收回来。",
+    "sort": "排序"
   },
   "site": {
     "name": "SkinNexus",
@@ -468,22 +474,25 @@
     "texNoMatch": "没有匹配的材质"
   },
   "closet": {
-    "title": "衣柜（{count}）",
+    "title": "整理衣柜（{count}）",
     "tabAll": "全部",
-    "searchPlaceholder": "即输即搜：备注名 / 材质名 / 指纹…",
-    "colName": "备注名",
+    "searchPlaceholder": "搜索备注名、材质名",
     "setAvatar": "设为头像",
     "rename": "改备注名",
     "remove": "移出",
     "renamePrompt": "输入新备注名",
     "removeConfirm": "把「{name}」移出衣柜？",
     "avatarSet": "头像已更新",
-    "orphanNoAvatar": "这条收藏对应的材质已经删掉了，所以没法设为头像",
+    "orphanNoAvatar": "这件的材质已经删掉了，没法设为头像",
     "empty": "衣柜里还没有可穿的材质",
     "emptyFiltered": "没有匹配的条目",
     "emptyHint": "上传材质会自动收进衣柜；也可以在皮肤库点 ♥ 把喜欢的作品收进来。",
     "goUpload": "去上传材质",
-    "goSkinlib": "去皮肤库收藏"
+    "goSkinlib": "去皮肤库收藏",
+    "wearTo": "点一件，穿给",
+    "wearOnly": "点一件就穿到 {role} 身上",
+    "more": "「{name}」的更多操作",
+    "orphan": "材质已删除"
   },
   "wear": {
     "title": "穿到角色",
@@ -495,7 +504,9 @@
     "pick": "穿上",
     "noPlayers": "你还没有角色。角色名就是你进服时的游戏名，皮肤只对这个名字生效。",
     "goPlayers": "去角色管理建一个",
-    "done": "已把「{texture}」穿到 {player}"
+    "done": "已把「{texture}」穿到 {player}",
+    "keptNotWorn": "已收进衣柜，但没穿上：{reason}",
+    "skinHintPlain": "把这件皮肤穿到哪个角色？"
   },
   "picker": {
     "titleSkin": "从衣柜选皮肤",
@@ -513,7 +524,7 @@
     "renameUnavailable": "这一条不是衣柜条目，改不了名"
   },
   "players": {
-    "title": "角色管理（{count}）",
+    "title": "角色（{count}）",
     "hint": "角色名就是你在游戏里显示的名字：用它登录皮肤站，进服后就是这个角色的外观。改名不影响 UUID。",
     "rename": "改角色名",
     "renamePrompt": "「{name}」的新角色名（UUID 不变）：",
@@ -526,7 +537,9 @@
     "empty": "还没有角色，先创建一个吧",
     "nameRule": "3–16 位，字母、数字或下划线（本站规则可由管理员调整）",
     "pickSkin": "从衣柜选皮肤",
-    "pickCape": "从衣柜选披风"
+    "pickCape": "从衣柜选披风",
+    "wear": "去更衣间换装",
+    "noSkin": "没穿皮肤"
   },
   "profile": {
     "title": "个人资料",
@@ -1117,7 +1130,7 @@
     "colCreated": "创建",
     "navDashboard": "仪表盘",
     "navUsers": "用户管理",
-    "navPlayers": "角色管理",
+    "navPlayers": "全站角色",
     "navInvitation": "邀请码",
     "navSettings": "站点设置",
     "maintenanceNotice": "维护模式已开启，普通访客当前只能看到维护页",
@@ -1432,7 +1445,7 @@
     "colType": "类型",
     "state": "状态",
     "navTextures": "材质库",
-    "navCloset": "衣柜管理",
+    "navCloset": "用户衣柜",
     "closetManage": "玩家衣柜",
     "closetUidPh": "用户 UID",
     "closetSearchPh": "搜索别名 / 材质名 / 哈希",
@@ -1644,7 +1657,10 @@
     "themeTrustInvalid": "校验失败",
     "colPasskeys": "通行密钥",
     "resetPasskeys": "重置通行密钥",
-    "resetPasskeysConfirm": "确定重置 {name}（uid {id}）的全部通行密钥？重置后其已登记的通行密钥将全部失效，需要重新登记。"
+    "resetPasskeysConfirm": "确定重置 {name}（uid {id}）的全部通行密钥？重置后其已登记的通行密钥将全部失效，需要重新登记。",
+    "reportsResolveConfirm": "把「{name}」的举报标记为已处理？材质会继续公开。",
+    "reportsDismissPrompt": "为什么忽略对「{name}」的举报？理由会记进审计日志。",
+    "reportsLiftConfirm": "解除「{name}」的再公开限制？上传者可以重新公开它。"
   },
   "audit": {
     "action": {
@@ -2045,5 +2061,54 @@
       "label": "通行密钥（Passkey）",
       "desc": "允许玩家在个人资料里登记通行密钥并免密登录，使用通行密钥登录时会跳过两步验证。默认关闭；启用要求站点地址为 https（本机调试可用 http://localhost），且站点地址不能是 IP；通行密钥绑定站点地址（site_url），换域名后已登记的通行密钥会失效，需要重新登记。"
     }
+  },
+  "sky": {
+    "label": "天色",
+    "auto": "自动",
+    "day": "晴日",
+    "dusk": "傍晚",
+    "rain": "雨天",
+    "night": "晴夜"
+  },
+  "room": {
+    "stage": "当前穿搭",
+    "stageLabel": "{role} 现在的样子",
+    "noSkin": "这个角色还没穿皮肤，在衣柜里点一件",
+    "noRole": "先建一个角色，名字要和游戏名一致",
+    "makeRole": "创建角色",
+    "roles": "选择角色",
+    "ward": "衣柜",
+    "takeOffSkin": "脱下皮肤",
+    "takeOffCape": "摘下披风",
+    "hint": "点一件就穿上，会马上保存",
+    "saving": "正在保存…",
+    "on": "正穿着",
+    "wore": "{role} 换上了「{name}」",
+    "skinOff": "{role} 脱下了皮肤",
+    "capeOff": "{role} 摘下了披风",
+    "undo": "换回来",
+    "wearFailed": "没换上，已恢复原来的穿搭：{reason}",
+    "emptyHint": "上传一张，或者去皮肤库收藏几件，都会出现在这里。",
+    "tidy": "整理衣柜",
+    "todoTitle": "待办",
+    "todoNone": "都弄好了，没有要处理的事。",
+    "todoRole": "创建第一个角色",
+    "todoMail": "验证邮箱",
+    "todoTotp": "开启两步验证",
+    "todoInbox": "查看 {n} 条未读消息"
+  },
+  "upload": {
+    "arms": "试穿时的手臂粗细",
+    "armWide": "粗手臂",
+    "armSlim": "细手臂",
+    "goWear": "去更衣间穿上"
+  },
+  "access": {
+    "deviceTitle": "启动器给了一串代码？",
+    "deviceBody": "有些启动器会显示一串设备代码，让你到网页上确认登录。",
+    "deviceGo": "输入设备代码",
+    "stuckTitle": "进服后看不到皮肤？",
+    "stuckBody": "先看启动器有没有用这里的地址登录，再看角色名是否和游戏名一致。",
+    "stuckGo": "打开帮助"
   }
 }

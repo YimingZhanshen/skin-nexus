@@ -113,7 +113,7 @@ graph TB
 镜像构建分为三个阶段：
 
 1. **前端构建**
-   使用 Node 22 Alpine 镜像，安装前端依赖，并将 `web/package.json`、`web/package-lock.json`、`web/` 以及 `server/cmd/skin-nexus/theme-base.css` 复制到构建上下文，最后执行前端构建。
+   使用 Node 22 Alpine 镜像，安装前端依赖，并将 `web/package.json`、`web/package-lock.json`、`web/` 以及 `server/cmd/skin-nexus/` 下前后端共用的 `theme-base.css`、`theme-sky.css`、`shell.css`、`sky-boot.js` 复制到构建上下文，最后执行前端构建。
 
 2. **服务端构建**
    使用 Go 1.27 Alpine 镜像，设置 Go 模块代理，下载模块，复制 `server/` 源码，使用 `CGO_ENABLED=0` 编译 `cmd/skin-nexus`，并通过 `-ldflags` 注入版本、提交、构建时间和分支信息。

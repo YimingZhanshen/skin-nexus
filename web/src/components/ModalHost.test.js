@@ -185,3 +185,31 @@ test('native prompt handoff closes before reopening and ignores duplicate close 
     app.unmount()
   }
 })
+
+test('a required prompt refuses an empty answer and keeps what is typed afterwards', async () => {
+  const app = renderer.createApp(ModalHost)
+  app.use(createI18n({ legacy: false, locale: 'en', messages: { en }, warnHtmlMessage: false }))
+  const container = hostNode('root')
+  app.mount(container)
+  try {
+    let settled = false
+    const answer = promptDialog('Why?', '', { required: true }).then((value) => { settled = true; return value })
+    await settle()
+    const field = () => find(container, (node) => node.type === 'input')
+    button(container, en.common.confirm).props.onClick()
+    await settle()
+    assert.equal(settled, false)
+    assert.equal(field().props['aria-invalid'], 'true')
+
+    // The error line disappearing re-renders the field; the draft must survive it.
+    field().value = 'd'
+    field().props.onInput({ target: field() })
+    await settle()
+    assert.equal(field().value, 'd')
+    assert.equal(field().props['aria-invalid'], undefined)
+    button(container, en.common.confirm).props.onClick()
+    assert.equal(await answer, 'd')
+  } finally {
+    app.unmount()
+  }
+})

@@ -287,7 +287,8 @@ v2 的 UI 采用**固定插槽 + iframe/schema 页面**，不允许第三方直�
 固定 slot ID（全部已接线）：`app.topbar.after`、`auth.login.after`、`auth.register.after`、
 `dashboard.cards`、`texture.upload.after`、`skinlib.list.toolbar`、`skinlib.detail.sidebar`、
 `profile.card.footer`、`player.card.footer`、`footer.before`。
-导航入口请用 page + `nav`，不再提供 `app.nav.*` slot。
+`dashboard.cards` 在更衣间（`/user/dashboard`）最下面；`texture.upload.after` 在上传页（`/user/upload`）。
+导航入口请用 page + `nav`，不再提供 `app.nav.*` slot；用户页的入口排在后台标签「接入」之后。
 
 ### 8.1 宿主表单字段（`ui.forms`）
 

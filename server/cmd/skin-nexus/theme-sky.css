@@ -1,0 +1,197 @@
+/* ============================================================
+   SkinNexus · Copyright (C) 2026 SkinNexus contributors · AGPL-3.0
+   theme-sky.css — 四种天色（2026-12-31 V4）
+   叠在 theme-base.css 之上：晴日湖蓝 / 傍晚陶土 / 雨天灰蓝 / 晴夜灯笼琥珀。
+   · 只在 <html data-sky="…"> 时生效，由 sky-boot.js 在首帧前写上。装了主题包，或者
+     自定义 CSS 改了 --bg 的站点不写这个属性：主题包是照着 theme-base 的暗色派生值
+     调的，套上浅色天色会把它没覆盖的键翻成另一种明暗。
+   · 选择器用 :root:where([data-sky])，特异性与 :root 相同。主题包与自定义 CSS 注入在
+     后面，平实的 :root { --accent: … } 照样盖得住。
+   · 主按钮底色（--accent）与文字强调色（--jade）是两个键：晴夜的灯笼琥珀做底要深，
+     做字要亮。拿 --accent 当字色会在晴夜掉到 2:1。
+   ============================================================ */
+:root:where([data-sky]) {
+  --r-s: 12px;
+  --r-m: 16px;
+  --r-l: 24px;
+  --topbar-h: 80px;
+  --glass-blur: blur(16px) saturate(1.6);
+  --font-sans: "Noto Sans SC", "Source Han Sans SC", "PingFang SC", "HarmonyOS Sans SC",
+               "Microsoft YaHei UI", "Microsoft YaHei", "Segoe UI", sans-serif;
+  --btn-sheen: radial-gradient(84% 62% at 42% -14%, rgba(255, 255, 255, .28), rgba(255, 255, 255, .06) 62%, transparent),
+               radial-gradient(72% 46% at 58% 116%, color-mix(in srgb, var(--lit) 55%, transparent), transparent);
+}
+:root:where([data-sky="day"]) {
+  color-scheme: light;
+  --bg: #ffffff;
+  --panel: #ffffff;
+  --border: #e4dfea;
+  --text: #1c0f2e;
+  --muted: #655775;
+  --accent: #0f6675;
+  --danger: #b3261e;
+  --ink-3: #f4f0f8;
+  --line-strong: #8d7f9e;
+  --moon-2: #4a3d5c;
+  --cinnabar-hi: #0b5462;
+  --on-cinnabar: #ffffff;
+  --jade: #0d6170;
+  --jade-hi: #0a4d59;
+  --gold: #85560f;
+  --danger-hi: #97201a;
+  --danger-ink: #a8231b;
+  --on-danger: #ffffff;
+  --ok: #1f6f43;
+  --lit: #6cc3cf;
+  --hover-wash: rgba(28, 15, 46, .045);
+  --accent-wash: rgba(15, 102, 117, .1);
+  --sel: rgba(15, 102, 117, .22);
+  --fog: rgba(255, 255, 255, .55);
+  --glow-cinnabar: rgba(13, 8, 48, .45);
+  --glow-danger: rgba(13, 8, 48, .45);
+  --ring-cinnabar: rgba(15, 102, 117, .2);
+  --mtn-far: #9cc3cf; --mtn-mid: #7fae9f; --mtn-near: #6a9a78;
+  --glass: rgba(255, 255, 255, .72);
+  --glass-solid: rgba(255, 255, 255, .92);
+  --rim: rgba(28, 15, 46, .1);
+  --rim-hi: rgba(255, 255, 255, .95);
+  --cast: 0 20px 40px -28px rgba(13, 8, 48, .45), 0 4px 8px -6px rgba(13, 8, 48, .2);
+  --shadow: 0 12px 32px -28px rgba(13, 8, 48, .45);
+  --shadow-lift: 0 20px 36px -24px rgba(13, 8, 48, .45);
+  --spot: rgba(15, 102, 117, .16);
+  --scene-top: #8fc6e4;
+  --scene-low: #e8f4f6;
+  --scene-ground: #a9c99a;
+  --scene-deco: radial-gradient(28% 36% at 82% 12%, rgba(255, 255, 255, .85), transparent);
+}
+:root:where([data-sky="dusk"]) {
+  color-scheme: light;
+  --bg: #fff8ee;
+  --panel: #fffdf9;
+  --border: #ecd4b8;
+  --text: #2a1420;
+  --muted: #715444;
+  --accent: #964717;
+  --danger: #a3222f;
+  --ink-3: #fbe9d2;
+  --line-strong: #a08069;
+  --moon-2: #5b4034;
+  --cinnabar-hi: #7f3a10;
+  --on-cinnabar: #ffffff;
+  --jade: #8a3f11;
+  --jade-hi: #6c300b;
+  --gold: #7d5308;
+  --danger-hi: #871b26;
+  --danger-ink: #96202c;
+  --on-danger: #ffffff;
+  --ok: #35652f;
+  --lit: #f3ae66;
+  --hover-wash: rgba(42, 20, 32, .045);
+  --accent-wash: rgba(150, 71, 23, .1);
+  --sel: rgba(150, 71, 23, .22);
+  --fog: rgba(255, 240, 220, .5);
+  --glow-cinnabar: rgba(58, 26, 48, .45);
+  --glow-danger: rgba(58, 26, 48, .45);
+  --ring-cinnabar: rgba(150, 71, 23, .2);
+  --mtn-far: #d99a86; --mtn-mid: #b8766f; --mtn-near: #8f5a58;
+  --glass: rgba(255, 246, 233, .76);
+  --glass-solid: rgba(255, 248, 239, .94);
+  --rim: rgba(42, 20, 32, .11);
+  --rim-hi: rgba(255, 255, 255, .9);
+  --cast: 0 20px 40px -28px rgba(58, 26, 48, .5), 0 4px 8px -6px rgba(58, 26, 48, .22);
+  --shadow: 0 12px 32px -28px rgba(58, 26, 48, .45);
+  --shadow-lift: 0 20px 36px -24px rgba(58, 26, 48, .45);
+  --spot: rgba(243, 174, 102, .34);
+  --scene-top: #f0b483;
+  --scene-low: #fde9cf;
+  --scene-ground: #c98f6c;
+  --scene-deco: radial-gradient(34% 40% at 78% 58%, rgba(255, 236, 190, .9), transparent);
+}
+:root:where([data-sky="rain"]) {
+  color-scheme: light;
+  --bg: #f6f8fa;
+  --panel: #ffffff;
+  --border: #d3dae3;
+  --text: #17212f;
+  --muted: #536071;
+  --accent: #2f5f7a;
+  --danger: #a8281f;
+  --ink-3: #e7ebf0;
+  --line-strong: #7d899b;
+  --moon-2: #414d5f;
+  --cinnabar-hi: #264e65;
+  --on-cinnabar: #ffffff;
+  --jade: #2a5670;
+  --jade-hi: #1f4358;
+  --gold: #75520f;
+  --danger-hi: #8c2019;
+  --danger-ink: #9a241c;
+  --on-danger: #ffffff;
+  --ok: #2a6547;
+  --lit: #9ccbe0;
+  --hover-wash: rgba(23, 33, 47, .05);
+  --accent-wash: rgba(47, 95, 122, .11);
+  --sel: rgba(47, 95, 122, .22);
+  --fog: rgba(240, 244, 248, .6);
+  --glow-cinnabar: rgba(26, 32, 56, .45);
+  --glow-danger: rgba(26, 32, 56, .45);
+  --ring-cinnabar: rgba(47, 95, 122, .2);
+  --mtn-far: #a3b1c0; --mtn-mid: #8496a8; --mtn-near: #6a7f8e;
+  --glass: rgba(244, 247, 250, .78);
+  --glass-solid: rgba(246, 248, 251, .94);
+  --rim: rgba(23, 33, 47, .12);
+  --rim-hi: rgba(255, 255, 255, .92);
+  --cast: 0 20px 40px -28px rgba(26, 32, 56, .5), 0 4px 8px -6px rgba(26, 32, 56, .2);
+  --shadow: 0 12px 32px -28px rgba(26, 32, 56, .45);
+  --shadow-lift: 0 20px 36px -24px rgba(26, 32, 56, .45);
+  --spot: rgba(47, 95, 122, .18);
+  --scene-top: #9fb0c1;
+  --scene-low: #dde4ea;
+  --scene-ground: #8fa0a4;
+  --scene-deco: repeating-linear-gradient(104deg, rgba(255, 255, 255, .28) 0 1px, transparent 1px 22px);
+}
+:root:where([data-sky="night"]) {
+  color-scheme: dark;
+  --bg: #120a1c;
+  --panel: #1a102b;
+  --border: rgba(255, 255, 255, .14);
+  --text: #f5eefb;
+  --muted: #b3a4c7;
+  --accent: #74481d;
+  --danger: #d9564c;
+  --ink-3: #241739;
+  --line-strong: #8d7fa6;
+  --moon-2: #cbbddd;
+  --cinnabar-hi: #875524;
+  --on-cinnabar: #fff3df;
+  --jade: #f1c48b;
+  --jade-hi: #ffd9a8;
+  --gold: #e6b873;
+  --danger-hi: #e5655c;
+  --danger-ink: #ffb4ab;
+  --on-danger: #120a1c;
+  --ok: #86d2a0;
+  --lit: #f3ab4e;
+  --hover-wash: rgba(255, 255, 255, .06);
+  --accent-wash: rgba(241, 196, 139, .14);
+  --sel: rgba(243, 171, 78, .32);
+  --fog: rgba(255, 196, 120, .07);
+  --glow-cinnabar: rgba(0, 0, 0, .55);
+  --glow-danger: rgba(0, 0, 0, .55);
+  --ring-cinnabar: rgba(241, 196, 139, .24);
+  --mtn-far: #33234f; --mtn-mid: #281a40; --mtn-near: #1d1230;
+  --glass: rgba(26, 15, 43, .74);
+  --glass-solid: rgba(28, 17, 48, .94);
+  --rim: rgba(255, 255, 255, .16);
+  --rim-hi: rgba(255, 255, 255, .34);
+  --cast: 0 20px 44px -26px rgba(0, 0, 0, .7);
+  --shadow: inset 0 1px 0 rgba(255, 255, 255, .06);
+  --shadow-lift: inset 0 1px 0 rgba(255, 255, 255, .08), 0 20px 36px -24px rgba(0, 0, 0, .7);
+  --spot: rgba(255, 180, 90, .3);
+  --scene-top: #170c2a;
+  --scene-low: #3a2558;
+  --scene-ground: #24173a;
+  --scene-deco: radial-gradient(26% 34% at 76% 74%, rgba(255, 170, 80, .42), transparent),
+                radial-gradient(1px 1px at 12% 18%, #ffffff, transparent), radial-gradient(1px 1px at 34% 9%, #ffffff, transparent),
+                radial-gradient(1px 1px at 58% 22%, #ffffff, transparent), radial-gradient(1px 1px at 88% 13%, #ffffff, transparent);
+}

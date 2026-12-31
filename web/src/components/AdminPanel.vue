@@ -223,7 +223,7 @@ onMounted(loadFlags)
 
 <style scoped>
 .admin-shell { display: flex; gap: 24px; align-items: flex-start; }
-.admin-side { position: sticky; top: calc(56px + 16px); min-width: 210px; }
+.admin-side { position: sticky; top: calc(var(--topbar-h) + 16px); min-width: 210px; }
 /* Same hierarchy as the user sidebar's .nav-title, so the theme docks align. */
 .admin-side h2 {
   margin: 0 0 8px; padding-left: 12px;

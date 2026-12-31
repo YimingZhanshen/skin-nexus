@@ -5,6 +5,7 @@
 // Logo colours are brand assets and are never rethemed here.
 import { useI18n } from 'vue-i18n'
 import PluginSlot from '../plugin/PluginSlot.vue'
+import SkyPicker from './SkyPicker.vue'
 
 defineProps({
   siteFooter: { type: Object, required: true },
@@ -16,6 +17,7 @@ const { t } = useI18n()
   <PluginSlot slot="footer.before" />
   <!-- SkinNexus · Copyright (C) 2026 SkinNexus contributors · AGPL-3.0 -->
   <footer class="site-footer">
+    <SkyPicker />
     <nav v-if="siteFooter.links.length" class="site-footer-links" :aria-label="t('common.footerLinks')">
       <a v-for="(l, i) in siteFooter.links" :key="i" :href="l.url" target="_blank" rel="noopener noreferrer">{{ l.label }}</a>
     </nav>

@@ -401,7 +401,8 @@ flowchart TD
 - **请求体**
   ```json
   {
-    "action": "resolve|dismiss|hide"
+    "action": "resolve|dismiss|hide",
+    "reason": "可选，最长 500 字，写入审计日志"
   }
   ```
 - **行为**

@@ -68,6 +68,7 @@ const vite = await createServer({
       if (source === './errors.js' || source === '../errors.js') return '\0app-errors'
       if (source === './pluginUI.js' || source === '../pluginUI.js') return '\0app-plugin-ui'
       if (source === './i18n.js') return '\0app-i18n'
+      if (source === './roomNav.js') return fileURLToPath(new URL('./src/roomNav.js', pathToFileURL(root)))
       if (source === './routes.js') return fileURLToPath(new URL('./src/routes.js', pathToFileURL(root)))
       if (source === './session.js' || source === '../session.js') return fileURLToPath(new URL('./src/session.js', pathToFileURL(root)))
       if (source === '../adminApi.js') return fileURLToPath(new URL('./src/adminApi.js', pathToFileURL(root)))
@@ -101,7 +102,7 @@ const vite = await createServer({
 })
 const { default: AdminPanel } = await vite.ssrLoadModule('/src/components/AdminPanel.test-compiled.js')
 globalThis.__appRealAdminPanel = AdminPanel
-const pageNames = ['AdminPanel', 'DevicePage', 'AuthorizedAppsPage', 'NotificationsPage', 'MyReportsPage', 'UnionBindPage', 'ServersPage', 'SetupPage', 'DashboardPage', 'ClosetPage', 'SkinlibPage', 'PlayersPage', 'ProfilePage', 'HelpPage', 'PluginPage']
+const pageNames = ['AdminPanel', 'DevicePage', 'AuthorizedAppsPage', 'NotificationsPage', 'MyReportsPage', 'UnionBindPage', 'ServersPage', 'SetupPage', 'DashboardPage', 'ClosetPage', 'SkinlibPage', 'PlayersPage', 'UploadPage', 'AccessPage', 'ProfilePage', 'HelpPage', 'PluginPage']
 const ServerPageStub = {
   setup() {
     const lifecycle = globalThis.__appServerLifecycle = { disposed: false, actions: 0 }

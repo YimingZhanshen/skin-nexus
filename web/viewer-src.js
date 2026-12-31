@@ -3,7 +3,8 @@
 //
 // Progressive enhancement contract: the page ships a complete static
 // <img> preview that crawlers and no-JS visitors read; this module upgrades
-// it into an auto-rotating skinview3d canvas and wires the like toggle.
+// it into a skinview3d stage (pose, outer layer, spin, cape try-on) and wires
+// the like toggle.
 // Nothing here is required to understand the page — SEO content lives in
 // the server-rendered HTML, not in this file.
 //
@@ -18,33 +19,93 @@
 const STR = (window.__SKIN_I18N__ && window.__SKIN_I18N__.strings) || {}
 const msg = (key) => STR[key] || ''
 
+const still = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches
+
+function webglOK() {
+  try {
+    const gl = document.createElement('canvas').getContext('webgl2')
+    if (!gl) return false
+    gl.getExtension('WEBGL_lose_context')?.loseContext() // the probe holds a slot too
+    return true
+  } catch { return false }
+}
+
 async function upgradeViewer() {
   const wrap = document.getElementById('tex-viewer')
   const canvas = wrap && wrap.querySelector('canvas[data-skinview3d]')
-  if (!wrap || !canvas) return
-
-  // WebGL probe: without it skinview3d throws — keep the static preview.
-  try {
-    if (!canvas.getContext('webgl2') && !canvas.getContext('webgl')) return
-  } catch { return }
+  if (!wrap || !canvas || !webglOK()) return // the static preview stays
 
   try {
-    const skinview3d = await import('skinview3d')
-    const viewer = new skinview3d.SkinViewer({
-      canvas,
-      width: Math.min(320, wrap.clientWidth || 320),
-      height: 420,
-      zoom: 0.9,
-      autoRotate: true,
+    const lib = await import('skinview3d')
+    const viewer = new lib.SkinViewer({
+      canvas, width: wrap.clientWidth || 320, height: wrap.clientHeight || 420, zoom: 0.78,
     })
+    viewer.controls.enableZoom = false // the wheel belongs to the page
+    viewer.autoRotate = !still()
+    if (!still()) viewer.animation = new lib.IdleAnimation()
     const model = canvas.dataset.model === 'slim' ? 'slim' : 'default'
+
+    // Stop drawing while nobody can see it: scrolled away, tab hidden, or the
+    // GPU took the context back.
+    let onScreen = true
+    let lost = false
+    const pace = () => { viewer.renderPaused = !onScreen || document.hidden || lost }
+    new IntersectionObserver((list) => { onScreen = list[list.length - 1].isIntersecting; pace() }).observe(wrap)
+    document.addEventListener('visibilitychange', pace)
+    new ResizeObserver(() => { if (wrap.clientWidth && wrap.clientHeight) viewer.setSize(wrap.clientWidth, wrap.clientHeight) }).observe(wrap)
+    canvas.addEventListener('webglcontextlost', () => { lost = true; wrap.classList.remove('ready'); pace() })
+    canvas.addEventListener('webglcontextrestored', () => { lost = false; wrap.classList.add('ready'); pace() })
+
     await viewer.loadSkin(canvas.dataset.texture, { model })
     // Only hide the static preview once the first frame is actually up —
     // a failed load leaves the <img> in place instead of a blank box.
     wrap.classList.add('ready')
+    wireStage(viewer, lib)
   } catch {
     /* keep static preview */
   }
+}
+
+function wireStage(viewer, lib) {
+  const press = (btn, on) => btn.setAttribute('aria-pressed', on ? 'true' : 'false')
+  const poses = [...document.querySelectorAll('[data-pose]')]
+  for (const btn of poses) {
+    btn.addEventListener('click', () => {
+      const Move = { idle: lib.IdleAnimation, walk: lib.WalkingAnimation, run: lib.RunningAnimation }[btn.dataset.pose]
+      viewer.animation = new Move() // asked for by hand, so it moves even under reduced motion
+      poses.forEach((b) => press(b, b === btn))
+    })
+  }
+  const sw = {
+    outer: (on) => viewer.playerObject.skin.setOuterLayerVisible(on),
+    spin: (on) => { viewer.autoRotate = on },
+  }
+  for (const btn of document.querySelectorAll('[data-switch]')) {
+    if (btn.dataset.switch === 'spin') press(btn, viewer.autoRotate)
+    btn.addEventListener('click', () => {
+      const on = btn.getAttribute('aria-pressed') !== 'true'
+      press(btn, on)
+      sw[btn.dataset.switch](on)
+    })
+  }
+  wireCapes(viewer)
+}
+
+// Capes come from the public library, the same list anyone can browse. The
+// picker disappears when there is nothing in it to try on.
+async function wireCapes(viewer) {
+  const sel = document.querySelector('[data-capes]')
+  if (!sel) return
+  try {
+    const res = await fetch('/api/v1/skinlib?filter=cape&sort=likes')
+    const items = res.ok ? (await res.json()).items || [] : []
+    for (const it of items) sel.append(new Option(it.name || '#' + it.tid, it.textureURL))
+  } catch { /* handled by the empty check */ }
+  if (sel.options.length < 2) { sel.parentElement.hidden = true; sel.parentElement.style.display = 'none'; return }
+  sel.addEventListener('change', async () => {
+    if (!sel.value) { viewer.loadCape(null); return }
+    try { await viewer.loadCape(sel.value) } catch { viewer.loadCape(null); sel.value = '' }
+  })
 }
 
 function wireLikeButton() {
@@ -61,7 +122,7 @@ function wireLikeButton() {
       if (!el) {
         el = document.createElement('span')
         el.id = 'like-tip'
-        el.style.cssText = 'color:#d9564c;font-size:13px;margin-left:8px'
+        el.setAttribute('role', 'alert')
         btn.parentElement.appendChild(el)
       }
       el.textContent = msg

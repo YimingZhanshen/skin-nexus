@@ -125,7 +125,7 @@ Mermaid 代码块必须在浏览器中渲染成 SVG；Pagefind 中文查询必�
 `docs/.vitepress/config.mts` 仍保持 `withMermaid(defineConfig(...), { mermaid: {} })` 形状；
 其中源码链接适配只把 `docs/` 外且本地存在的仓库文件引用改为 GitHub 链接，
 不会关闭 VitePress 死链检查。仓库侧还需通过 `check-docs.mjs`、`check-theme-contract.mjs`、
-`check-modal-chrome.mjs`、`check-a11y.mjs` 与 `check-locales.mjs`。
+`check-modal-chrome.mjs`、`check-a11y.mjs`、`check-sky-contrast.mjs` 与 `check-locales.mjs`。
 
 ## 四、Docker 构建与镜像
 
@@ -158,7 +158,7 @@ docker build -t skin-nexus:latest .   # 本地源码构建（离线/内网场景
 | integration-portable | 两者 | PostgreSQL 16 与 SQLite 文件库，同一条命令；抓方言与序列差异 |
 | web | 两者 | `npm ci` + `npm test`（`web/src` 下现有 node:test 用例）+ `check-locales.mjs` + `npm run build` + `npm audit --audit-level=high`（low 及以上另写 step summary，不阻断） |
 | codesql | 两者 | CodeQL（go + javascript-typescript），告警进 security tab 作审查队列，非发布门禁 |
-| docs | 两者 | Node 22 + npm 缓存（`docs/package-lock.json`，超时 10 分钟）：`npm ci` + `npm audit --audit-level=low` + `npm run docs:build`，并断言 `llms.txt`、`llms-full.txt`、`sitemap.xml` 非空且 `pagefind/` 目录存在；`check-docs.mjs`：死链 / 表格 / 快照 dating / env 双向真源；`check-theme-contract.mjs`：`theme-spec.md` §3 契约默认值与 `theme-base.css` 逐键比对 + 主题包对宿主令牌的悬空引用（包在姊妹仓，本 checkout 里没有时明确打印跳过而不算通过）；`check-modal-chrome.mjs` + `check-a11y.mjs` + `node --test scripts/diag-model.test.mjs` |
+| docs | 两者 | Node 22 + npm 缓存（`docs/package-lock.json`，超时 10 分钟）：`npm ci` + `npm audit --audit-level=low` + `npm run docs:build`，并断言 `llms.txt`、`llms-full.txt`、`sitemap.xml` 非空且 `pagefind/` 目录存在；`check-docs.mjs`：死链 / 表格 / 快照 dating / env 双向真源；`check-theme-contract.mjs`：`theme-spec.md` §3 契约默认值与 `theme-base.css` 逐键比对 + 主题包对宿主令牌的悬空引用（包在姊妹仓，本 checkout 里没有时明确打印跳过而不算通过）；`check-modal-chrome.mjs` + `check-a11y.mjs` + `check-sky-contrast.mjs`（四种天色的文字对比度 ≥ 4.5:1）+ `node --test scripts/diag-model.test.mjs` |
 | zizmor | 两者 | workflow 自身卫生（模板注入、未固定第三方 action），`continue-on-error`，非阻断 |
 | docker-build | **仅 PR** | `docker build --pull`，不登录 registry、不推送、不打远程 Git tag、不写 registry 缓存；仅构建本地 `skin-nexus:pr` 镜像证明多阶段 Dockerfile 仍可构建 |
 | docker | **仅 push** | 多阶段镜像推 GHCR：`ghcr.io/yimingzhanshen/skin-nexus:latest` 与 `:sha-<commit>`（registry + GHA 缓存） |

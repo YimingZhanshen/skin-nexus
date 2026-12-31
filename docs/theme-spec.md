@@ -126,10 +126,13 @@ CSS **之后**（同特异性后定义者胜）——所以平实的 `:root { --
   `.card`、`.badge`、`.muted`、`.error`、`.success`、
   `.container`、`.container.wide`、`.row`、`.crumb`、
   `.site-footer`、`.site-footer-links`、`.site-footer-text`、`.site-footer-credit`
-- 组件类（注意下方特异性说明）：`.nav-item`、`.nav-title`、`.nav-group`、`.user-shell`、`.user-side`、
+- 组件类（注意下方特异性说明）：`.nav-item`、`.nav-title`、`.nav-group`、`.user-shell`、`.rooms`、`.room-tab`、`.rooms-ink`、`.topnav`、`.seg`、
   `.user-main`、`.admin-nav`、`.tab`、`.md`（公告 Markdown，内含 `:deep(a)` / `:deep(code)` 风格）、
   `.ali`、`.avatar-box`、`.avatar-empty`、`.danger-text`、`.cell-input`、`.uploader`、`.stat-card`、`.stat-label`、`.like-btn`
 
+> `.user-side` 与 `.user-chip`（旧用户中心左侧栏）2026-12-31 起不再存在：后台导航改成页面标题位置的一排
+> 标签（`.rooms`）。包里写给这两个类的规则是死块，可以删掉；`.nav-title` / `.nav-group` 只剩管理后台侧栏在用。
+>
 > 管理后台侧栏的条目本身就是全局 `.nav-item`（`web/src/components/AdminPanel.vue` 渲染
 > `class="nav-item"`，容器才是 `.admin-nav`）。这里曾经列过一个 `.admin-nav-item`——宿主代码里
 > 没有这个类，照它写的规则是死块，2026-11-09 已移除。
@@ -340,9 +343,37 @@ SPA 经 `web/src/style.css` `@import` 引入，SSR 两页 `//go:embed` 注入 `<
 
 **新结构类（布局契约，主题可覆盖）**：`.topbar`（sticky 玻璃顶栏，高 `--topbar-h`）、
 `.auth-split/.auth-scene/.auth-pane`（登录/注册/找回/重置的分栏场景布局，≤860px 塌缩）、
-`.user-chip`（侧栏底部用户卡）、`.nav-item .nav-ico`（图标导航，活动态朱砂左条）、
+`.rooms`（我的后台的标题导航）、`.nav-item .nav-ico`（图标导航，活动态朱砂左条）、
 `.page-head`（页面标题行）。已适配主题：azure-glass / ember-forge / verdigris-atelier
 （源码在分发仓库 themes/&lt;id&gt;/）。
+
+### 四种天色与玻璃（2026-12-31）
+
+默认外观有四种天色：晴日湖蓝、傍晚陶土、雨天灰蓝、晴夜灯笼琥珀。令牌在
+`server/cmd/skin-nexus/theme-sky.css`，由 `sky-boot.js` 在首帧前把 `data-sky="day|dusk|rain|night"`
+写到 `<html>` 上。「自动」按访客设备的钟点选晴日、傍晚或晴夜，雨天只能手选；选择存在访客自己的浏览器里。
+
+**装了主题包，或自定义 CSS 里改了 `--bg`，天色整套让位**：不写 `data-sky`，也不显示选择器，站点回到
+`theme-base.css` 的底色加你的覆盖。主题作者不用为四种天色各写一份。
+
+新增的令牌都从契约键派生，不覆盖也会跟着变色：
+
+| 键 | 用途 |
+|---|---|
+| `--glass` / `--glass-solid` / `--glass-blur` | 玻璃底（透 / 近实）与磨砂 |
+| `--rim` / `--rim-hi` / `--cast` | 玻璃描边、上沿高光、下方软影 |
+| `--spot` | 选中的衣服脚下那团光 |
+| `--scene-top` / `--scene-low` / `--scene-ground` / `--scene-deco` | 布景的天顶、天边、地面、叠加层 |
+| `--btn-sheen` | 主按钮上的高光（是 `background-image`，覆盖按钮底色请写 `background-color`） |
+| `--shell-w` | 顶栏、标题导航、内容共用的最大宽度。三者必须同宽，否则切页会左右跳 |
+
+新增的结构类：`.skies`（天色选择）、`.sky-scene`（布景）、`.fig`（从 `/preview` 图里裁出正面人像，
+`.fig.flat` 裁披风朝外的一面）、`.nameplate`（头顶名牌）、`.seg`（分段按钮）。
+
+`.rooms` 的约束：标签的字号、字重、内外边距在选中前后必须一样，选中只靠颜色和滑动短线表达；
+角标绝对定位、不占位。给选中项加粗或加宽，整排就会在切页时移位。
+
+四种天色的对比度由 `scripts/check-sky-contrast.mjs` 把关（文字对底色都不低于 4.5:1）。
 
 **红线不变**：logo（N 字牌）为品牌资产，任何主题不得改其配色；变色须全品牌资产统一并由站主终审。
 
@@ -379,7 +410,7 @@ azure-glass 3.3.0，默认亮色、一条中性阶加一个蓝主色、实面卡
 3. **注入锚点**：`<!--skin-seo-->` / `<!--skin-theme-->` / `<!--skin-custom-head-->` / `<!--skin-custom-body-->` 结构不动；
 4. **可访问性底线**：`:focus-visible` 可见、正文对比度 ≥4.5:1、`prefers-reduced-motion` 被尊重、不引入仅装饰性 emoji 图标。
 
-**共存契约（改结构时的三条工程纪律）**：① sticky 元素为 v3 顶栏让位——`top: calc(var(--topbar-h, 56px) + 间距)`，z 层级低于顶栏（50）；② v3 新结构类（`.user-chip/.nav-ico/.auth-split/.drop-zone` 等）在主题布局里要有合理位置，不得遗留半吊状态；③ 与全站样式对撞时**修共存、不砍结构**（逐点修高度/z/间距/换行），不撤销对方的设计意图。
+**共存契约（改结构时的三条工程纪律）**：① sticky 元素为 v3 顶栏让位——`top: calc(var(--topbar-h, 56px) + 间距)`，z 层级低于顶栏（50）；② v3 新结构类（`.rooms/.nav-ico/.auth-split/.drop-zone` 等）在主题布局里要有合理位置，不得遗留半吊状态；③ 与全站样式对撞时**修共存、不砍结构**（逐点修高度/z/间距/换行），不撤销对方的设计意图。
 
 ## 邮件只消费 accent（2026-11-11）
 

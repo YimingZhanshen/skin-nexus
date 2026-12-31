@@ -8,9 +8,12 @@ FROM node:22-alpine AS web
 WORKDIR /build/web
 COPY web/package.json web/package-lock.json ./
 RUN npm ci
-# style.css @imports the design-token source of truth from the server tree
-# (../../server/cmd/skin-nexus/theme-base.css) — mirror the repo layout.
-COPY server/cmd/skin-nexus/theme-base.css /build/server/cmd/skin-nexus/theme-base.css
+# The web build reads four files the server owns: three stylesheets @imported by
+# style.css and the first-paint sky script inlined by vite.config.js. Mirror the
+# repo layout.
+COPY server/cmd/skin-nexus/theme-base.css server/cmd/skin-nexus/theme-sky.css \
+     server/cmd/skin-nexus/shell.css server/cmd/skin-nexus/sky-boot.js \
+     /build/server/cmd/skin-nexus/
 COPY web/ ./
 RUN npm run build
 
