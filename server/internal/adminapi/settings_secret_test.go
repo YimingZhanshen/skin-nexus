@@ -65,6 +65,9 @@ func TestKeepsSecret(t *testing.T) {
 func TestSecretKeysAreFlagged(t *testing.T) {
 	want := map[string]bool{
 		"smtp_pass": true, "union_member_key": true, "union_oauth2_sig_private_key": true,
+		// The provider's siteverify secret (M4): write-only like smtp_pass,
+		// masked on read and "<redacted>" in the settings audit row.
+		"captcha_secret_key": true,
 	}
 	for _, s := range settingsWhitelist {
 		if want[s.key] && !s.secret {

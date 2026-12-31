@@ -22,6 +22,19 @@ const (
 	NotifModerationLifted = "moderation.lifted" // the violation verdict was lifted
 	NotifAccountBanned    = "account.banned"
 	NotifAccountUnbanned  = "account.unbanned"
+	// Account-security notices (M3). Written best-effort by the security
+	// endpoints and the admin/CLI reset paths.
+	NotifSecurityTOTPEnabled  = "security.totp_enabled"
+	NotifSecurityTOTPDisabled = "security.totp_disabled"
+	NotifSecurityBackupCodes  = "security.backup_codes"
+	NotifSecurityTOTPReset    = "security.totp_reset"
+	// Third-party login bindings (M5). Ref carries the provider label.
+	NotifSecurityExternalLinked   = "security.external_linked"
+	NotifSecurityExternalUnlinked = "security.external_unlinked"
+	// Passkeys (M6). Ref carries the passkey name.
+	NotifSecurityPasskeyAdded   = "security.passkey_added"
+	NotifSecurityPasskeyRemoved = "security.passkey_removed"
+	NotifSecurityPasskeysReset  = "security.passkeys_reset"
 )
 
 const notifRetention = 90 * 24 * time.Hour

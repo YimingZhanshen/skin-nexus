@@ -14,7 +14,7 @@ func TestMaintenanceCancellationWhileRunning(t *testing.T) {
 	defer cancel()
 	started, stopped := make(chan struct{}), make(chan struct{})
 	go func() {
-		runMaintenance(ctx, time.Millisecond, func(pass context.Context) {
+		runMaintenanceLoop(ctx, time.Millisecond, func(pass context.Context) {
 			if _, ok := pass.Deadline(); !ok {
 				t.Error("no timeout for cleanup")
 			}

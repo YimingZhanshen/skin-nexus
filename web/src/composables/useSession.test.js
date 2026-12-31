@@ -307,6 +307,26 @@ test('a current /me 401 clears the user and notifies the shell', async () => {
   }
 })
 
+test('an anonymous /me 401 is not a session loss and does not notify the shell', async () => {
+  storedToken('')
+  const notifications = []
+  setUnauthorizedHandler(() => notifications.push('notified'))
+  globalThis.__sessionApi = { me: async () => { throw responseError(401) } }
+  const { app, session } = await mountSession()
+  try {
+    assert.equal(session.user.value, null)
+    assert.equal(await session.refreshMe({ propagateErrors: true }), false)
+    assert.equal(session.user.value, null)
+    assert.deepEqual(notifications, [])
+    assert.equal(await session.readMe(), null)
+    assert.deepEqual(notifications, [])
+  } finally {
+    setUnauthorizedHandler(null)
+    app.unmount()
+    delete globalThis.__sessionApi
+  }
+})
+
 test('a stale /me 401 cannot clear a newly selected user', async () => {
   storedToken('')
   const pending = deferred()

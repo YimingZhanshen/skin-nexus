@@ -62,3 +62,31 @@ func TestPageCollapsesStraySlashes(t *testing.T) {
 		t.Errorf("Page() = %q, want stray slashes collapsed", got)
 	}
 }
+
+func TestPasskeyOrigin(t *testing.T) {
+	cases := []struct {
+		base   string
+		rpID   string
+		origin string
+		ok     bool
+	}{
+		{"https://skin.example.test", "skin.example.test", "https://skin.example.test", true},
+		{"https://skin.example.test/", "skin.example.test", "https://skin.example.test", true},
+		{"https://Skin.Example.Test:8443/path?x=1", "skin.example.test", "https://skin.example.test:8443", true},
+		{"http://localhost:8080", "localhost", "http://localhost:8080", true},
+		{"http://localhost", "localhost", "http://localhost", true},
+		{"http://example.test", "", "", false},
+		{"http://127.0.0.1:8080", "", "", false},
+		{"https://192.0.2.10", "", "", false},
+		{"https://[::1]:8443", "", "", false},
+		{"ftp://skin.example.test", "", "", false},
+		{"", "", "", false},
+		{"https://", "", "", false},
+	}
+	for _, tc := range cases {
+		rpID, origin, ok := PasskeyOrigin(tc.base)
+		if ok != tc.ok || rpID != tc.rpID || origin != tc.origin {
+			t.Errorf("PasskeyOrigin(%q) = %q, %q, %v; want %q, %q, %v", tc.base, rpID, origin, ok, tc.rpID, tc.origin, tc.ok)
+		}
+	}
+}

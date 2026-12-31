@@ -32,6 +32,7 @@ import (
 	"skin-nexus/server/internal/i18n"
 	"skin-nexus/server/internal/indexnow"
 	"skin-nexus/server/internal/jobs"
+	"skin-nexus/server/internal/maint"
 	"skin-nexus/server/internal/origingate"
 	"skin-nexus/server/internal/plugin"
 	"skin-nexus/server/internal/ratelimit"
@@ -116,10 +117,11 @@ type Backend struct {
 	OnUserLifecycle   func(ctx context.Context, e plugin.UserLifecycleEvent)
 	// Account is the shared character/texture service (nil = legacy paths off).
 	Account *account.Service
-	// IndexNow pings search engines when a public detail page changes
-	// (nil = off; main wires the client, whose Enabled resolver backs the
-	// settings-panel toggle).
-	IndexNow              *indexnow.Client
+	// IndexNow records public detail-page changes in the submit ledger and
+	// attempts them asynchronously (nil = off; main wires the dispatcher, whose
+	// client Enabled resolver backs the settings-panel toggle).
+	IndexNow *indexnow.Dispatcher
+	// Background workers owned by the fork's bounded job runner.
 	MailTasks, UnionTasks *jobs.Background
 	// v2 generic events/guards (nil = no plugins).
 	CheckGuard func(ctx context.Context, kind string, p plugin.EventPayload) error
@@ -129,6 +131,11 @@ type Backend struct {
 	PluginHostInfo func() plugin.HostInfo
 	// PluginFormData validates host-rendered plugin form fields (nil = none).
 	PluginFormData func(formID string, data map[string]any) (map[string]any, error)
+	// External login (M5): enabled plugin providers and the two calls into
+	// their JS. Nil = no providers; start answers provider_unknown/unavailable.
+	ExternalProviders     func() []plugin.ExternalProvider
+	CallExternalAuthorize func(ctx context.Context, pluginName, providerID string, input map[string]any) (string, error)
+	CallExternalExchange  func(ctx context.Context, pluginName, providerID string, input map[string]any) (map[string]any, error)
 
 	// union is the MUA Union hub client (nil or disabled -> no /api/v1/union/*
 	// routes exist at all: zero surface for non-alliance deployments).
@@ -359,6 +366,23 @@ func (b *Backend) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /api/v1/register", b.handleRegister)
 	mux.HandleFunc("POST /api/v1/login", b.handleLogin)
+	// Second step of a password sign-in when TOTP is confirmed; open route.
+	mux.HandleFunc("POST /api/v1/login/2fa", b.handleLogin2FA)
+	// Passkeys (M6): discoverable login begin/finish are open auth routes like
+	// /login and /login/2fa; credential management is session-scoped.
+	mux.HandleFunc("POST /api/v1/login/passkey/begin", b.handlePasskeyLoginBegin)
+	mux.HandleFunc("POST /api/v1/login/passkey/finish", b.handlePasskeyLoginFinish)
+	mux.HandleFunc("GET /api/v1/me/passkeys", b.handlePasskeysList)
+	mux.HandleFunc("POST /api/v1/me/passkeys/register/begin", b.handlePasskeyRegisterBegin)
+	mux.HandleFunc("POST /api/v1/me/passkeys/register/finish", b.handlePasskeyRegisterFinish)
+	mux.HandleFunc("PATCH /api/v1/me/passkeys/{id}", b.handlePasskeyRename)
+	mux.HandleFunc("DELETE /api/v1/me/passkeys/{id}", b.handlePasskeyDelete)
+	// Third-party login (M5): provider start + callback are open auth routes
+	// (see webGateExemptPrefix); identity management is session-scoped.
+	mux.HandleFunc("POST /api/v1/auth/external/{plugin}/{provider}/start", b.handleExternalStart)
+	mux.HandleFunc("GET /api/v1/auth/external/{plugin}/{provider}/callback", b.handleExternalCallback)
+	mux.HandleFunc("GET /api/v1/me/external-identities", b.handleExternalIdentitiesList)
+	mux.HandleFunc("DELETE /api/v1/me/external-identities/{id}", b.handleExternalIdentityUnlink)
 	mux.HandleFunc("POST /api/v1/logout", b.handleLogout)
 	mux.HandleFunc("GET /api/v1/me", b.handleMe)
 	mux.HandleFunc("GET /api/v1/plugins/ui", b.handlePluginUI)
@@ -370,6 +394,17 @@ func (b *Backend) Handler() http.Handler {
 	mux.HandleFunc("PUT /api/v1/me/players/{id}/skin", b.handleSetSkin)
 	mux.HandleFunc("PUT /api/v1/me/players/{id}/cape", b.handleSetCape)
 	mux.HandleFunc("POST /api/v1/me/password", b.handlePasswordChange)
+	// Account security (M3): TOTP enrollment, backup codes, re-auth and the
+	// login-device list. All session-scoped (never in the verification gate's
+	// open list).
+	mux.HandleFunc("POST /api/v1/me/2fa/setup", b.handleTOTPSetup)
+	mux.HandleFunc("POST /api/v1/me/2fa/enable", b.handleTOTPEnable)
+	mux.HandleFunc("POST /api/v1/me/2fa/disable", b.handleTOTPDisable)
+	mux.HandleFunc("POST /api/v1/me/2fa/backup-codes", b.handleTOTPBackupCodes)
+	mux.HandleFunc("POST /api/v1/me/reauth", b.handleReauth)
+	mux.HandleFunc("GET /api/v1/me/sessions", b.handleSessionsList)
+	mux.HandleFunc("DELETE /api/v1/me/sessions/{id}", b.handleSessionRevoke)
+	mux.HandleFunc("POST /api/v1/me/sessions/revoke-others", b.handleSessionsRevokeOthers)
 	// A1 找回密码: forgot is enumeration-safe (always 200 when configured);
 	// reset consumes the single-use token and mirrors change's revocation.
 	mux.HandleFunc("POST /api/v1/password/forgot", b.handleForgotPassword)
@@ -652,20 +687,44 @@ func (b *Backend) handleSiteConfig(w http.ResponseWriter, r *http.Request) {
 	if b.Appearance != nil {
 		footer = b.Appearance.FooterData(r.Context(), b.SiteName, b.BaseURL, year)
 	}
-	writeJSON(w, http.StatusOK, map[string]interface{}{
-		"site_name":       b.SiteName,
-		"invite_required": b.inviteRequired(r.Context()),
-		"mail_configured": b.smtpConfig(r.Context()) != nil,
-		"union_enabled":   b.union.Load().Enabled(),
-		"max_upload_kb":   b.Store.MaxUploadKB(r.Context(), texture.MaxUploadBytes>>10),
-		// The help page states the email-verification step only when the gate is
-		// actually on; without this it would either guess or stay silent on the
-		// one reason a player gets refused at the door.
-		"verify_gate_enabled":  b.Ygg != nil && b.Ygg.VerificationRequired(r.Context()),
-		"oidc_enabled":         b.OIDCEnabled,
-		"serveraccess_enabled": b.ServerAccessEnabled != nil && b.ServerAccessEnabled(),
-		"footer":               footer,
-	})
+	// Maintenance flags: the SPA shows administrators a notice with a link to
+	// the maintenance settings and tells a visitor who just signed in why the
+	// rest of the site answers 503.
+	optVal := func(key string) string {
+		v, ok, err := b.Store.GetOption(r.Context(), key)
+		if err != nil || !ok {
+			return ""
+		}
+		return v
+	}
+	writeJSON(w, http.StatusOK, func() map[string]interface{} {
+		resp := map[string]interface{}{
+			"site_name":       b.SiteName,
+			"invite_required": b.inviteRequired(r.Context()),
+			"mail_configured": b.smtpConfig(r.Context()) != nil,
+			"union_enabled":   b.union.Load().Enabled(),
+			"max_upload_kb":   b.Store.MaxUploadKB(r.Context(), texture.MaxUploadBytes>>10),
+			// The help page states the email-verification step only when the gate is
+			// actually on; without this it would either guess or stay silent on the
+			// one reason a player gets refused at the door.
+			"verify_gate_enabled":  b.Ygg != nil && b.Ygg.VerificationRequired(r.Context()),
+			"oidc_enabled":         b.OIDCEnabled,
+			"serveraccess_enabled": b.ServerAccessEnabled != nil && b.ServerAccessEnabled(),
+			"external_providers":   b.externalProviders(),
+			"passkey_enabled":      func() bool { _, ok := b.passkeyRP(r.Context()); return ok }(),
+			"maintenance": map[string]bool{
+				"enabled":         maint.Truthy(optVal("maintenance_enabled")),
+				"block_protocols": maint.Truthy(optVal("maintenance_block_protocols")),
+			},
+			"footer": footer,
+		}
+		// Captcha is exposed only while it is enabled: the frontend must not
+		// load a provider script for a half-filled or switched-off config.
+		if c := b.publicCaptcha(r.Context()); c != nil {
+			resp["captcha"] = c
+		}
+		return resp
+	}())
 }
 
 func (b *Backend) handleRegister(w http.ResponseWriter, r *http.Request) {
@@ -680,6 +739,9 @@ func (b *Backend) handleRegister(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeErrCode(w, http.StatusBadRequest, "invalid JSON", i18n.MsgBadBody)
+		return
+	}
+	if !b.checkCaptcha(w, r) {
 		return
 	}
 	if b.Limiter != nil && !b.Limiter.Allow("ip:"+ygg.ClientIP(r)) {
@@ -829,6 +891,11 @@ func (b *Backend) handleLogin(w http.ResponseWriter, r *http.Request) {
 		writeErrCode(w, http.StatusBadRequest, "invalid JSON", i18n.MsgBadBody)
 		return
 	}
+	// Bot check before the password limiter: a failed or unavailable captcha
+	// must not consume a rate-limit slot or a login-failure count.
+	if !b.checkCaptcha(w, r) {
+		return
+	}
 	idKey := "id:" + strings.ToLower(strings.TrimSpace(req.Identifier))
 	ipKey := "ip:" + ygg.ClientIP(r)
 	// The limiter keys on whatever the visitor typed, because it has to tell two
@@ -889,36 +956,6 @@ func (b *Backend) handleLogin(w http.ResponseWriter, r *http.Request) {
 		writeErrCode(w, http.StatusUnauthorized, "wrong account or password", i18n.MsgCredentials)
 		return
 	}
-	if b.Limiter != nil {
-		b.Limiter.Succeed(idKey)
-	}
-	// A ban (legacy permission = -1) has to refuse the web door too. Launcher
-	// logins were gated (ygg.Service) and the admin surface is gated by rank,
-	// but nothing stopped a suspended account from signing in on the site and
-	// publishing textures to the public library. The admin handler purges the
-	// live sessions when a ban lands; this stops the next one.
-	perm, err := b.Store.UserPermission(r.Context(), u.ID)
-	if err != nil {
-		b.webAccessLog(r, accesslog.Entry{Kind: accesslog.WebLogin,
-			Outcome: accesslog.OutcomeError, UID: u.ID, Who: redact.Identifier(req.Identifier), Detail: "permission_read"})
-		writeInternal(r, w, err)
-		return
-	}
-	if perm == -1 {
-		b.webAccessLog(r, accesslog.Entry{Kind: accesslog.WebLogin,
-			Outcome: accesslog.OutcomeDenied, UID: u.ID, Who: redact.Identifier(req.Identifier), Detail: "banned"})
-		writeErrCode(w, http.StatusForbidden, "this account is suspended", i18n.MsgAccountBanned)
-		return
-	}
-	if err := b.checkGuard(r.Context(), "auth.login.check", plugin.EventPayload{
-		UserID: u.ID, PlayerName: u.Nickname, IP: ygg.ClientIP(r),
-		Data: map[string]any{"identifier": req.Identifier},
-	}); err != nil {
-		b.webAccessLog(r, accesslog.Entry{Kind: accesslog.WebLogin,
-			Outcome: accesslog.OutcomeDenied, UID: u.ID, Who: u.Nickname, Detail: "plugin_guard"})
-		writeDomain(w, http.StatusForbidden, err, i18n.MsgGuardDenied)
-		return
-	}
 	// Lazy rehash: legacy digest verified -> upgrade in place (official
 	// strategy: login success triggers changePassword).
 	if algo, err := b.Store.UserPasswordAlgo(r.Context(), u.ID); err == nil && strings.HasPrefix(algo, "legacy") {
@@ -926,30 +963,36 @@ func (b *Backend) handleLogin(w http.ResponseWriter, r *http.Request) {
 			_ = b.Store.RehashPassword(r.Context(), u.ID, nh)
 		}
 	}
-	if err := b.issueSession(w, r, u.ID); err != nil {
+	// Second step: an account with confirmed TOTP gets no session on the
+	// password alone. The challenge is a short-lived hashed row; the raw token
+	// lives only in the scoped HttpOnly cookie set here.
+	enabled, err := b.Store.TOTPEnabled(r.Context(), u.ID)
+	if err != nil {
 		b.webAccessLog(r, accesslog.Entry{Kind: accesslog.WebLogin,
-			Outcome: accesslog.OutcomeError, UID: u.ID, Who: u.Nickname, Detail: "session_error"})
-		writeLogged(r, w, http.StatusInternalServerError, i18n.MsgSessionFailed, "session could not be created, try again", err)
+			Outcome: accesslog.OutcomeError, UID: u.ID, Who: redact.Identifier(req.Identifier), Detail: "totp_state"})
+		writeInternal(r, w, err)
 		return
 	}
-	b.webAccessLog(r, accesslog.Entry{Kind: accesslog.WebLogin,
-		Outcome: accesslog.OutcomeOK, UID: u.ID, Who: u.Nickname, Detail: "web"})
-	if b.OnUserLifecycle != nil {
-		b.OnUserLifecycle(r.Context(), plugin.UserLifecycleEvent{Kind: "logged_in", UserID: u.ID})
+	if enabled {
+		tok := randomToken()
+		exp := time.Now().Add(twoFactorChallengeTTL)
+		if err := b.Store.CreateLoginChallenge(r.Context(), sha256Hex(tok), u.ID, twoFactorChallengePurp, exp); err != nil {
+			writeInternal(r, w, err)
+			return
+		}
+		http.SetCookie(w, &http.Cookie{
+			Name: twoFactorCookie, Value: tok, Path: twoFactorCookiePath, MaxAge: int(twoFactorChallengeTTL.Seconds()),
+			HttpOnly: true, SameSite: http.SameSiteLaxMode, Secure: isSecureRequest(r),
+		})
+		b.webAccessLog(r, accesslog.Entry{Kind: accesslog.WebLogin,
+			Outcome: accesslog.OutcomeOK, UID: u.ID, Who: u.Nickname, Detail: "password_ok_2fa"})
+		writeJSON(w, http.StatusOK, map[string]interface{}{"two_factor_required": true})
+		return
 	}
-	b.emitEvent(r.Context(), "user.logged_in", plugin.EventPayload{
-		UserID: u.ID, PlayerName: u.Nickname, IP: ygg.ClientIP(r),
-	})
-	// `permission` is additive: the SPA needs the admin-entry gate right away,
-	// and the read the ban check above already did carries it — no second query.
-	// `verifyRequired` is additive for the same reason: a player who is
-	// actually locked out has to see the explanation on the first screen after
-	// 登录, not after clicking something that then 403s. The read behind it is
-	// skipped entirely when the gate is off.
-	writeJSON(w, http.StatusOK, map[string]interface{}{
-		"id": u.ID, "nickname": u.Nickname, "permission": perm,
-		"verifyRequired": b.VerifyPending(r.Context(), u.ID),
-	})
+	if b.Limiter != nil {
+		b.Limiter.Succeed(idKey)
+	}
+	b.finishLogin(w, r, u.ID, "web", req.Identifier)
 }
 
 // issueSession persists and hands out a session cookie. The store write is
@@ -959,7 +1002,7 @@ func (b *Backend) handleLogin(w http.ResponseWriter, r *http.Request) {
 func (b *Backend) issueSession(w http.ResponseWriter, r *http.Request, uid int64) error {
 	tok := randomToken()
 	exp := time.Now().Add(30 * 24 * time.Hour)
-	if err := b.Store.CreateSession(context.Background(), tok, uid, exp); err != nil {
+	if err := b.Store.CreateSessionMeta(context.Background(), tok, uid, exp, ygg.ClientIP(r), r.UserAgent()); err != nil {
 		return err
 	}
 	secure := r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == "https"
@@ -1036,6 +1079,18 @@ func (b *Backend) handleMe(w http.ResponseWriter, r *http.Request) {
 		// /me body it has always had.
 		gateEmail = gateRow.Email
 	}
+	// Two-factor state rides along so the profile page and the 2FA login card
+	// do not need a second round trip.
+	totpEnabled := false
+	if en, err := b.Store.TOTPEnabled(r.Context(), uid); err == nil {
+		totpEnabled = en
+	}
+	backupLeft := 0
+	if totpEnabled {
+		if n, err := b.Store.CountBackupCodesLeft(r.Context(), uid); err == nil {
+			backupLeft = n
+		}
+	}
 	writeJSON(w, http.StatusOK, map[string]interface{}{
 		"id": u.ID, "nickname": u.Nickname,
 		"email":         gateEmail,
@@ -1051,6 +1106,8 @@ func (b *Backend) handleMe(w http.ResponseWriter, r *http.Request) {
 		"avatarHash": avatarHash,
 		// Inbox badge rides along so the shell does not need a second round trip.
 		"unreadNotifications": b.unreadNotifications(r.Context(), uid),
+		"totp_enabled":        totpEnabled,
+		"backup_codes_left":   backupLeft,
 	})
 }
 

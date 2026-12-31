@@ -9,6 +9,12 @@ description: "SkinNexus 变更日志：按日期倒序的迭代历史，只记�
 > 相称——只记「改了什么 / 为什么 / 行为变化」，验证过程一句话。开发细节见对应 commit；
 > README 状态行只留一句话摘要。
 
+## 2026-12-31 · 下游后端优化同步上游
+
+- 将 `feat/backend-optimization`（34 个提交）与同期上游 `main`（统一 CLI、维护模式、死信任务、账号安全/2FA/通行密钥、外部登录、验证码、IndexNow 调度与提交账本、日志轮换、诊断包与备份等）完成合并，保留双方提交历史与原提交者。
+- 冲突处置：`webapi` 站点配置沿用上游全量字段并保留下游 `Union` 原子指针读取与后台任务队列；`store.DeleteUser` 在上游新增表清理（TOTP、恢复码、登录挑战、外部身份/登录态、通行密钥与仪式）之上保留下游的玩家映射、衣橱引用与角色/UUID 锁序；插件卸载保留下游的暂存区原子移入与实例回收，再执行上游的外部登录态清洗；插件运行时以 `withContextTimeout` 统一 VM 准入与调用上下文，`login_provider` 回调改为在其内部导出值；IndexNow 取消时提前退出并把未触及分块记为失败；下游维护循环改名 `runMaintenanceLoop`，避免与上游 CLI `maintenance` 子命令的 `runMaintenance` 重名。
+- 验证：`gofmt -l` 无输出；`go build ./...`、`go vet ./...` 退出码 0；`go test ./...` 退出码 0（52 个包 ok）。
+
 ## 2026-12-25 · 插件切换与批量更新
 
 **同日第七轮（插件重新发现与配置修复）**
@@ -76,6 +82,231 @@ description: "SkinNexus 变更日志：按日期倒序的迭代历史，只记�
 - 任务等账号服务就绪再领取，停机时完成取消或由租约恢复收尾。数据库关闭前取消并等待共享查询。
 - 穿戴、衣柜、头像、注销与材质删除统一加锁顺序并复核引用。Union 支持 16 MiB 以内的签名批次，推送与轮换共用版本发布逻辑。
 - 验证通过双平台构建、两组 vet、46 个 Go 包、SQLite 集成、六包定向竞态与语言检查，并在各支持数据库版本上重复五轮并发写入测试。
+## 2026-12-21 · 运维逃生口：统一 CLI、维护模式与死信任务
+
+- **统一 CLI**：`main.go` 的串式 `os.Args[1] == ...` 分发改为子命令表（`server/cmd/skin-nexus/cli.go`），
+  新增 `help`/`-h`/`--help` 与 `doctor`、`set-password`、`clear-custom-code`、`maintenance`；未知首参
+  打印用法并退出码 2（不再误把服务拉起来），`<命令> -h` 退出码 0。`doctor [--json]`（`internal/doctor`）
+  只读检查十项——配置、未识别的 `SKIN_*` 变量、数据库连通与引擎版本、待执行迁移（新增只读
+  `migrate.PendingFiles`）、数据目录可写、前端静态资源、Yggdrasil 签名密钥指纹（不生成新钥）、
+  信任 keyring、SMTP 配置（不联网）、插件清单——有 `fail` 时退出码 1。`set-password <邮箱|昵称|uid>`
+  只从 stdin 读新密码（≥8 字符），成功后吊销该用户全部网页会话、Yggdrasil 令牌与 OIDC 授权并写审计
+  `cli_set_password`；`clear-custom-code` 只清 `custom_css`/`custom_js`/`custom_head_html` 三项；
+  `maintenance [on|off|status]` 读写维护开关并写审计 `cli_maintenance`。
+- **维护模式**（`internal/maint`）：面板「站点维护」组三个设置（`maintenance_enabled`、
+  `maintenance_block_protocols`、`maintenance_message`）。门在 `securityHeaders`/访问日志之内、
+  站点根路由之外，对选项做 2 秒 TTL 缓存——面板或 CLI 改完数秒内生效，无需重启。开启后：管理员
+  （带管理员会话）照常使用全站，SPA 顶部显示维护提示条并链接到维护设置；访客的页面回 503 内联
+  维护页（站名 + 消毒后的 Markdown 说明 + 60 秒自动刷新 + 管理员登录链接 `/login`），`/api/*`
+  回 503 JSON 错误码 `maintenance.site`；登录/找回密码/邮箱验证/重建安装/健康探针/SEO 文件/静态
+  资源保持开放；游戏协议（Yggdrasil、纹理、头像、CustomSkinAPI 等）默认照常，勾选第二个开关后
+  一并停用（Yggdrasil 回 503 沿用冻结错误体，其余协议端点回 503 纯文本）。所有维护响应
+  `Cache-Control: no-store`；SPA 支持 `/login` 直达登录卡。
+- **死信任务**（jobs）：store 新增 `Delete`（仅 `failed` 可删）与 `RetryFailedBefore`（按 `as_of`
+  截止时间批量重置）；管理 API 开放单删、重试（未加载插件的任务回 409 `job.retry_unavailable`）、
+  批量重试与批量删除（只处理 `as_of` 之前已存在的死信，跳过插件未加载的行）；面板「任务队列」
+  补齐操作列（取消/重试/恢复/删除/批量/只看失败）与列宽（`colgroup` 固定列宽，操作按钮不再被裁切）。
+- 验证：`gofmt` / `go build` / `go vet` / 全量 `go test` 通过；前端构建、单测（210 项）与
+  `check-locales` 通过；隔离 SQLite 实例真机走通维护页/503/管理员提示条/关闭恢复与死信重试/删除/
+  批量，`doctor --json` 在验收实例输出十项健康报告。
+- **同日二轮（日志轮换、诊断包与迁移前备份）**：
+  - **日志落盘**（`internal/logx`）：启动后在 `<data>/logs/skin-nexus.log`（文件 0600、目录 0700）
+    追加写一份与 stderr 同内容的日志，按大小轮换为 `.1`…`.N`。默认单文件 10 MB、保留 5 份；面板
+    新增「日志文件」组（`log_max_file_mb` 1–100、`log_max_files` 2–20），保存即热更新上限并裁掉
+    多余旧文件。文件写失败不影响请求（返回错误、60 秒节流告警一次），目录建不出来时退回仅 stderr。
+  - **诊断包与日志查看**：管理 API 新增 `GET /api/admin/v1/diagnostics/logs`（级别/关键字筛选，
+    按「文件 + 偏移」游标从新到旧翻页，只读 `<data>/logs` 下固定文件，单次最多 500 行、8 MB 扫描）
+    与 `GET /api/admin/v1/diagnostics/export`（zip 固定 7 个文件：summary/settings/env/plugins/jobs/
+    logs/tail.log/README.txt，写审计 `diagnostics_export`）。导出前统一脱敏（`internal/redact`）：
+    数据目录路径、URL 凭据、查询里的 token/code/secret、Bearer、JWT、邮箱与公网 IP 换占位符，
+    私网/环回地址保留，secret 设置项只给「是否已设置」。面板「运行状态」页新增服务日志区（级别
+    筛选、关键字、加载更早、5 秒自动刷新）与「导出诊断包」按钮。
+  - **迁移前自动备份**（`internal/backup`）：启动迁移发现待执行文件时，SQLite 先用 `VACUUM INTO`
+    写 `<data>/backups/pre-migrate-<UTC>.db`（保留最近 3 份）再迁移；备份失败即拒绝迁移并退出。
+    MySQL/PostgreSQL 只打 WARN 提示自行 `mysqldump`/`pg_dump`。新增 CLI `backup [--out <路径>]`：
+    SQLite 写手动快照（默认 `<data>/backups/manual-<UTC>.db`，不覆盖已有文件），其他引擎打印导出
+    命令并以退出码 2 结束。
+  - `doctor` 扩到十一项：数据目录检查含已创建的 `logs` 目录（首次启动前未建不算错），新增
+    `backups` 报告最近一份迁移前备份；设置白名单与面板分组同步增加 `logs` 组。
+- 验证：`gofmt` / `go build` / `go vet` / 全量 `go test`（49 包）通过；前端构建、单测（210 项）与
+  `check-locales` 通过；隔离 SQLite 实例真机走通日志筛选/翻页/自动刷新、诊断包下载解压与脱敏核对、
+  设置热更新、待迁移自动备份与备份失败中止启动，`doctor --json`（十一项）与 `backup` CLI 通过。
+- **同日三轮（两步验证、登录设备与安全通知）**：
+  - **TOTP 两步验证**（`internal/totp`、迁移 `0037_account_security.sql` 三树）：RFC 6238
+    （HMAC-SHA1、6 位、30 秒、±1 步），密钥密文落库（AES-256-GCM，独立密钥盒
+    `<data>/account-secrets.key` 或 `SKIN_PLUGIN_SECRET_KEY`），已用步号条件更新防同码重放；
+    10 个一次性备用码（去歧义字母表，条件消费只成功一次）；5 分钟一次性登录挑战（5 次错码作废）。
+    `web_sessions` 新增 `ip` / `user_agent` / `last_auth_at` 列；删除账号同步清理 TOTP/备用码/挑战行。
+  - **网页流程**：`POST /api/v1/me/2fa/{setup,enable,disable,backup-codes}`、
+    `POST /api/v1/me/reauth`（10 分钟重验）、`GET /api/v1/me/sessions`、`DELETE /api/v1/me/sessions/{id}`、
+    `POST /api/v1/me/sessions/revoke-others`；登录拆两步（密码 → `two_factor_required` + 仅限
+    `/api/v1/login/2fa` 的 5 分钟 `skin_2fa` cookie → 验证码或备用码）；`2fa:<uid>` 失败锁定与启动器
+    共用同一 limiter；`/me` 追加 `totp_enabled` / `backup_codes_left`；`POST /api/v1/login/2fa`
+    列入验证门开放路由。会话内的复核失败（改邮箱密码、验证码错、重验密码错）回 403 而不是 401，
+    401 只留给未登录——前端把任何 401 当掉线登出，否则输错一次密码就会被踢回登录页。
+  - **Yggdrasil 加性行为**（冻结 wire 零改动，契约测试零改动）：开启 2FA 的账号密码栏填
+    「原密码 + 6 位验证码」直接拼接；备用码不接受；`refresh` 不受影响；`signout` 同规则；
+    失败仍 403 `ForbiddenOperationException`，`errorMessage` 换本地化提示（`ui.yggTotpHint`）；
+    锁定回 429 + `Retry-After`。未开启账号走原路径。`compat-matrix.md` §4 记为加性偏差。
+  - **管理端 / CLI**：`DELETE /api/admin/v1/users/{id}/2fa`（审计 `user_2fa_reset`）；
+    用户管理新增 2FA 列与「重置两步验证」；CLI `disable-2fa <邮箱|昵称|uid>`（审计
+    `cli_disable_2fa`）；两种重置都清 TOTP + 全部备用码并写站内通知 `security.totp_reset`。
+  - **前端**：登录卡两步验证（验证码/备用码切换、挑战过期回退登录）；个人资料新增「账号安全」区——
+    二维码（新增 `qrcode` 依赖）+ 可复制密钥 + 确认码 + 一次性备用码、剩余数量与重生成/关闭（密码
+    复核）；登录设备列表（时间/IP/UA/当前标记、单个撤销、退出其他设备）；敏感操作重验弹窗
+    （`promptReauth`，供后续绑定第三方/通行密钥复用）；用户管理 2FA 列；帮助页写清启动器拼法。
+  - `docs/deploy.md` 补 `account-secrets.key` 备份说明、CLI `disable-2fa` 与「两步验证与登录设备」一节。
+- 验证：`gofmt` / `go build` / `go vet` / 全量 `go test`（50 包，含新增 totp、store 安全方法、
+  webapi 全流程、ygg 拼接/回退/共享锁定、admin、CLI 用例）通过，既有 ygg 契约测试零改动；
+  前端构建、单测（210 项）与 `check-locales` / `check-docs` / `check-a11y` 通过；隔离 SQLite 实例 +
+  headless Edge 真机（`Temp/m3_accept.mjs`）走通：启用 2FA（密码 → 二维码 data URL + 32 位密钥 →
+  确认 → 10 个一次性备用码）→ 设备列表逐个撤销与退出其他设备 → 两步验证登录（错码原地报错不丢
+  会话、对码成功）→ 备用码登录 → Yggdrasil 密码+验证码 200、只密码/错码/备用码形状 403 中英提示、
+  同码重放 403、refresh 200、signout 无码 204 不吊销 / 带码吊销 → 管理面板「重置两步验证」→
+  页面关闭（密码复核）→ CLI `disable-2fa`（二次运行 nothing changed、未知用户非 0）→
+  `doctor --json` 十一项；截图 `Temp/cdp-m3-*.png`。
+- **同日四轮（人机验证 CAPTCHA）**：
+  - **服务端校验**（`internal/captcha`）：支持 Cloudflare Turnstile、hCaptcha、reCAPTCHA v2
+    （可选隐形）；向各家 siteverify 端点提交令牌（10 秒超时、form 编码；remote IP 仅在可解析为
+    IP 时附带，hCaptcha 附带 sitekey），结果分 `ok` / `failed` / `unavailable`。失败即拒绝
+    （fail-closed）：空令牌、超长令牌不发网络请求；超时、非 200、响应形状异常、服务商内部错误、
+    本站密钥被拒（`invalid-input-secret` 等）一律 `unavailable`；`success=false`、主机名与
+    `site_url` 主机名不符（本地标记 `hostname-mismatch`）均为 `failed`。
+  - **接口与开关**：注册、密码登录、找回密码在解析请求体（找回密码在邮箱格式校验）之后、认证
+    限流与写库之前校验 `X-Captcha-Response` 请求头：缺失 400 `captcha.required`、验证失败 403
+    `captcha.failed`、服务不可用 503 `captcha.unavailable`。`/api/v1/site-config` 仅在启用时下发
+    `captcha: {provider, site_key, invisible}`（不带 secret）。设置白名单新增 `captcha_provider` /
+    `captcha_site_key` / `captcha_secret_key`（只写，读取只回 `set`，审计 `<redacted>`）/
+    `captcha_recaptcha_invisible`，面板新增「验证码（人机验证）」组；服务商与两个密钥全填才启用，
+    半填或选 none 等于关闭（默认关闭）。
+  - **CSP 热更新与自测**：启用或切换服务商时自动把所需源追加到 `script-src` / `style-src` /
+    `connect-src` / `frame-src`（Turnstile `challenges.cloudflare.com`；hCaptcha `hcaptcha.com`
+    与 `*.hcaptcha.com`；reCAPTCHA `www.recaptcha.net` 与 `www.gstatic.com`），面板保存即生效、
+    无需重启，关闭后策略逐字节恢复原样。新增 `POST /api/admin/v1/captcha/test`（走正式校验链路、
+    不写审计、日志只记 provider/category/code）：设置页验证码组内嵌挂件与「测试验证码」按钮，
+    返回通过/未通过及分类、错误码、服务商报告主机名。
+  - **前端**：`web/src/captcha.js` 按需加载服务商脚本（按 `provider|lang` 去重、12 秒超时、失败
+    清理缓存可重试）；`CaptchaWidget.vue` 显式渲染各服务商挂件（reCAPTCHA 隐形模式提交时
+    `execute`），提交后 `reset()` 重新取令牌；登录/注册/找回密码三张卡接入挂件——未启用不加载任何
+    第三方脚本，令牌为空时原地提示且不发请求，加载失败显示说明与重试；`api.js` 仅在取得令牌时附带
+    `X-Captcha-Response`。中英文错误码（`errors.captcha.*`）、卡片与设置文案同步补齐。
+  - **逃生口**：CLI `disable-captcha` 把 `captcha_provider` 置回 `none`，已保存的站点密钥与密钥
+    保留，写审计 `cli_disable_captcha`（detail 记 previous）；已是关闭时打印 nothing changed 且
+    不重复审计，多带参数退出码 1。`docs/deploy.md` 新增 §2.11 与命令表条目，`compat-matrix.md`
+    §4 记为人机验证加性行为。
+- 验证：`gofmt` / `go build` / `go vet` / 全量 `go test`（51 包，含新增 captcha、webapi 三入口
+  校验顺序与限流隔离、admin 设置校验/脱敏与自测端点、CLI、CSP 追加用例）通过；前端构建、单测
+  （211 项）与 `check-locales` / `check-docs` / `check-a11y` / `check-modal-chrome` /
+  `check-theme-contract` 通过；隔离 SQLite 实例 + headless Edge 真机（`Temp/m4_accept.mjs`，
+  Turnstile 测试密钥）走通：未启用不加载脚本且 site-config/CSP 无第三方源 → 管理 API 保存三项后
+  CSP 热追加（无重启）→ 登录卡挂件出令牌、提交带 `X-Captcha-Response`、错密码 401 后挂件 reset
+  再取令牌并登录成功 → 脚本被阻断时显示加载失败与重试、空令牌提示「请先完成人机验证再提交」且
+  不发请求 → 注册卡 201、找回卡按已配置邮件走防枚举 200 并切到已发送态 → 缺头 400、错误密钥
+  （2x）403 且不落库不耗限流（连续 403 后换回好密钥同一账号仍可登录）、坏密钥（全 0）503 →
+  管理面板验证码组自测分别显示「验证通过（example.com）」与「验证未通过（failed /
+  invalid-input-response）」→ CLI `disable-captcha`（二次运行 nothing changed、多带参数退出码 1，
+  密钥保留、审计脱敏核对）→ 重启后 site-config/CSP/页面均无第三方源、纯密码登录恢复 →
+  `doctor --json` 十一项；截图 `Temp/cdp-m4-*.png`。
+- **同日五轮（第三方登录插件接口，不内置任何提供商）**：
+  - **插件层**：新增权限 `login:provider` 与 manifest `login.providers`（`id` 规则
+    `^[a-z0-9][a-z0-9_-]{0,31}$`、`label` 1–32 字、每插件 ≤8 个、权限与块须成对、入口必须为每个
+    声明 id 调用 `skin.login.provider(id, {authorize, exchange})` 否则加载失败）；新能力
+    `login.provider.v1`；`skin.net.post(url, {headers?, body?})` 扩展受控出站（body ≤64 KiB，
+    头白名单 `Content-Type`/`Accept`/`Authorization`，仍走同 host 白名单、公网拨号、无重定向、
+    限流与超时）；宿主调用 `authorize` 5 秒 / `exchange` 10 秒超时并统一错误语义（同 VM 串行）。
+  - **存储与迁移 `0038_external_login.sql`（三树）**：`external_identities`（按
+    `(plugin,provider,subject)` 唯一、按 uid 索引、邮箱/显示名/邮箱已验证快照、`last_login_at`）与
+    `external_login_states`（state 哈希主键、intent/uid、加密 verifier、安全 next、过期索引）；
+    state 单事务校验+删除保证单次消费；`DeleteExternalIdentity` 内在事务里判定「最后登录方式」；
+    插件卸载事务删除该插件全部绑定与待处理 state 并审计删除数；`login_challenges` 与过期 state
+    并入 6h janitor；删账号级联清理绑定与 state。
+  - **核心流程**（`internal/webapi/external_login.go`）：`POST /api/v1/auth/external/{plugin}/{provider}/start`
+    （同源校验、按 IP 限流、state 32B hex、PKCE S256、10 分钟 TTL、`skin_ext_state` HttpOnly 同站
+    cookie、校验授权 URL：https 或本地 http）、`GET .../callback`（清 cookie、校验 state/cookie/
+    插件/提供商、单次消费、调 `exchange`、解析身份）、`GET /api/v1/me/external-identities`、
+    `DELETE /api/v1/me/external-identities/{id}`；`site-config` 增加 `external_providers`
+    （仅启用且已注册的插件）。登录：已有绑定直接登录并校验封禁、`auth.login.check` guard、TOTP
+    第二步（`skin_2fa` 挑战 + 303 `/login?twofa=1&next=`）；未绑定按邀请码、邮箱必填、邮箱占用
+    `external.email_conflict`（绝不自动绑定）、`regs_per_ip`、`user.registration.check` 规则建
+    `password_algo='none'` 的账号（昵称取可用 displayName 否则 `ext_<8hex>`，验证门开启且邮箱未
+    验证时按注册路径发验证信）。绑定 `intent=link` 需会话且 10 分钟内通过密码复核，拒绝已绑他人
+    （`external.bound_elsewhere`）/已绑该提供商（`external.already_bound`）；解绑最后方式 409
+    `external.last_method`；成功写站内通知与审计（`external_identity_link`/`_unlink`）。失败统一
+    303 `/login?ext_error=<点分错误码>`；日志只记 plugin/provider/阶段/结果/耗时，不记 query、
+    code、state 或邮箱。路由闸：`/api/v1/auth/external/` 走前缀放行，`/api/v1/me/external-identities*`
+    在门内；15 个新错误码与通知 kind 双语文案。
+  - **前端**：登录/注册卡按 `site-config.external_providers` 渲染第三方登录按钮
+    （`ExternalAuthButtons.vue`，点击 start 后整页跳授权地址）；登录卡读取 `?ext_error=`（错误码
+    词典兜底）与 `?twofa=1`（进入两步验证步骤）并清理查询串；个人资料新增「第三方账号」区——列出
+    已绑（label/邮箱/时间）、解绑（确认框，最后方式 409 文案就地显示）、可用提供商的「绑定」按钮
+    （遇 `auth.reauth_required` 先弹密码复核再重试），`?ext=linked` 显示成功并清查询串。
+  - **文档**：`plugin-spec.md` 新增 §10.6「第三方登录 Provider」、权限表/能力表/§10.4 POST 与
+    §13 提示词更新；`compat-matrix.md` §4 记加性行为。
+- **同日六轮（通行密钥 Passkey / WebAuthn）**：
+  - **迁移 `0039_passkeys.sql`（三树）与存储**：`user_passkeys`（uid、credential_id 唯一、完整
+    `webauthn.Credential` JSON、sign_count、aaguid、名称、transports、backup_eligible/state、
+    created_at/last_used_at）与 `passkey_ceremonies`（token_hash 主键、uid、kind、session_json、
+    expires_at，过期索引）；`DeletePasskey` 事务内判定最后登录方式（无密码且无其它通行密钥/第三方
+    绑定拒删 409）；`DeleteExternalIdentity` 并入通行密钥计数；`DeleteUser`、
+    `DeletePasskeysByUser` 清凭据与 ceremony；`AdminUsers` 返回 `passkeyCount`；6h janitor 清理过期
+    ceremony。
+  - **依赖与配置**：引入 `github.com/go-webauthn/webauthn v0.18.2`；新增设置 `passkey_enabled`
+    （安全与限流组，默认关，保存即生效，写入时校验站点地址：https 或 http://localhost，拒绝 IP）；
+    `internal/siteurl.PasskeyOrigin` 从生效站点地址推导 RP ID 与 origin，`/api/v1/site-config`
+    下发 `passkey_enabled`；6 个新错误码（`passkey.disabled` / `verification_failed` /
+    `last_method` / `not_found` / `duplicate` / `site_unsupported`）。
+  - **Web API**（`internal/webapi/passkeys.go`）：`GET /api/v1/me/passkeys`、
+    `POST /api/v1/me/passkeys/register/begin|finish`（需 10 分钟密码复核；resident key required、
+    attestation none、UV preferred、exclude 已有凭据；`skin_pk` cookie 绑定 5 分钟单次 ceremony；
+    重复凭据 409）、`PATCH /api/v1/me/passkeys/{id}`、`DELETE /api/v1/me/passkeys/{id}`（最后方式
+    409；成功写通知与审计 `passkey_register` / `passkey_delete`）；`POST /api/v1/login/passkey/begin|finish`
+    （匿名 discoverable 登录，登录门前缀放行，同源校验，IP 滑动窗口 + 失败锁定；签名计数不前进按克隆
+    拒绝并审计 `passkey_clone_detected`；成功后更新计数/backup_state/凭据 JSON/`last_used_at`，走共享
+    `finishLogin` 尾——封禁检查、`auth.login.check` guard、会话与日志，**跳过 TOTP**）。新通知 kind
+    `security.passkey_added` / `passkey_removed` / `passkeys_reset`。
+  - **管理面**：`DELETE /api/admin/v1/users/{id}/passkeys`（沿用内联守卫，清空全部凭据与 ceremony，
+    有删除时写通知与审计 `user_passkeys_reset`）；设置写入校验 `passkey.site_unsupported`。
+  - **前端**：新增 `web/src/webauthn.js`（base64url ↔ ArrayBuffer、选项解码与 attestation/assertion
+    序列化、`createPasskey`/`getPasskey`）；`api.js` 增加 7 个方法；登录卡在启用且浏览器支持时显示
+    「使用通行密钥登录」；个人资料新增「通行密钥」区（`PasskeySection.vue`：列表、添加（遇
+    `auth.reauth_required` 先弹密码复核）、重命名、删除）；用户管理新增通行密钥列与「重置通行密钥」
+    按钮；设置页 `passkey_enabled` 开关；中英双语文案。
+  - **文档**：`deploy.md` 新增 §2.12 通行密钥（前置条件、改域名失效、跳过 TOTP、管理逃生口、反代
+    排障）；`compat-matrix.md` §4 记加性功能；`launcher-api.md` 说明不影响启动器流程。
+- **同日七轮（SearchAction 与 `?q=` 对齐、IndexNow 提交台账与重试）**：
+  - **SearchAction 与 `?q=` 归一化**：`seo.PageMeta` 新增 `Query`（只收录白名单 `q`，已编码值），canonical
+    追加 `?q=…` 后再按语言追加 `&hl=`；JSON-LD `WebSite.potentialAction.target` 同步携当前语言的 `hl`，
+    把 `{search_term_string}` 换成搜索词后与 canonical 完全一致；`skinlib_ssr.go` 把 `q` 写入 `pm.Query`，
+    hreflang / x-default 保留同一查询。前端新增 `skinlibQuery.js`，`SkinlibPage` 启动时从
+    `location.search` 读取 `q` 初始化搜索框并查询。
+  - **匿名深链修复**：验收发现匿名访客打开公开的 `/skinlib?q=…` 时，启动阶段 `/api/v1/me` 的 401 被当成
+    「会话失效」，壳被重置到 `/` 登录卡。`useSession.readMeResult` 改为仅在确有登录用户时才通知壳
+    （匿名 401 只是「未登录」），`/skinlib`、`/help` 等公开深链与地址栏得以保留。
+  - **IndexNow 提交台账与重试**：迁移 `0040_indexnow_submissions.sql`（三树，`url_hash` 唯一、
+    `(status, next_attempt_at)` 索引）；`internal/store/indexnow.go` 提供 upsert 去重入账、到期批次、
+    成功/失败标记、分页列表与三态计数、失败行重排、90 天前已接受行清理。`internal/indexnow` 保持纯客户端
+    并新增 `SubmitResults`（逐批返回状态/错误），新增 `scheduler.go`：`Dispatcher` 以「先落账再即时尝试」
+    服务事件推送与手动推送，失败按 1m → 5m → 30m → 2h → 6h 退避、5 次终态，开关关闭时不写账不发送；
+    `main.go` 每 90 秒取到期记录重试（仅启用且密钥合法时），优雅退出用独立 ctx 取消；6h 清理任务同步删除
+    90 天前 `ok` 行。管理 API 新增 `GET /api/admin/v1/indexnow/submissions?status=&page=&pageSize=` 与
+    `POST /api/admin/v1/indexnow/retry-failed`（仅管理员网页会话；重排后写审计 `indexnow_retry_failed` 并
+    触发后台重试）；管理端事件推送 URL 改用 `seo.XDefaultLocaleURL` 与 canonical 对齐。面板「站点设置 →
+    搜索引擎收录」组新增计数（已接受/待提交/失败）、「重试失败记录」按钮与最近 10 条记录（状态徽章、URL、
+    尝试次数、HTTP、下次重试或更新时间、错误）；中英双语文案补齐。
+  - **依赖巡检**：`.github/dependabot.yml` 为 docs 的 `mermaid` 主版本升级加 ignore（与 `docs/build.md`
+    不引入 Mermaid 12 的决定一致）。
+  - **真机验收（隔离 SQLite）**：匿名带 `?q=` 打开皮肤库即显示搜索词并只列出匹配项，无结果时显示空态；
+    SSR 头 canonical 保留 `q` 与 `hl`、JSON-LD 目标携同语言 `hl`；管理员设置页展示三态计数与最近 3 条
+    种子记录、「重试失败记录」按钮可用（重试发送由假 httptest 端点 Go 测试覆盖，真机不点击以免外发请求）。
+- 验证：`gofmt` / `go build` / `go vet` / 全量 `go test`（51 包，含 store 通行密钥 CRUD/最后方式
+  守卫/并发 ceremony、webapi 用 ES256 虚拟认证器（attestation none）跑通登记/管理/登录/错挑战/
+  错签名/重复凭据/克隆拒绝/封禁/guard/限流/站点地址门、adminapi 重置与设置校验、siteurl 推导、
+  IndexNow 台账/调度器（假 httptest 端点：成功、部分失败、退避至终态、重试后成功、关闭不写账不发送）
+  与管理端列表/重试审计、SearchAction 与 canonical `?q=` 对齐及皮肤库 SSR 搜索查询；
+  另含新出站 POST 策略、插件 provider 清单/注册/超时/卸载清理、webapi 用真实 JS provider 插件跑通
+  全部回调场景与日志脱敏、路由闸前缀豁免）通过；前端构建、单测（223 项，含 `?q=` 解析与匿名 401
+  不通知壳）与 `check-locales` / `check-docs` / `check-a11y` / `check-modal-chrome` /
+  `check-theme-contract` 通过。
 
 ## 2026-12-06 · IndexNow 提交 URL 与 canonical 对齐
 

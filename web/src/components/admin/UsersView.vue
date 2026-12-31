@@ -71,6 +71,28 @@ async function adminDeleteUser(u) {
   } catch (e) { error.value = e.message }
 }
 
+// Reset a player's two-factor state (M3): clears the TOTP enrollment and
+// every backup code. The inline guards (no self, strictly lower rank) answer
+// server-side; the UI just renders the error.
+async function adminReset2FA(u) {
+  if (!(await confirmDialog(t('admin.reset2FAConfirm', { name: u.nickname, id: u.id }), { danger: true }))) return
+  error.value = ''
+  try {
+    await fetchJSON(`/api/admin/v1/users/${u.id}/2fa`, { method: 'DELETE' })
+    await load()
+  } catch (e) { error.value = e.message }
+}
+
+// Reset every passkey of a player (M6): operator recovery for a lost device.
+async function adminResetPasskeys(u) {
+  if (!(await confirmDialog(t('admin.resetPasskeysConfirm', { name: u.nickname, id: u.id }), { danger: true }))) return
+  error.value = ''
+  try {
+    await fetchJSON(`/api/admin/v1/users/${u.id}/passkeys`, { method: 'DELETE' })
+    await load()
+  } catch (e) { error.value = e.message }
+}
+
 // ---- inline edits ----
 
 async function putUser(id, path, body) {
@@ -171,7 +193,8 @@ onBeforeUnmount(() => { disposed = true; seq++ })
       <caption class="sr-only">{{ t('admin.usersTitle') }}</caption>
       <tr>
         <th scope="col">{{ t('admin.colId') }}</th><th scope="col">{{ t('admin.colNickname') }}</th><th scope="col">{{ t('admin.colEmail') }}</th>
-        <th scope="col">{{ t('admin.colPermission') }}</th><th scope="col">{{ t('admin.colVerified') }}</th>
+        <th scope="col">{{ t('admin.colPermission') }}</th><th scope="col">{{ t('admin.colVerified') }}</th><th scope="col">{{ t('admin.colTotp') }}</th>
+        <th scope="col">{{ t('admin.colPasskeys') }}</th>
         <th scope="col">{{ t('admin.colAlgo') }}</th><th scope="col">{{ t('admin.colCreated') }}</th><th scope="col"></th>
       </tr>
       <tr v-for="u in users" :key="u.id">
@@ -200,10 +223,20 @@ onBeforeUnmount(() => { disposed = true; seq++ })
             {{ Number(u.emailVerified) ? '✓' : '—' }}
           </button>
         </td>
+        <td>
+          <span v-if="u.totpEnabled" class="badge ok">✓</span>
+          <span v-else class="muted">—</span>
+        </td>
+        <td>
+          <span v-if="Number(u.passkeyCount) > 0" class="badge">{{ u.passkeyCount }}</span>
+          <span v-else class="muted">—</span>
+        </td>
         <td><span class="badge" :class="{ danger: (u.passwordAlgo || '').startsWith('legacy') }">{{ u.passwordAlgo }}</span></td>
         <td class="muted nowrap">{{ (u.createdAt || '').slice(0, 10) }}</td>
         <td class="nowrap">
           <button class="secondary" @click="adminResetPassword(u)">{{ t('admin.resetPw') }}</button>
+          <button class="secondary" v-if="u.totpEnabled && u.id !== 1 && Number(u.permission) !== 2" @click="adminReset2FA(u)" style="margin-left: 8px;">{{ t('admin.reset2FA') }}</button>
+          <button class="secondary" v-if="Number(u.passkeyCount) > 0 && u.id !== 1 && Number(u.permission) !== 2" @click="adminResetPasskeys(u)" style="margin-left: 8px;">{{ t('admin.resetPasskeys') }}</button>
           <button class="secondary danger-outline" v-if="u.id !== 1 && Number(u.permission) !== 2" @click="adminDeleteUser(u)" style="margin-left: 8px;">{{ t('admin.delete') }}</button>
         </td>
       </tr>
@@ -215,13 +248,26 @@ onBeforeUnmount(() => { disposed = true; seq++ })
 
 <style scoped>
 /* narrow viewports scroll via the global .table-scroll wrapper */
-.users-table { min-width: 860px; }
-.users-table th:nth-child(1), .users-table td:nth-child(1) { width: 56px; }
-.users-table th:nth-child(2), .users-table td:nth-child(2) { width: 170px; }
-.users-table th:nth-child(4), .users-table td:nth-child(4) { width: 130px; }
-.users-table th:nth-child(5), .users-table td:nth-child(5) { width: 64px; text-align: center; }
-.users-table th:nth-child(6), .users-table td:nth-child(6) { width: 110px; }
-.users-table th:nth-child(7), .users-table td:nth-child(7) { width: 96px; }
+/* 10 columns since the M6 passkey column: percentage shares plus compact
+   row buttons keep the whole table inside a 1280 laptop's admin card; below
+   940px the wrapper scrolls instead of crushing inputs to two letters.
+   (No table-layout: fixed — Chromium drops cell widths under fixed layout
+   with width:100% here and falls back to equal columns.) */
+.users-table { min-width: 940px; width: 100%; }
+.users-table th:nth-child(1), .users-table td:nth-child(1) { width: 4%; }
+.users-table th:nth-child(2), .users-table td:nth-child(2) { width: 11%; }
+.users-table th:nth-child(3), .users-table td:nth-child(3) { width: 15%; }
+.users-table th:nth-child(4), .users-table td:nth-child(4) { width: 11%; }
+.users-table th:nth-child(5), .users-table td:nth-child(5) { width: 6%; text-align: center; }
+.users-table th:nth-child(6), .users-table td:nth-child(6) { width: 7%; text-align: center; }
+.users-table th:nth-child(7), .users-table td:nth-child(7) { width: 7%; text-align: center; }
+.users-table th:nth-child(8), .users-table td:nth-child(8) { width: 9%; }
+.users-table th:nth-child(9), .users-table td:nth-child(9) { width: 9%; }
+.users-table th:nth-child(10), .users-table td:nth-child(10) { width: 21%; }
+.users-table td:nth-child(10) { white-space: nowrap; }
+.users-table td:nth-child(10) button { padding: 4px 8px; min-height: 32px; font-size: var(--fs-xs); }
+.users-table td:nth-child(10) button + button { margin-left: 8px; }
+.users-table .cell-input { padding: 4px; }
 .nowrap { white-space: nowrap; }
 /* inline edit: borderless until hover/focus — no more dark clipped boxes */
 .cell-input {
@@ -232,8 +278,6 @@ onBeforeUnmount(() => { disposed = true; seq++ })
 .cell-input:hover { border-color: var(--border); }
 .cell-input:focus { border-color: var(--accent); background: var(--bg); outline: none; }
 .cell-input:disabled { opacity: .55; cursor: not-allowed; }
-.cell-email { min-width: 200px; }
-.cell-perm { min-width: 110px; }
 .veri-btn {
   width: 36px; padding: 4px 0; font-size: var(--fs-xs);
   background: transparent; border: 1px solid var(--border); color: var(--muted);

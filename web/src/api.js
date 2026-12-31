@@ -3,8 +3,9 @@ import { fetchWithTimeout } from './net.js'
 import { describe, transportError } from './errors.js'
 import { captureSessionVersion } from './session.js'
 
-async function req(method, path, body, timeoutMS = 15000) {
+async function req(method, path, body, timeoutMS = 15000, extraHeaders = null) {
   const opts = { method, headers: {} }
+  if (extraHeaders) Object.assign(opts.headers, extraHeaders)
   if (body !== undefined) {
     opts.headers['Content-Type'] = 'application/json'
     opts.body = JSON.stringify(body)
@@ -40,23 +41,43 @@ async function req(method, path, body, timeoutMS = 15000) {
 // for tests that drive the transport directly.
 export const gateWatch = { onVerifyRequired: null }
 
+// Captcha (M4): the solved token rides in X-Captcha-Response, the header the
+// three guarded doors read. No token = no header (the server answers
+// captcha.required).
+const captchaHeaders = (token) => (token ? { 'X-Captcha-Response': token } : null)
+
 export const api = {
   me: () => req('GET', '/api/v1/me'),
   // Public capability flags: invite field required-or-absent on register,
   // email field + forgot flow available-or-hidden (A1 UX 收敛).
   siteConfig: () => req('GET', '/api/v1/site-config'),
-  login: (identifier, password) => req('POST', '/api/v1/login', { identifier, password }),
-  register: (email, nickname, password, invitationCode, pluginData) => req('POST', '/api/v1/register', { email, nickname, password, invitationCode, pluginData }),
+  login: (identifier, password, captchaToken = '') => req('POST', '/api/v1/login', { identifier, password }, 15000, captchaHeaders(captchaToken)),
+  login2fa: (code) => req('POST', '/api/v1/login/2fa', { code }),
+  register: (email, nickname, password, invitationCode, pluginData, captchaToken = '') => req('POST', '/api/v1/register', { email, nickname, password, invitationCode, pluginData }, 15000, captchaHeaders(captchaToken)),
   logout: () => req('POST', '/api/v1/logout'),
   changePassword: (currentPassword, newPassword) => req('POST', '/api/v1/me/password', { currentPassword, newPassword }),
   // A1 找回密码: forgot 恒 200（防邮箱枚举，未配置邮件时 503）；reset 消费
   // 单次令牌，失败统一「链接无效或已过期」。
-  forgotPassword: (email) => req('POST', '/api/v1/password/forgot', { email }),
+  forgotPassword: (email, captchaToken = '') => req('POST', '/api/v1/password/forgot', { email }, 15000, captchaHeaders(captchaToken)),
   resetPassword: (token, password) => req('POST', '/api/v1/password/reset', { token, password }),
   // 邮箱验证 (2026-11-02): verify 只发给当前登录账号自己填的邮箱；confirm 是
   // 单次令牌，失败一律同一句话（不透露令牌属于哪种失败）。
   requestEmailVerification: () => req('POST', '/api/v1/email/verify'),
   confirmEmailVerification: (token) => req('POST', '/api/v1/email/confirm', { token }),
+  // Third-party login (M5): the core owns the round-trip; the page only asks
+  // for the authorize URL and hands the browser to the provider.
+  externalStart: (plugin, provider, body = {}) =>
+    req('POST', `/api/v1/auth/external/${encodeURIComponent(plugin)}/${encodeURIComponent(provider)}/start`, body),
+  externalIdentities: () => req('GET', '/api/v1/me/external-identities'),
+  unlinkExternalIdentity: (id) => req('DELETE', `/api/v1/me/external-identities/${encodeURIComponent(id)}`),
+  // Passkeys (M6): credential management + discoverable passkey sign-in.
+  passkeys: () => req('GET', '/api/v1/me/passkeys'),
+  passkeyRegisterBegin: (name) => req('POST', '/api/v1/me/passkeys/register/begin', { name }),
+  passkeyRegisterFinish: (attestation) => req('POST', '/api/v1/me/passkeys/register/finish', attestation),
+  passkeyRename: (id, name) => req('PATCH', `/api/v1/me/passkeys/${encodeURIComponent(id)}`, { name }),
+  passkeyDelete: (id) => req('DELETE', `/api/v1/me/passkeys/${encodeURIComponent(id)}`),
+  loginPasskeyBegin: () => req('POST', '/api/v1/login/passkey/begin'),
+  loginPasskeyFinish: (assertion) => req('POST', '/api/v1/login/passkey/finish', assertion),
   // 站内通知 (2026-11-02): inbox 列表（分页 / 只看未读）与标记已读。
   notifications: (page, perPage, unread) =>
     req('GET', `/api/v1/me/notifications?page=${Number(page) || 1}&perPage=${Number(perPage) || 20}${unread ? '&unread=1' : ''}`),
@@ -89,6 +110,16 @@ export const api = {
   // avatar / own-player rename+delete.
   updateProfile: (nickname, email) => req('PUT', '/api/v1/me/profile', { nickname, email }),
   deleteAccount: (password) => req('DELETE', '/api/v1/me', { password }),
+  // Account security (M3): TOTP enrollment, recent-password re-auth for
+  // sensitive actions, and the login-device list.
+  totpSetup: (password) => req('POST', '/api/v1/me/2fa/setup', { password }),
+  totpEnable: (code) => req('POST', '/api/v1/me/2fa/enable', { code }),
+  totpDisable: (password) => req('POST', '/api/v1/me/2fa/disable', { password }),
+  totpBackupCodes: (password) => req('POST', '/api/v1/me/2fa/backup-codes', { password }),
+  reauth: (password, code = '') => req('POST', '/api/v1/me/reauth', code ? { password, code } : { password }),
+  sessions: () => req('GET', '/api/v1/me/sessions'),
+  revokeSession: (id) => req('DELETE', `/api/v1/me/sessions/${encodeURIComponent(id)}`),
+  revokeOtherSessions: () => req('POST', '/api/v1/me/sessions/revoke-others'),
   setAvatar: (textureId) => req('PUT', '/api/v1/me/avatar', { textureId }),
   resetAvatar: () => req('DELETE', '/api/v1/me/avatar'),
   renamePlayer: (pid, name) => req('PUT', `/api/v1/me/players/${pid}/name`, { name }),

@@ -96,6 +96,10 @@ func unknownEnv() []string {
 	return unknown
 }
 
+// UnknownEnv lists the set SKIN_* variables neither the process nor the
+// compose template reads; `skin-nexus doctor` reports them without logging.
+func UnknownEnv() []string { return unknownEnv() }
+
 // WarnUnknownEnv logs them once at boot. A clean environment logs nothing.
 func WarnUnknownEnv() {
 	unknown := unknownEnv()

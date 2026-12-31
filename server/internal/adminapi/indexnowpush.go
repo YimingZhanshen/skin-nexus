@@ -67,7 +67,7 @@ func (b *Backend) handleIndexNowPush(w http.ResponseWriter, r *http.Request) {
 	for _, row := range rows {
 		urls = append(urls, seo.XDefaultLocaleURL(base+"/skinlib/"+strconv.FormatInt(row.TID, 10)))
 	}
-	accepted, failed, firstStatus := b.IndexNow.Submit(ctx, urls, indexNowManualBatch)
+	accepted, failed, firstStatus := b.IndexNow.PushNow(ctx, urls, indexNowManualBatch)
 	if accepted+failed == 0 {
 		// The switch was flipped off between Ready() and the first batch:
 		// nothing left the box, so answer what is true now instead of a hollow

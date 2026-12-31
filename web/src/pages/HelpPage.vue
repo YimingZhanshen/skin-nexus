@@ -83,6 +83,9 @@ const verifyGate = computed(() => conf.value.verify_gate_enabled === true)
 
     <h3>{{ t('help.passwordTitle') }}</h3>
     <p class="muted">{{ t('help.passwordBody') }}</p>
+
+    <h3>{{ t('help.twoFactorTitle') }}</h3>
+    <p class="muted">{{ t('help.twoFactorBody') }}</p>
   </div>
 </template>
 

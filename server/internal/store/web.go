@@ -669,7 +669,9 @@ func (m *Mysql) AdminUsers(ctx context.Context, q string, page, size int) ([]map
 	}
 	rows, err := m.db.QueryContext(ctx,
 		`SELECT id, COALESCE(email,''), nickname, password_algo, player_limit,
-		        COALESCE(email_verified,0), COALESCE(permission,0), created_at
+		        COALESCE(email_verified,0), COALESCE(permission,0), created_at,
+		        COALESCE((SELECT 1 FROM user_totp t WHERE t.uid = users.id AND t.enabled = 1), 0),
+		        COALESCE((SELECT COUNT(*) FROM user_passkeys pk WHERE pk.uid = users.id), 0)
 		 FROM users `+where+` ORDER BY id DESC LIMIT ? OFFSET ?`,
 		append(args, size, dbx.Offset(page, size))...)
 	if err != nil {
@@ -680,15 +682,16 @@ func (m *Mysql) AdminUsers(ctx context.Context, q string, page, size int) ([]map
 	for rows.Next() {
 		var id, limit int64
 		var email, nick, algo string
-		var verified, perm int
+		var verified, perm, totp, passkeys int
 		var created time.Time
-		if err := rows.Scan(&id, &email, &nick, &algo, &limit, &verified, &perm, &created); err != nil {
+		if err := rows.Scan(&id, &email, &nick, &algo, &limit, &verified, &perm, &created, &totp, &passkeys); err != nil {
 			return nil, 0, err
 		}
 		out = append(out, map[string]interface{}{
 			"id": id, "email": email, "nickname": nick,
 			"passwordAlgo": algo, "playerLimit": limit,
 			"emailVerified": verified, "permission": perm,
+			"totpEnabled": totp, "passkeyCount": passkeys,
 			"createdAt": created.Format(time.RFC3339),
 		})
 	}

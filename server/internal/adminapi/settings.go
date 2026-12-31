@@ -6,8 +6,11 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
+	"skin-nexus/server/internal/captcha"
 	"skin-nexus/server/internal/i18n"
+	"skin-nexus/server/internal/siteurl"
 )
 
 // Settings panel (user directive, 2026-10-23): site knobs that used to live
@@ -56,6 +59,12 @@ var settingsWhitelist = []settingSpec{
 	{"require_verification", false, "register", false},
 	{"email_verify_grace_days", false, "register", false},
 	{"regs_per_ip", false, "register", false},
+	// 验证码（M4）：注册、密码登录、找回密码每次都要；选了服务商且两个
+	// 密钥都填了才启用（半填 = 关）。没有 env，默认值见 captcha.Defaults。
+	{"captcha_provider", false, "captcha", false},
+	{"captcha_site_key", false, "captcha", false},
+	{"captcha_secret_key", false, "captcha", true},
+	{"captcha_recaptcha_invisible", false, "captcha", false},
 	{"smtp_host", false, "mail", false},
 	{"smtp_port", false, "mail", false},
 	{"smtp_user", false, "mail", false},
@@ -74,6 +83,13 @@ var settingsWhitelist = []settingSpec{
 	// 访问日志诊断模式明细保留天数（2026-11-05 拍板，默认 90）。归入 security 组：
 	// 面板现有分组里没有独立的日志/留存组，明细行的留存即数据最小化策略，与安全同节。
 	{"access_detail_retention_days", false, "security", false},
+	// Passkey / WebAuthn（M6）：默认关；启用前提是生效的 site_url 为 https（或本机
+	// http://localhost），RP ID 取站点主机名，换域名后既有通行密钥全部失效。
+	{"passkey_enabled", false, "security", false},
+	// 日志文件轮换（M2.1）：按大小滚动；份数含当前文件，更旧的被删除。
+	// 设置保存后由 main 的 OnSettingChanged 热更新 writer 的原子上限。
+	{"log_max_file_mb", false, "logs", false},
+	{"log_max_files", false, "logs", false},
 	{"skin_domains", true, "ygg", false},
 	{"ygg_token_expire_1", false, "ygg", false}, // B5（blessing yggdrasil-connect 原名，callbacks.php:93-98 默认值）
 	{"ygg_token_expire_2", false, "ygg", false},
@@ -81,6 +97,11 @@ var settingsWhitelist = []settingSpec{
 	{"ygg_search_profile_max", false, "ygg", false},
 	{"ygg_rate_limit", false, "ygg", false},
 	{"ygg_mojang_fallback", false, "ygg", false}, // A2（2026-10-26）：官方 sessionserver 兜底，热开关——关=本地未命中直接 204
+	// 手动维护（M1.2）：管理员照常使用全站，其余人见维护页；游戏协议是否同停
+	// 由第二个开关决定，说明留空时维护页显示默认文案。
+	{"maintenance_enabled", false, "maintenance", false},
+	{"maintenance_block_protocols", false, "maintenance", false},
+	{"maintenance_message", false, "maintenance", false},
 	// OIDC device-code knobs: read LIVE by the provider (no restart), so the
 	// panel row shows 立即生效 via the restart flag being false.
 	{"oidc_device_lifetime", false, "oidc", false},
@@ -107,16 +128,20 @@ var settingsWhitelist = []settingSpec{
 // normalizes them here, the panel renders them as checkboxes, and
 // TestEveryBooleanSettingGetsAToggleWidget keeps the two sides in sync.
 var boolSettingKeys = map[string]bool{
-	"invite_required":      true,
-	"require_verification": true,
-	"indexnow_enabled":     true,
-	"union_enabled":        true,
-	"union_enable_update":  true,
-	"union_enable_oauth2":  true,
-	"union_resolve_names":  true,
-	"serveraccess_enabled": true,
-	"ygg_mojang_fallback":  true,
-	"cdn_enabled":          true,
+	"invite_required":             true,
+	"require_verification":        true,
+	"indexnow_enabled":            true,
+	"union_enabled":               true,
+	"union_enable_update":         true,
+	"union_enable_oauth2":         true,
+	"union_resolve_names":         true,
+	"serveraccess_enabled":        true,
+	"ygg_mojang_fallback":         true,
+	"cdn_enabled":                 true,
+	"maintenance_enabled":         true,
+	"maintenance_block_protocols": true,
+	"captcha_recaptcha_invisible": true,
+	"passkey_enabled":             true,
 }
 
 func (b *Backend) settingValue(ctx context.Context, key, def string) string {
@@ -306,6 +331,52 @@ func (b *Backend) handleSettingsPut(w http.ResponseWriter, r *http.Request) {
 		if len(val) > 4096 {
 			writeErrCode(w, http.StatusBadRequest, "announcement is limited to 4096 characters", i18n.MsgTooLong)
 			return
+		}
+	case "maintenance_message":
+		// Markdown, rendered through announce.Render (sanitised) on the
+		// maintenance page. Counted in characters, not bytes: the copy is
+		// mostly Chinese.
+		if utf8.RuneCountInString(val) > 2000 {
+			writeErrCode(w, http.StatusBadRequest, "maintenance message is limited to 2000 characters", i18n.MsgTooLong)
+			return
+		}
+	case "log_max_file_mb":
+		n, err := strconv.Atoi(val)
+		if err != nil || n < 1 || n > 100 {
+			writeErrCode(w, http.StatusBadRequest, "log file size limit must be an integer between 1 and 100 (MB)", i18n.MsgInvalidValue)
+			return
+		}
+		val = strconv.Itoa(n)
+	case "log_max_files":
+		n, err := strconv.Atoi(val)
+		if err != nil || n < 2 || n > 20 {
+			writeErrCode(w, http.StatusBadRequest, "log file count must be an integer between 2 and 20", i18n.MsgInvalidValue)
+			return
+		}
+		val = strconv.Itoa(n)
+	case "captcha_provider":
+		if !captcha.ValidProvider(val) {
+			writeErrCode(w, http.StatusBadRequest, "captcha provider must be none/turnstile/hcaptcha/recaptcha", i18n.MsgInvalidValue)
+			return
+		}
+	case "captcha_site_key", "captcha_secret_key":
+		if len(val) > 255 {
+			writeErrCode(w, http.StatusBadRequest, "captcha keys are limited to 255 characters", i18n.MsgTooLong)
+			return
+		}
+	case "passkey_enabled":
+		// Turning passkeys on is only meaningful on an address browsers accept
+		// for WebAuthn. Checked against the boot-resolved base (what the auth
+		// handlers will actually enforce until the next restart).
+		if val == "1" {
+			base := siteurl.Get()
+			if base == "" {
+				base = b.BaseURL
+			}
+			if _, _, ok := siteurl.PasskeyOrigin(base); !ok {
+				writeErrCode(w, http.StatusBadRequest, "passkeys need an https site_url (http is allowed only for localhost)", i18n.MsgPasskeySiteUnsupported)
+				return
+			}
 		}
 	}
 	if err := b.Store.SetOption(r.Context(), req.Key, val); err != nil {

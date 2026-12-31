@@ -36,6 +36,10 @@ func (m *Mysql) AdminSetPassword(ctx context.Context, uid int64, hash string) er
 // Lock the user first, then players before their uuid_map, credentials
 // and closet entries. The user row is removed last.
 //
+//	web_sessions / ygg_tokens / oidc refresh+access / user_closet /
+//	user_totp / user_backup_codes / login_challenges / external identities /
+//	passkeys / uuid_map of their players / players / the users row last.
+//
 // textures.uid (uploaded library files) and audit_log.actor_uid are
 // deliberately KEPT — shared-library + audit-history semantics (legacy had
 // no cascades either; orphan visibility beats silent data loss).
@@ -119,6 +123,13 @@ func deleteUserTx(ctx context.Context, tx *dbx.Tx, uid int64, retired *[][2]stri
 		// engine-specific CAST(int AS CHAR) is needed (PostgreSQL/SQLite reject
 		// that spelling and compare text to an integer otherwise).
 		{`DELETE FROM oidc_auth_requests WHERE subject = ?`, []any{strconv.FormatInt(uid, 10)}},
+		{`DELETE FROM user_totp WHERE uid = ?`, []any{uid}},
+		{`DELETE FROM user_backup_codes WHERE uid = ?`, []any{uid}},
+		{`DELETE FROM login_challenges WHERE uid = ?`, []any{uid}},
+		{`DELETE FROM external_identities WHERE uid = ?`, []any{uid}},
+		{`DELETE FROM external_login_states WHERE uid = ?`, []any{uid}},
+		{`DELETE FROM user_passkeys WHERE uid = ?`, []any{uid}},
+		{`DELETE FROM passkey_ceremonies WHERE uid = ?`, []any{uid}},
 		{`DELETE FROM users WHERE id = ?`, []any{uid}},
 	}
 	for _, s := range stmts {

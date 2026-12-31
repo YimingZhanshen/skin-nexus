@@ -8,7 +8,7 @@ import (
 )
 
 // The process owns the ticker. Bound every pass and interrupt active SQL on stop.
-func runMaintenance(ctx context.Context, interval time.Duration, pass func(context.Context)) {
+func runMaintenanceLoop(ctx context.Context, interval time.Duration, pass func(context.Context)) {
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 	for {

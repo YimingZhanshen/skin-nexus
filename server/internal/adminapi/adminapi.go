@@ -49,10 +49,10 @@ type Backend struct {
 	plugins        *PluginsDeps    // nil until MountPlugins (no plugin routes)
 	// Jobs is the durable plugin job queue (nil = jobs API disabled).
 	Jobs *jobs.Store
-	// IndexNow is the shared client the web API's event path already uses. The
-	// settings panel's manual push reads it through this field (nil = feature
-	// unused); event pushes keep using webapi's own wiring.
-	IndexNow *indexnow.Client
+	// IndexNow is the shared dispatcher the web API's event path already uses.
+	// The settings panel's manual push and ledger views read it through this
+	// field (nil = feature unused); both backends share the same submit ledger.
+	IndexNow *indexnow.Dispatcher
 	// indexnowPushMu single-flights manual pushes: a second click while the
 	// first run is still talking to the engine answers 409 instead of queueing.
 	indexnowPushMu sync.Mutex
@@ -125,13 +125,23 @@ func (b *Backend) Handler() http.Handler {
 	// Deployment self-check (U16): mutable configuration + filesystem + a real
 	// preview render, so it is a separate handler from the /status snapshot.
 	mux.HandleFunc("GET /api/admin/v1/diagnostics", b.auth(b.handleDiagnostics))
+	// Diagnostics archive + live log viewer (M2.2).
+	mux.HandleFunc("GET /api/admin/v1/diagnostics/logs", b.auth(b.handleDiagnosticsLogs))
+	mux.HandleFunc("GET /api/admin/v1/diagnostics/export", b.auth(b.handleDiagnosticsExport))
 	// Test send (U17): web session only, recipient always the caller's own
 	// address — there is no `to` field to turn this into a relay.
 	mux.HandleFunc("POST /api/admin/v1/mail-test", b.auth(b.handleMailTest))
+	// Captcha self-test (M4): verifies a token from the settings panel's
+	// widget with the saved keys — the same check the player doors run.
+	mux.HandleFunc("POST /api/admin/v1/captcha/test", b.auth(b.handleCaptchaTest))
 	// IndexNow manual push (settings panel): seeds the existing public library
 	// when the feature is switched on. Web session only — it has an outward
 	// side effect and needs a human actor for the audit row.
 	mux.HandleFunc("POST /api/admin/v1/indexnow/push", b.auth(b.handleIndexNowPush))
+	// IndexNow submit ledger (M7): counts + recent rows for the settings panel,
+	// and requeueing of failed rows (outward side effect → web session only).
+	mux.HandleFunc("GET /api/admin/v1/indexnow/submissions", b.auth(b.handleIndexNowSubmissions))
+	mux.HandleFunc("POST /api/admin/v1/indexnow/retry-failed", b.auth(b.handleIndexNowRetryFailed))
 	mux.HandleFunc("GET /api/admin/v1/users", b.auth(b.handleUsers))
 	mux.HandleFunc("GET /api/admin/v1/textures", b.auth(b.handleTextures))
 	mux.HandleFunc("GET /api/admin/v1/audit", b.auth(b.handleAudit))
@@ -161,6 +171,8 @@ func (b *Backend) Handler() http.Handler {
 	mux.HandleFunc("PUT /api/admin/v1/users/{id}/nickname", b.auth(b.handleUserSetNickname))
 	mux.HandleFunc("PUT /api/admin/v1/users/{id}/verification", b.auth(b.handleUserSetVerification))
 	mux.HandleFunc("PUT /api/admin/v1/users/{id}/permission", b.auth(b.handleUserSetPermission))
+	mux.HandleFunc("DELETE /api/admin/v1/users/{id}/2fa", b.auth(b.handleUserReset2FA))
+	mux.HandleFunc("DELETE /api/admin/v1/users/{id}/passkeys", b.auth(b.handleUserResetPasskeys))
 	mux.HandleFunc("DELETE /api/admin/v1/users/{id}", b.auth(b.handleUserDelete))
 	mux.HandleFunc("GET /api/admin/v1/users/{id}/closet", b.auth(b.handleAdminClosetList))
 	mux.HandleFunc("PUT /api/admin/v1/users/{id}/closet/{cid}", b.auth(b.handleAdminClosetRename))
@@ -220,8 +232,11 @@ func (b *Backend) Handler() http.Handler {
 	if b.Jobs != nil {
 		mux.HandleFunc("GET /api/admin/v1/jobs", b.auth(b.handleJobsList))
 		mux.HandleFunc("GET /api/admin/v1/jobs/{id}", b.auth(b.handleJobGet))
+		mux.HandleFunc("DELETE /api/admin/v1/jobs/{id}", b.auth(b.handleJobDelete))
 		mux.HandleFunc("POST /api/admin/v1/jobs/{id}/cancel", b.auth(b.handleJobCancel))
 		mux.HandleFunc("POST /api/admin/v1/jobs/{id}/resume", b.auth(b.handleJobResume))
+		mux.HandleFunc("POST /api/admin/v1/jobs/retry-failed", b.auth(b.handleJobsRetryFailed))
+		mux.HandleFunc("POST /api/admin/v1/jobs/delete-failed", b.auth(b.handleJobsDeleteFailed))
 	}
 	// 1 MiB body cap (review B P2) — admin JSON endpoints included. Package
 	// uploads are the exception: each one declares its own ceiling in the

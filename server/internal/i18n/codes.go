@@ -38,6 +38,9 @@ const (
 	MsgBadID         = "common.bad_id"         // a path or body id that is not a number, or is not positive
 	MsgInternal      = "common.internal"
 
+	// manual maintenance mode (M1.2): blocked API and plugin requests answer 503
+	MsgMaintenance = "maintenance.site"
+
 	// admin surface guards
 	MsgSuperAdminRequired = "admin.super_admin_required" // permission=2 account needed
 	MsgWebSessionRequired = "admin.web_session_required" // X-Admin-Token not accepted
@@ -79,6 +82,17 @@ const (
 	// deliberately collapses them into one message so the endpoint never says
 	// which check failed, and the code must not leak it either.
 	MsgResetLink = "auth.reset_link_invalid"
+
+	// two-factor authentication (TOTP) and session re-authentication.
+	// totp.invalid covers a wrong code, an expired window and a replayed step
+	// alike: the endpoint never says which one, so it must not leak a hint.
+	MsgTotpAlreadyEnabled = "totp.already_enabled"
+	MsgTotpNotEnabled     = "totp.not_enabled"
+	MsgTotpNotStarted     = "totp.setup_required"
+	MsgTotpInvalid        = "totp.invalid"
+	MsgTotpChallenge      = "totp.challenge_invalid" // missing, expired or burnt login challenge
+	MsgReauthRequired     = "auth.reauth_required"   // recent password (+TOTP) proof needed
+	MsgSessionNotFound    = "session.not_found"      // login-device row gone or not yours
 
 	// invitation gate
 	MsgInviteRequired = "invite.required"
@@ -144,6 +158,48 @@ const (
 	MsgEmailLink            = "email.link_invalid"        // unknown / expired / used token
 	MsgEmailSendFailed      = "email.verification_failed" // mail transport failed
 
+	// captcha (M4): bot check on register, password login and forgot-password.
+	// Missing token is the visitor's 400, a rejected token 403, and every
+	// provider or configuration failure 503 (fail-closed).
+	MsgCaptchaRequired    = "captcha.required"
+	MsgCaptchaFailed      = "captcha.failed"
+	MsgCaptchaUnavailable = "captcha.unavailable"
+	// The admin test button refused before any network call: nothing usable
+	// is saved yet.
+	MsgCaptchaNotConfigured = "captcha.not_configured"
+
+	// third-party login (M5): the core owns state/PKCE/callback and the
+	// account rules; a plugin only builds the authorize URL and exchanges the
+	// callback code. These codes travel as JSON errors on the start/unlink
+	// endpoints and as the ?ext_error= value the callback redirect carries.
+	MsgExternalProviderUnknown  = "external.provider_unknown"
+	MsgExternalUnavailable      = "external.unavailable"
+	MsgExternalFailed           = "external.failed"
+	MsgExternalCancelled        = "external.cancelled"
+	MsgExternalStateInvalid     = "external.state_invalid"
+	MsgExternalIdentityInvalid  = "external.identity_invalid"
+	MsgExternalEmailConflict    = "external.email_conflict"
+	MsgExternalEmailRequired    = "external.email_required"
+	MsgExternalInviteRequired   = "external.invite_required"
+	MsgExternalRegisterCapped   = "external.register_capped"
+	MsgExternalRegisterDenied   = "external.register_denied"
+	MsgExternalBoundElsewhere   = "external.bound_elsewhere"
+	MsgExternalAlreadyBound     = "external.already_bound"
+	MsgExternalLastMethod       = "external.last_method"
+	MsgExternalIdentityNotFound = "external.identity_not_found"
+
+	// passkeys / WebAuthn (M6). verification_failed collapses every failed
+	// ceremony check (bad challenge, expired ceremony, unknown credential,
+	// bad signature, sign-counter replay): the endpoint never says which.
+	MsgPasskeyDisabled     = "passkey.disabled"
+	MsgPasskeyVerifyFailed = "passkey.verification_failed"
+	MsgPasskeyLastMethod   = "passkey.last_method"
+	MsgPasskeyNotFound     = "passkey.not_found"
+	MsgPasskeyDuplicate    = "passkey.duplicate"
+	// The settings panel refused to turn passkeys on because the effective
+	// site URL cannot host them (needs https, or http on localhost).
+	MsgPasskeySiteUnsupported = "passkey.site_unsupported"
+
 	// indexnow (manual push from the settings panel)
 	// The operator pressed the button before the feature was usable: the
 	// sentence names the missing half so the fix is obvious.
@@ -176,8 +232,10 @@ const (
 	MsgMarketUpstream = "market.upstream_error" // registry unreachable or answered wrongly
 
 	// background jobs
-	MsgJobNotFound     = "job.not_found"
-	MsgJobNotResumable = "job.not_resumable" // cancelled past its replay window
+	MsgJobNotFound         = "job.not_found"
+	MsgJobNotResumable     = "job.not_resumable"     // cancelled past its replay window
+	MsgJobNotDeletable     = "job.not_deletable"     // only failed (dead-letter) jobs can be deleted
+	MsgJobRetryUnavailable = "job.retry_unavailable" // the job's plugin is not loaded, so a retry would only churn the queue
 
 	// OIDC client registry + authorized-apps self-service
 	MsgOIDCSharedClient  = "oidc.shared_client"   // launcher-wide client, not deletable

@@ -169,7 +169,11 @@ func TestIndexNowPushNotConfigured(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			b, uid := indexNowPushBackend(t)
-			b.IndexNow = tc.client
+			if tc.client != nil {
+				b.IndexNow = indexnow.NewDispatcher(tc.client, b.Store)
+			} else {
+				b.IndexNow = nil
+			}
 			rec := httptest.NewRecorder()
 			b.handleIndexNowPush(rec, indexNowPushActorRequest(uid))
 			if rec.Code != http.StatusConflict {
@@ -191,7 +195,7 @@ func TestIndexNowPushSubmitsPublicPagesThroughAdminSession(t *testing.T) {
 	sink := &indexNowSink{}
 	srv := httptest.NewServer(sink.handler())
 	defer srv.Close()
-	b.IndexNow = indexNowPushClient(srv.URL)
+	b.IndexNow = indexnow.NewDispatcher(indexNowPushClient(srv.URL), b.Store)
 
 	publicTID := seedIndexNowTexture(t, b, uid, "public-hash", true)
 	privateTID := seedIndexNowTexture(t, b, uid, "private-hash", false)
@@ -240,7 +244,7 @@ func TestIndexNowPushPartialFailureReportsCounts(t *testing.T) {
 	sink := &indexNowSink{codes: []int{200, 500}}
 	srv := httptest.NewServer(sink.handler())
 	defer srv.Close()
-	b.IndexNow = indexNowPushClient(srv.URL)
+	b.IndexNow = indexnow.NewDispatcher(indexNowPushClient(srv.URL), b.Store)
 
 	rec := httptest.NewRecorder()
 	b.handleIndexNowPush(rec, indexNowPushActorRequest(uid))
@@ -274,7 +278,7 @@ func TestIndexNowPushToggleOffMidFlightAnswersNotConfigured(t *testing.T) {
 	calls := 0
 	client := indexNowPushClient(srv.URL)
 	client.Enabled = func() bool { calls++; return calls == 1 }
-	b.IndexNow = client
+	b.IndexNow = indexnow.NewDispatcher(client, b.Store)
 
 	rec := httptest.NewRecorder()
 	b.handleIndexNowPush(rec, indexNowPushActorRequest(uid))
@@ -301,7 +305,7 @@ func TestIndexNowPushBusy(t *testing.T) {
 	sink := &indexNowSink{}
 	srv := httptest.NewServer(sink.handler())
 	defer srv.Close()
-	b.IndexNow = indexNowPushClient(srv.URL)
+	b.IndexNow = indexnow.NewDispatcher(indexNowPushClient(srv.URL), b.Store)
 
 	b.indexnowPushMu.Lock()
 	defer b.indexnowPushMu.Unlock()

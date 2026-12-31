@@ -52,6 +52,9 @@ type Mysql struct {
 	now          func() time.Time
 	hashLocks    sync.Map      // active content address -> completion channel
 	hashSlots    chan struct{} // limits dedicated advisory-lock connections
+	// accountSecrets encrypts TOTP secrets at rest (AES-256-GCM via
+	// plugin.SecretBox). Nil = TOTP setup/verification refuses to run.
+	accountSecrets SecretCodec
 }
 
 // Open connects and pings the database, then hands the pool to the store.
@@ -157,6 +160,10 @@ func (m *Mysql) VerifyPassword(ctx context.Context, uid int64, password string) 
 		return false, err
 	}
 	switch {
+	// Accounts that only sign in through an external identity (M5) carry no
+	// password. They must never pass a password check, not even with "".
+	case algo == "none":
+		return false, nil
 	case strings.HasPrefix(algo, "legacy"):
 		if strings.HasPrefix(hash, "$2") || strings.HasPrefix(hash, "$argon2") {
 			return auth.VerifyPHC(password, hash), nil // self-describing

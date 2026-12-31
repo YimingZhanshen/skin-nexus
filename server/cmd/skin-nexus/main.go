@@ -28,6 +28,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -37,10 +38,12 @@ import (
 	"skin-nexus/server/internal/appearance"
 	"skin-nexus/server/internal/auth"
 	"skin-nexus/server/internal/avatargen"
+	"skin-nexus/server/internal/captcha"
 	"skin-nexus/server/internal/config"
 	"skin-nexus/server/internal/indexnow"
 	"skin-nexus/server/internal/jobs"
 	"skin-nexus/server/internal/logx"
+	"skin-nexus/server/internal/maint"
 	"skin-nexus/server/internal/metrics"
 	"skin-nexus/server/internal/migrate"
 	"skin-nexus/server/internal/oidc"
@@ -99,35 +102,9 @@ func buildVersionInfo() (string, string, string) {
 }
 
 func main() {
-	if len(os.Args) > 1 && os.Args[1] == "verify-proxy" {
-		if err := runVerifyProxy(context.Background(), os.Args[2:]); err != nil {
-			fmt.Fprintln(os.Stderr, err)
-			os.Exit(1)
-		}
-		return
-	}
-	if len(os.Args) > 1 && os.Args[1] == "version" {
-		fmt.Println("skin-nexus", version)
-		return
-	}
-	if len(os.Args) > 1 && os.Args[1] == "migrate" {
-		if err := migrate.RunCLI(os.Args[2:], os.Stdout); err != nil {
-			fmt.Fprintln(os.Stderr, "migrate:", err)
-			os.Exit(1)
-		}
-		return
-	}
-	if len(os.Args) > 1 && os.Args[1] == "redetect-models" {
-		if err := runRedetectModels(os.Args[2:], os.Stdout); err != nil {
-			fmt.Fprintln(os.Stderr, "redetect-models:", err)
-			os.Exit(1)
-		}
-		return
-	}
-	if len(os.Args) > 1 && os.Args[1] == "fsck" {
-		if err := runFSCK(os.Args[2:], os.Stdout); err != nil {
-			fmt.Fprintln(os.Stderr, "fsck:", err)
-			os.Exit(1)
+	if code, handled := runCLI(os.Args[1:], os.Stdin, os.Stdout, os.Stderr); handled {
+		if code != 0 {
+			os.Exit(code)
 		}
 		return
 	}
@@ -136,6 +113,11 @@ func main() {
 	if err != nil {
 		logx.Fatal("config", "error", err)
 	}
+	// File logging first: everything logged from here on — including the
+	// unknown-env warning right below — also lands in <data>/logs/skin-nexus.log.
+	// Limits start at the panel defaults and are refreshed from the options
+	// once the store is open.
+	logWriter := logx.Install(cfg.DataDir, logx.DefaultMaxFileMB<<20, logx.DefaultMaxFiles)
 	// A typo'd SKIN_* variable is otherwise invisible: the site starts, uses the
 	// default, and the operator believes they configured it.
 	config.WarnUnknownEnv()
@@ -164,12 +146,39 @@ func main() {
 	}
 	defer st.Close()
 
+	// Log rotation limits (M2.1): options win over the defaults; the writer
+	// reads atomics, so a settings save applies without a restart.
+	applyLogSettings := func() {
+		if logWriter == nil {
+			return
+		}
+		mb, files := logx.DefaultMaxFileMB, logx.DefaultMaxFiles
+		if v, ok, err := st.GetOption(context.Background(), "log_max_file_mb"); err == nil && ok {
+			if n, err := strconv.Atoi(strings.TrimSpace(v)); err == nil && n >= logx.MinMaxFileMB && n <= logx.MaxMaxFileMB {
+				mb = n
+			}
+		}
+		if v, ok, err := st.GetOption(context.Background(), "log_max_files"); err == nil && ok {
+			if n, err := strconv.Atoi(strings.TrimSpace(v)); err == nil && n >= logx.MinMaxFiles && n <= logx.MaxMaxFiles {
+				files = n
+			}
+		}
+		logWriter.SetLimits(int64(mb)<<20, files)
+	}
+	applyLogSettings()
+
 	// Phase 3 / plan option A (2026-10-23): tracked migrations. Runs on every
 	// SKIN_AUTO_MIGRATE boot — new files reach EXISTING databases (the
 	// empty-DB-only path left 0006 unapplied on the live test instance);
 	// schema_migrations markers skip completed files, duplicate-object
 	// collisions from pre-tracking databases are tolerated, all else fatal.
 	if cfg.AutoMigrate {
+		// Pending migrations on SQLite: snapshot the database first. A failed
+		// backup aborts the boot — migrating without a rollback point is worse
+		// than refusing to start.
+		if _, err := backupBeforeMigrate(context.Background(), cfg, st); err != nil {
+			logx.Fatal("pre-migrate backup failed; refusing to migrate without a rollback point", "error", err)
+		}
 		if err := migrate.ApplySQLDirTracked(st.DB(), cfg.MigrationsDir, st.Engine()); err != nil {
 			logx.Fatal("schema", "error", err)
 		}
@@ -245,6 +254,23 @@ func main() {
 		ygg.ConfigureClientIP(enabled, headers)
 	}
 	applyCDN()
+	// CAPTCHA provider origins widen the site CSP only while a provider is
+	// enabled (M4). Read at boot and re-evaluated when the captcha settings
+	// change; the header wrapper reads the atomic pointer per request, so the
+	// disabled state keeps the shipped policy byte for byte.
+	var captchaCSP atomic.Pointer[cspExtras]
+	applyCaptchaCSP := func() {
+		cfgCap := captcha.Load(func(key string) (string, bool) {
+			v, ok, err := st.GetOption(context.Background(), key)
+			return v, ok && err == nil
+		})
+		ex := cspExtras{}
+		if captcha.Enabled(cfgCap) {
+			ex.script, ex.style, ex.connect, ex.frame = captcha.CSPOrigins(cfgCap.Provider)
+		}
+		captchaCSP.Store(&ex)
+	}
+	applyCaptchaCSP()
 	if os.Getenv("SKIN_SKIN_DOMAINS") == "" {
 		if v, ok, err := st.GetOption(context.Background(), "skin_domains"); err == nil && ok && v != "" {
 			for _, d := range strings.Split(v, ",") {
@@ -332,6 +358,15 @@ func main() {
 	} else {
 		pluginSecrets = box
 	}
+	// Account security (M3): TOTP secrets at rest use their own box so rotating
+	// plugin secrets never orphans two-factor enrollments. Same env override as
+	// the plugin box; the default key file is account-secrets.key in the data
+	// directory and must travel with the data volume's backups.
+	if box, err := plugin.NewSecretBox(os.Getenv("SKIN_PLUGIN_SECRET_KEY"), filepath.Join(cfg.DataDir, "account-secrets.key")); err != nil {
+		slog.Warn("account security: secret box disabled; two-factor setup will fail until the key is readable", "error", err)
+	} else {
+		st.SetAccountSecrets(box)
+	}
 	var trustKeys signedpkg.Keyring
 	if cfg.PluginTrustKeys != "" {
 		if keys, err := signedpkg.ParseKeys(cfg.PluginTrustKeys); err != nil {
@@ -354,8 +389,11 @@ func main() {
 		Store:           pluginStore{st: st},
 		SecretBox:       pluginSecrets,
 		SessionResolver: pluginSessionResolver{st: st},
-		SessionCookie:   "skin_session",
-		ClientIP:        ygg.ClientIP,
+		// Uninstall removes this plugin's external-login bindings and pending
+		// states; disabling keeps them (the entry hides, the bindings stay).
+		PurgeExternalLogin: st.DeleteExternalLoginByPlugin,
+		SessionCookie:      "skin_session",
+		ClientIP:           ygg.ClientIP,
 		AccessLog: func(ctx context.Context, name, method, path, ip string, status, ms int64, tier string, uid int64) {
 			outcome := accesslog.OutcomeOK
 			switch {
@@ -508,7 +546,7 @@ func main() {
 	maintenanceCtx, stopMaintenance := context.WithCancel(context.Background())
 	var maintenance sync.WaitGroup
 	maintenance.Go(func() {
-		runMaintenance(maintenanceCtx, 6*time.Hour, func(bg context.Context) {
+		runMaintenanceLoop(maintenanceCtx, 6*time.Hour, func(bg context.Context) {
 			if n, err := st.PurgeAccessLogs(bg, 90*24*time.Hour); err == nil && n > 0 {
 				slog.Info("access_logs: purged rows older than 90d", "count", n)
 			}
@@ -535,6 +573,28 @@ func main() {
 			} else if n > 0 {
 				slog.Info("ygg_join_sessions: purged expired row(s)", "count", n)
 			}
+			if n, err := st.PurgeExpiredExternalLoginStates(bg); err != nil {
+				slog.Warn("external_login_states: purge failed", "error", err)
+			} else if n > 0 {
+				slog.Info("external_login_states: purged expired row(s)", "count", n)
+			}
+			if n, err := st.PurgeExpiredLoginChallenges(bg); err != nil {
+				slog.Warn("login_challenges: purge failed", "error", err)
+			} else if n > 0 {
+				slog.Info("login_challenges: purged expired row(s)", "count", n)
+			}
+			if n, err := st.PurgeExpiredPasskeyCeremonies(bg); err != nil {
+				slog.Warn("passkey_ceremonies: purge failed", "error", err)
+			} else if n > 0 {
+				slog.Info("passkey_ceremonies: purged expired row(s)", "count", n)
+			}
+			// IndexNow ledger keeps accepted rows for 90 days for the panel's
+			// recent list; failed and pending rows stay until reset or retried.
+			if n, err := st.PurgeIndexNowSubmissions(bg, time.Now().UTC().Add(-90*24*time.Hour)); err != nil {
+				slog.Warn("indexnow_submissions: purge failed", "error", err)
+			} else if n > 0 {
+				slog.Info("indexnow_submissions: purged accepted rows older than 90d", "count", n)
+			}
 		})
 	})
 	backend := webapi.New(st, ts, yggSvc)
@@ -560,7 +620,34 @@ func main() {
 	if u, err := url.Parse(cfg.BaseURL); err == nil {
 		indexNow.Host = u.Hostname()
 	}
-	backend.IndexNow = indexNow
+	// The submit ledger (M7) sits between the site and the engine: every URL
+	// is recorded first, then attempted immediately; failures are retried by a
+	// 90s sweep while the panel switch is on.
+	indexNowQueue := indexnow.NewDispatcher(indexNow, st)
+	backend.IndexNow = indexNowQueue
+	indexNowCtx, indexNowCancel := context.WithCancel(context.Background())
+	go func() {
+		ticker := time.NewTicker(90 * time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-indexNowCtx.Done():
+				return
+			case <-ticker.C:
+				if !indexNowQueue.Ready() {
+					continue
+				}
+				sctx, cancel := context.WithTimeout(indexNowCtx, 30*time.Second)
+				attempted, accepted, failed, err := indexNowQueue.AttemptDue(sctx)
+				cancel()
+				if err != nil {
+					slog.Warn("indexnow: retry sweep", "error", err)
+				} else if attempted > 0 {
+					slog.Info("indexnow: retry sweep", "attempted", attempted, "accepted", accepted, "failed", failed)
+				}
+			}
+		}
+	}()
 	// The SPA gates its authorized-apps/device pages on this flag; without it
 	// those nav entries lead to a 404 whenever OIDC is off.
 	backend.OIDCEnabled = cfg.OIDCEnabled
@@ -594,6 +681,9 @@ func main() {
 	backend.PluginUI = pluginHost.UI
 	backend.PluginHostInfo = pluginHost.HostInfo
 	backend.PluginFormData = pluginHost.ValidateFormData
+	backend.ExternalProviders = pluginHost.ExternalProviders
+	backend.CallExternalAuthorize = pluginHost.CallExternalAuthorize
+	backend.CallExternalExchange = pluginHost.CallExternalExchange
 	backend.Account = &account.Service{
 		Store: st, Textures: ts, MaxChars: 3, OIDCEnabled: cfg.OIDCEnabled,
 		CheckGuard: pluginHost.CheckGuard, EmitEvent: pluginHost.EmitEvent,
@@ -703,13 +793,18 @@ func main() {
 	defer rateLimiter.Stop()
 	yggSvc.Limiter = rateLimiter
 	backend.Limiter = rateLimiter
+	// Launcher two-factor (M3.3): an account with TOTP confirmed on the web
+	// logs in with "password + 6-digit code" in the single launcher field; the
+	// failure counter and lockout share 2fa:<uid> with the web login.
+	yggSvc.TOTP = st
+	yggSvc.TotpHint = func(lang string) string { return webi18n.T(lang, "ui.yggTotpHint") }
 	if unionOut != nil {
 		backend.MountUnion(unionOut, ustack.names, &ustack.reads)
 	}
 	pub := publicapi.New(st, ts)
 	pub.TextureURL = pluginHost.TextureURL
 	admin := adminapi.New(st, yggSvc)
-	admin.IndexNow = indexNow       // event, strike/delete and manual settings-panel pushes share the web path's client
+	admin.IndexNow = indexNowQueue  // event, strike/delete and manual settings-panel pushes share the web path's queue and ledger
 	admin.Account = backend.Account // deletion runs through the same guards/events as the user path
 	admin.Jobs = jobs.New(st.DBX())
 	// The panel asks the *same* question the user centre asks, about the same
@@ -768,6 +863,13 @@ func main() {
 		case "cdn_enabled", "cdn_headers":
 			applyCDN()
 			slog.Info("cdn: hot apply", "key", key, "value", value)
+		case "log_max_file_mb", "log_max_files":
+			applyLogSettings()
+			slog.Info("logs: limits updated", "key", key, "value", value)
+		case "captcha_provider", "captcha_site_key", "captcha_secret_key", "captcha_recaptcha_invisible":
+			// Only the key name is logged: captcha_secret_key's value is a credential.
+			applyCaptchaCSP()
+			slog.Info("captcha: csp sources refreshed", "key", key)
 		}
 	}
 	// Dashboard storage card: sum of texture files on disk (the textures
@@ -805,6 +907,18 @@ func main() {
 		"ygg_search_profile_max": "5",
 		"ygg_rate_limit":         "1000",
 		"ygg_mojang_fallback":    boolStr(mojangFallbackDefault),
+		// 手动维护（M1.2）：默认关；说明留空时维护页显示默认文案。
+		"maintenance_enabled":         "0",
+		"maintenance_block_protocols": "0",
+		"maintenance_message":         "",
+		// 日志文件轮换（M2.1）：单个文件上限（MB）与保留份数（含当前文件）。
+		"log_max_file_mb": strconv.Itoa(logx.DefaultMaxFileMB),
+		"log_max_files":   strconv.Itoa(logx.DefaultMaxFiles),
+		// 验证码（M4）：无 env，默认关闭；双钥填全才启用。
+		"captcha_provider":            captcha.Defaults["captcha_provider"],
+		"captcha_site_key":            captcha.Defaults["captcha_site_key"],
+		"captcha_secret_key":          captcha.Defaults["captcha_secret_key"],
+		"captcha_recaptcha_invisible": captcha.Defaults["captcha_recaptcha_invisible"],
 		// Union group (2026-10-24): option-first, env fallback, blessing 原名
 		"union_enabled":                boolStr(cfg.UnionEnabled),
 		"union_api_root":               cfg.UnionAPIRoot,
@@ -1107,13 +1221,23 @@ func main() {
 		}
 		slog.Info("client IP: X-Forwarded-For accepted only from", "value", strings.Join(cfg.TrustedProxies, ", "))
 	}
+	// 手动维护（M1.2）：会话里的管理员（permission > 0）照常使用全站；其余人
+	// 只放行登录等必要入口，其余请求由 maint 返回维护页或 503。挂在 accesslog
+	// 之内、pub.WrapRoot 之外：CustomSkinAPI 的 GET /{player}.json 属于游戏协议，
+	// 随 maintenance_block_protocols 一起停。
+	maintGate := maint.NewGate(st, func(r *http.Request) bool {
+		_, staff := sessionViewer(st, r)
+		return staff
+	}, cfg.SiteName)
 	// securityHeaders must be the outermost wrapper: pub.WrapRoot answers the
 	// CustomSkinAPI `GET /{player}.json` routes itself, so anything it wraps
 	// never sees a header applied underneath it. accesslog.Observe sits just
 	// inside it: it notes the status code and a bounded body prefix for the
 	// diagnostic detail rows and forwards every byte (see internal/accesslog/
 	// observe.go — it persists nothing by itself).
-	srv := newHTTPServer(addr, securityHeaders(accesslog.Observe(pub.WrapRoot(gzipHandler(root))), cspExtras{script: cspScript, connect: cspConnect}))
+	srv := newHTTPServer(addr, securityHeadersWith(accesslog.Observe(maintGate.Wrap(pub.WrapRoot(gzipHandler(root)))),
+		func(*http.Request) cspExtras { return *captchaCSP.Load() },
+		cspExtras{script: cspScript, connect: cspConnect}))
 	if err := sastack.startRetention(context.Background()); err != nil {
 		logx.Fatal("serveraccess retention", "error", err)
 	}
@@ -1148,6 +1272,7 @@ func main() {
 		return drainAndStop(grace, srv, func() {
 			stopMaintenance()
 			unionCancel()
+			indexNowCancel()
 			for _, queue := range []*jobs.Background{backend.MailTasks, indexNow.Tasks} {
 				shutdown.Go(func() { queue.Shutdown(grace) })
 			}

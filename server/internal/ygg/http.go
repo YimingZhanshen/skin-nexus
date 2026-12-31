@@ -16,6 +16,7 @@ import (
 	"sync/atomic"
 
 	"skin-nexus/server/internal/accesslog"
+	"skin-nexus/server/internal/webi18n"
 )
 
 // Metadata is the ALI discovery document (live-capture shape,
@@ -390,12 +391,30 @@ func (a *API) handleAuthenticate(w http.ResponseWriter, r *http.Request) {
 	}
 	t, players, err := a.svc.Authenticate(r.Context(), req.Username, req.Password, req.ClientToken, req.RequestUser)
 	if err != nil {
+		var locked *TOTPLockedError
+		if errors.As(err, &locked) {
+			ra := int(locked.RetryAfter.Seconds()) + 1
+			w.Header().Set("Retry-After", strconv.Itoa(ra))
+			a.accessLog(r, accesslog.Entry{Kind: accesslog.YggAuthenticate,
+				Outcome: accesslog.OutcomeDenied, Who: req.Username, Detail: "totp_locked"})
+			writeError(w, http.StatusTooManyRequests, "TooManyRequests", "Too many failed attempts. Please try again later.")
+			return
+		}
 		if a.svc.Limiter != nil {
 			a.svc.Limiter.Fail(idKey)
 		}
+		detail := "invalid_credentials"
+		msg := "Invalid credentials. Invalid username or password."
+		if errors.Is(err, ErrTOTPRequired) {
+			// Additive: only accounts that confirmed TOTP reach this branch; the
+			// body keeps the frozen {error,errorMessage} shape and status, the
+			// message tells the launcher user the concatenation rule.
+			detail = "totp_required"
+			msg = a.svc.totpHint(webi18n.ResolveLang(r))
+		}
 		a.accessLog(r, accesslog.Entry{Kind: accesslog.YggAuthenticate,
-			Outcome: accesslog.OutcomeFail, Who: req.Username, Detail: "invalid_credentials"})
-		writeError(w, http.StatusForbidden, "ForbiddenOperationException", "Invalid credentials. Invalid username or password.")
+			Outcome: accesslog.OutcomeFail, Who: req.Username, Detail: detail})
+		writeError(w, http.StatusForbidden, "ForbiddenOperationException", msg)
 		return
 	}
 	if a.svc.Limiter != nil {

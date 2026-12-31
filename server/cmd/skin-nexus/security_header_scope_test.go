@@ -35,7 +35,9 @@ func TestSecurityHeadersWrapTheWholeRootHandler(t *testing.T) {
 	if i := strings.Index(args, ","); i >= 0 {
 		args = strings.TrimSpace(args[i+1:])
 	}
-	if !strings.HasPrefix(args, "securityHeaders(") {
+	// securityHeadersWith is the same wrapper with a per-request extra source
+	// (the captcha provider origins); both must sit outermost.
+	if !strings.HasPrefix(args, "securityHeaders(") && !strings.HasPrefix(args, "securityHeadersWith(") {
 		t.Errorf("the outermost wrapper is %q; the CustomSkinAPI routes answered inside pub.WrapRoot then get no security headers at all",
 			args)
 	}

@@ -174,7 +174,7 @@ JWT access token 实测形状：`aud="2"（shared_client_id）、sub=uid、scope
 |---|---|---|
 | 邮箱验证门 | 🔧 语义（2026-11-12 起管两侧） | 网页侧 403 门就位；开门顺序必须是「看未验证计数 → 配发信 → 设宽限 → 开门」（深说见下） |
 | `uploadableTextures` 按能力位裁剪 | 🔧 取舍 | 恒答 `skin,cape`，与不按类型设限的上传一致；按位裁剪要先重做权限模型，不算缺口（深说见下） |
-| 纹理广场 · OAuth 社交登录 · API PAT 面 · 积分商城 · 2FA · 验证码 · `/api` 根装饰 | ➖ 超出兼容范围 | 老站的增强面，不在「协议与数据可直迁」的口径内（站内通知另见下） |
+| 纹理广场 · OAuth 社交登录 · API PAT 面 · 积分商城 · `/api` 根装饰 | ➖ 超出兼容范围 | 老站的增强面，不在「协议与数据可直迁」的口径内（站内通知另见下） |
 | 站内通知 | 🔧 语义 | 我方是处置决定的留痕收件箱：90 天保留、拉取式未读角标，不做评论/@ 等社交流 |
 | 删除材质后已下发的纹理 URL | 🔧 取舍 | 删除保证源站停供 + 留证，**不保证**旧缓存副本失效——hash 即 URL，无法主动失效（深说见下） |
 | 私有材质的渲染面 | 🔧 偏差备案（2026-11-04 起） | 私有渲染仅作者/管理员可取；旧直链对匿名访客变 404（深说见下） |
@@ -184,11 +184,16 @@ JWT access token 实测形状：`aud="2"（shared_client_id）、sub=uid、scope
 | 行 id 不复用 | 🔧 偏差备案 | 四引擎保 id 单调；MariaDB InnoDB 计数器理论可回收，未复现只备案（深说见下） |
 | 「换肤必须先入柜」 | ➖ 不复刻 | 拍板：那是老站 UI 流程而非数据约束，强加会破坏已验收的 setSkin 直连；衣柜按收藏集合上线 |
 | 认证限流返回 429 | 🔧 偏差备案 | legacy 契约从未定义限流；只追加 TooManyRequests，冻结的错误体形状不变，阈值面板可调 |
+| 两步验证（2FA）与登录设备 | 🔧 加性行为（2026-12-21 起） | 仅对在网页开启 TOTP 的账号生效：启动器密码栏填「原密码 + 当前 6 位验证码」（直接拼接、无空格、不接受备用码、refresh 不变）；未开启的账号交互与现行完全一致（深说见下） |
+| 人机验证（验证码） | 🔧 加性行为（2026-12-21 起） | 默认关闭；开启后注册/密码登录/找回密码需带 `X-Captcha-Response` 令牌，校验失败或不可用一律拒绝；不影响 Yggdrasil 与已登录会话（深说见下） |
+| 第三方登录 | 🔧 加性行为（2026-12-21 起） | 不内置任何提供商；由声明 `login:provider` 的插件提供，核心负责 state/PKCE/回调校验/账号规则/2FA/审计；首次登录建无密码账号（可找回密码设密），不按邮箱自动绑定（深说见下） |
+| 通行密钥（Passkey / WebAuthn） | ✨ 加性功能（2026-12-21 起） | 默认关闭的增强面，不属于老站协议：仅新增 `/api/v1/me/passkeys*` 与 `/api/v1/login/passkey/*` 网页接口，不改 Yggdrasil 与老站任何端点（深说见下） |
 | 老站 `password` 列为空的账号 | 🔧 偏差备案（2026-11-07 起） | 空摘要一律先拒；空密码列不再能用任何密码登录，需找回密码或管理员代设（深说见下） |
 | `skinDomains` 带端口条目 | 🔧 偏差备案（2026-11-09 起） | 为带端口条目追加去端口孪生（只增不改）；无端口部署输出一模一样（深说见下） |
 | `skinDomains` 条目的大小写 | 🔧 偏差备案（2026-11-13 起） | 为条目追加小写孪生（只增不改）；另归一 `bs_root` 消重复行（深说见下） |
 | `uploadableTextures` 属性的签名 | 🔧 已知偏差（取证 2026-11-07） | 唯独该 property 不签（恒值无授权信息）；补齐属客户端可见 wire 面变更，不动（深说见下） |
 | `api/profiles/minecraft/{name}` 别名、`minecraftservices/publickeys` | ➖ 不复刻 | 旧站自身 404，平价即可 |
+| 维护模式下的协议端点 | 🔧 偏差备案（2026-12-21 起） | 站长手动开维护且勾「同时停用游戏协议」时，游戏/纹理端点回 503；Yggdrasil 沿用冻结错误体 `ForbiddenOperationException`（深说见下） |
 
 <details>
 <summary>§4 表注：各项的完整行为描述、背景与「行为变化要记账」——升级/迁移前读这里</summary>
@@ -261,5 +266,55 @@ JWT access token 实测形状：`aud="2"（shared_client_id）、sub=uid、scope
   AsterYggdrasil `properties.rs:66-71`）是逐条签所有 property。该偏差保持现状：补齐签名会改变
   客户端可见的 wire 面，只有具备启动器兼容性证据时才作为独立协议变更评估，不混入常规维护。
   出处：仓库外 `analysis/g10-e3-protocol-surface.md`。
+- **维护模式下的协议端点**：维护模式是站长手动开关（面板「站点维护」或 CLI `maintenance on`），
+  不是老站的行为。默认 `maintenance_block_protocols` 关闭时只挡网页与站内 API，`/api/yggdrasil/*`、
+  `/textures/*`、`/avatar/*`、CustomSkinAPI 等游戏面照常，玩家进服不受影响；站长勾选第二个开关后
+  协议端点一并回 503，其中 `/api/yggdrasil/*` 沿用冻结错误体
+  `{"error":"ForbiddenOperationException","errorMessage":"<本地化提示>"}`
+  （HTTP 503、`Cache-Control: no-store`），其余协议端点回 503 纯文本。
+  管理员（带 `skin_session` 且 `permission>0`）不受维护门限制。
+- **两步验证（2FA）与登录设备**：网页「个人资料 → 账号安全」开启 TOTP（RFC 6238：HMAC-SHA1、6 位、
+  30 秒、允许 ±1 步时钟漂移），确认时一次性给出 10 个备用码（单次有效，仅网页可用）；密钥密文落库
+  （AES-256-GCM，密钥盒用 `account-secrets.key` 或 `SKIN_PLUGIN_SECRET_KEY`），已用步号防同码重放。
+  **启动器语义（加性）**：开启 TOTP 的账号在 `authserver/authenticate` / `signout` 的 `password`
+  字段里按「原密码 + 当前 6 位验证码」直接拼接（末 6 位须全为数字，中间不加空格；原密码仍按既有
+  12 算式 + argon2id 校验）；备用码不接受，`refresh` 不需要密码、照常工作。失败仍是 403
+  `ForbiddenOperationException` 与冻结的 `{error,errorMessage}` 形状，只有 `errorMessage` 换成
+  本地化提示（`ui.yggTotpHint`，含拼接规则、不回显密码或验证码）；失败计数写共享限流键
+  `2fa:<uid>`，与网页 2FA 登录同一把锁（锁定期满后 429 `TooManyRequests` + `Retry-After`）。
+  未开启 TOTP 的账号走原路径，契约测试零改动。逃生口：管理员面板「重置两步验证」（审计
+  `user_2fa_reset`）与 CLI `disable-2fa <email|nickname|uid>`（审计 `cli_disable_2fa`）。
+  网页侧：密码通过后不建会话，改发 5 分钟一次性挑战（`skin_2fa` cookie 仅限 `/api/v1/login/2fa`，
+  5 次错码作废）；登录设备列表只展示会话摘要前 16 位，可按条撤销或退出其他设备；敏感操作可要求
+  10 分钟内重新验证密码（+ TOTP 码）。
+- **人机验证（验证码）**：默认关闭（`captcha_provider=none`），站长在面板「验证码（人机验证）」组
+  选择 Cloudflare Turnstile / hCaptcha / reCAPTCHA v2（可选隐形）并填好两个密钥后生效，口径对齐
+  NextSkin ADR-0038：服务端 `siteverify` 校验失败即拒绝（fail-closed）；令牌被拒或服务商报告的主机名
+  与 `site_url` 主机名不符 403 `captcha.failed`，服务商不可达、响应异常或本站密钥被拒 503
+  `captcha.unavailable`，缺 `X-Captcha-Response` 头 400 `captcha.required`，校验在认证限流与写库之前。
+  仅作用于注册、密码登录、找回密码三个网页入口（`/api/yggdrasil/*` 等游戏协议与已登录会话不受影响，
+  老站无此门）；`/api/v1/site-config` 仅在启用时下发服务商/站点密钥，CSP 按服务商自动追加源。
+  逃生口：CLI `disable-captcha`（审计 `cli_disable_captcha`，保留已存密钥）。
+- **第三方登录**：核心不内置任何提供商，只提供插件接口（`login:provider` + manifest `login` 块，
+  详见 [`plugin-spec.md`](plugin-spec.md) §10.6），社区插件负责拼授权地址与用 `skin.net.post` 换身份。
+  回调固定为 `{siteurl}/api/v1/auth/external/{plugin}/{provider}/callback`；state 与
+  `skin_ext_state` cookie 绑定、单次消费、10 分钟有效，PKCE S256 verifier 加密存储。
+  首次登录需提供商返回可用邮箱且站内未占用（**绝不按邮箱自动绑定**已有账号，提示先用原方式登录再到
+  个人资料绑定），受邀请码、`regs_per_ip` 与注册 guard 约束；新账号 `password_algo='none'`，
+  密码登录不可用，可走「忘记密码」设密。绑定需已登录且 10 分钟内通过密码复核；解绑最后一个登录方式
+  被拒（409 `external.last_method`）；插件停用只隐藏入口、卸载才删绑定与待处理 state。
+  开启 TOTP 的账号登录后仍进两步验证；老站无此接口，不属兼容缺口。
+- **通行密钥（Passkey）**：默认关闭（`passkey_enabled=0`），启用要求站点地址为 https 主机名
+  （本机调试允许 `http://localhost`，IP 地址站点拒绝）；RP ID 绑定 `site_url` 的主机名，换域名后
+  旧凭据失效需重新登记。登记走 `POST /api/v1/me/passkeys/register/begin|finish`（需 10 分钟内密码
+  复核；resident key required、attestation `none`、UV preferred），另提供列表、重命名（PATCH）、
+  删除（DELETE）；`skin_pk` cookie 绑定 5 分钟单次 ceremony，凭据 ID 全局唯一（冲突 409
+  `passkey.duplicate`）。登录走 `POST /api/v1/login/passkey/begin|finish`（匿名，按 IP 限流与失败
+  锁定，discoverable 断言 `userHandle` = uid 8 字节大端）：**跳过 TOTP**，仍过封禁（403
+  `auth.banned`）与 `auth.login.check` guard；签名计数必须前进，否则拒绝（401
+  `passkey.verification_failed`）并写审计 `passkey_clone_detected`。删除最后一个登录方式被拒
+  （409 `passkey.last_method`，无密码且无第三方绑定时）；管理员可在用户管理重置（`DELETE
+  /api/admin/v1/users/{id}/passkeys`，审计 `user_passkeys_reset`）。启动器 / Yggdrasil 契约零改动，
+  老站无此功能，不属兼容缺口。
 
 </details>

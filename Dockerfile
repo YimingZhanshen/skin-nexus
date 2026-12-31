@@ -48,7 +48,7 @@ RUN CGO_ENABLED=0 go build \
 # stay on floating tags on purpose — `--pull` in CI refetches them, so a rebuild
 # is the patch, and the running binary reports the exact Go version it was built
 # with on the admin status page.
-FROM alpine:3.24
+FROM alpine:3.25
 RUN apk add --no-cache ca-certificates tzdata
 WORKDIR /app
 COPY --from=server /out/skin-nexus /app/skin-nexus

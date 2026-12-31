@@ -57,6 +57,64 @@ func TestScopedFetchAndErrors(t *testing.T) {
 	}
 }
 
+func TestScopedPostPolicy(t *testing.T) {
+	type seen struct {
+		method, contentType, accept, auth, ua, body string
+	}
+	got := make(chan seen, 8)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		buf := make([]byte, 256)
+		n, _ := r.Body.Read(buf)
+		got <- seen{
+			method: r.Method, contentType: r.Header.Get("Content-Type"),
+			accept: r.Header.Get("Accept"), auth: r.Header.Get("Authorization"),
+			ua: r.Header.Get("User-Agent"), body: string(buf[:n]),
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"ok":true}`))
+	}))
+	defer srv.Close()
+	base := strings.Replace(srv.URL, "127.0.0.1", "localhost", 1)
+	s := NewScoped(Policy{Hosts: []string{"localhost"}, AllowLoopback: true, MaxBytes: 64, Timeout: time.Second})
+
+	res, err := s.Post(context.Background(), base+"/token",
+		map[string]string{"Content-Type": "application/x-www-form-urlencoded", "Authorization": "Basic abc", "Accept": "application/json"},
+		[]byte("grant_type=authorization_code&code=xyz"))
+	if err != nil || res.Status != 200 || string(res.Body) != `{"ok":true}` {
+		t.Fatalf("post = %+v %v", res, err)
+	}
+	req := <-got
+	if req.method != "POST" || req.contentType != "application/x-www-form-urlencoded" ||
+		req.accept != "application/json" || req.auth != "Basic abc" ||
+		req.ua != "SkinNexus-Plugin/1.0" || req.body != "grant_type=authorization_code&code=xyz" {
+		t.Fatalf("upstream saw %+v", req)
+	}
+
+	for _, tc := range []struct {
+		name    string
+		headers map[string]string
+		body    []byte
+		url     string
+		code    string
+	}{
+		{"host header", map[string]string{"Host": "evil.test"}, nil, base + "/token", "net.invalid_header"},
+		{"proxy header", map[string]string{"X-Forwarded-For": "1.2.3.4"}, nil, base + "/token", "net.invalid_header"},
+		{"crlf value", map[string]string{"Accept": "a\r\nX-Injected: 1"}, nil, base + "/token", "net.invalid_header"},
+		{"oversized body", nil, []byte(strings.Repeat("a", MaxPostBytes+1)), base + "/token", "net.invalid_body"},
+		{"blocked host", nil, []byte("x"), "https://evil.example/token", "net.blocked_host"},
+	} {
+		if _, err := s.Post(context.Background(), tc.url, tc.headers, tc.body); err == nil || err.(*PolicyError).Code != tc.code {
+			t.Fatalf("%s: error = %v, want %s", tc.name, err, tc.code)
+		}
+	}
+	// The rejected attempts must not have reached the upstream handler.
+	select {
+	case extra := <-got:
+		t.Fatalf("rejected request reached upstream: %+v", extra)
+	default:
+	}
+}
+
 func TestScopedRejectsPrivatePeerInProduction(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write([]byte("ok"))

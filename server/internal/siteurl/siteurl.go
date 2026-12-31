@@ -19,6 +19,8 @@
 package siteurl
 
 import (
+	"net"
+	"net/url"
 	"path"
 	"strconv"
 	"strings"
@@ -77,6 +79,26 @@ func AvatarUser(uid int64) string {
 		return ""
 	}
 	return Get() + "/avatar/user/" + strconv.FormatInt(uid, 10)
+}
+
+// PasskeyOrigin derives the WebAuthn relying-party ID (hostname) and origin
+// (scheme://host[:port]) from a base address. Browsers only allow passkeys on
+// https, or on http for localhost; WebAuthn RP IDs must be domain strings, so
+// IP literals are refused too.
+func PasskeyOrigin(base string) (rpID, origin string, ok bool) {
+	u, err := url.Parse(strings.TrimRight(strings.TrimSpace(base), "/"))
+	if err != nil || u.Hostname() == "" {
+		return "", "", false
+	}
+	scheme := strings.ToLower(u.Scheme)
+	host := strings.ToLower(u.Hostname())
+	if net.ParseIP(host) != nil {
+		return "", "", false
+	}
+	if scheme != "https" && !(scheme == "http" && host == "localhost") {
+		return "", "", false
+	}
+	return host, scheme + "://" + strings.ToLower(u.Host), true
 }
 
 // Page joins base path segments into one absolute link, e.g.

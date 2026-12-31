@@ -59,13 +59,23 @@ func (c *Client) KeyFile() (string, bool) {
 // before promising the operator anything.
 func (c *Client) Ready() bool { return c.active() }
 
-// Submit pushes urls in chunks and reports how many chunks the endpoint
-// accepted or rejected, plus the first non-2xx status seen (0 when the
-// failure was transport-level). Push stays silent for event traffic; a manual
-// admin action needs these counts. A failed chunk never stops later chunks.
-func (c *Client) Submit(ctx context.Context, urls []string, batchSize int) (acceptedBatches, failedBatches, firstFailStatus int) {
+// BatchResult is the outcome of one Submit request. Status is the HTTP code
+// (0 when the request never got an answer); Err carries a build/transport
+// failure and is nil for any HTTP response.
+type BatchResult struct {
+	Status int
+	Err    error
+}
+
+// Accepted reports whether the engine answered with a 2xx.
+func (r BatchResult) Accepted() bool { return r.Err == nil && r.Status >= 200 && r.Status < 300 }
+
+// SubmitResults pushes urls in chunks and returns one result per chunk in
+// order. An inactive client or an empty list sends nothing and returns nil.
+// A failed chunk never stops later chunks.
+func (c *Client) SubmitResults(ctx context.Context, urls []string, batchSize int) []BatchResult {
 	if !c.active() || len(urls) == 0 {
-		return 0, 0, 0
+		return nil
 	}
 	if batchSize <= 0 {
 		batchSize = MaxBatch
@@ -85,9 +95,17 @@ func (c *Client) Submit(ctx context.Context, urls []string, batchSize int) (acce
 		}
 		httpc = &clone
 	}
+	results := make([]BatchResult, 0, (len(urls)+batchSize-1)/batchSize)
 	for start := 0; start < len(urls); start += batchSize {
 		if ctx.Err() != nil {
-			failedBatches += 1 + (len(urls)-start-1)/batchSize
+			// A cancelled caller must not keep walking the remaining chunks:
+			// the fork's bounded runner relies on this early exit. Each
+			// untouched chunk is reported as a failed batch so Submit and the
+			// M7 ledger still account for every URL.
+			remaining := 1 + (len(urls)-start-1)/batchSize
+			for i := 0; i < remaining; i++ {
+				results = append(results, BatchResult{Err: ctx.Err()})
+			}
 			break
 		}
 		end := start + batchSize
@@ -98,14 +116,14 @@ func (c *Client) Submit(ctx context.Context, urls []string, batchSize int) (acce
 		req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
 		if err != nil {
 			slog.Warn("indexnow: build request", "error", err)
-			failedBatches++
+			results = append(results, BatchResult{Err: err})
 			continue
 		}
 		req.Header.Set("Content-Type", "application/json; charset=utf-8")
 		resp, err := httpc.Do(req)
 		if err != nil {
 			slog.Warn("indexnow: submit", "error", err)
-			failedBatches++
+			results = append(results, BatchResult{Err: err})
 			continue
 		}
 		// Drain small replies for connection reuse without buffering the peer's body.
@@ -113,13 +131,26 @@ func (c *Client) Submit(ctx context.Context, urls []string, batchSize int) (acce
 		_ = resp.Body.Close()
 		if resp.StatusCode >= 300 {
 			slog.Warn("indexnow: submit", "status", resp.StatusCode)
-			failedBatches++
-			if firstFailStatus == 0 {
-				firstFailStatus = resp.StatusCode
-			}
+		}
+		results = append(results, BatchResult{Status: resp.StatusCode})
+	}
+	return results
+}
+
+// Submit pushes urls in chunks and reports how many chunks the endpoint
+// accepted or rejected, plus the first non-2xx status seen (0 when the
+// failure was transport-level). Push stays silent for event traffic; a manual
+// admin action needs these counts. A failed chunk never stops later chunks.
+func (c *Client) Submit(ctx context.Context, urls []string, batchSize int) (acceptedBatches, failedBatches, firstFailStatus int) {
+	for _, r := range c.SubmitResults(ctx, urls, batchSize) {
+		if r.Accepted() {
+			acceptedBatches++
 			continue
 		}
-		acceptedBatches++
+		failedBatches++
+		if firstFailStatus == 0 && r.Status >= 300 {
+			firstFailStatus = r.Status
+		}
 	}
 	return acceptedBatches, failedBatches, firstFailStatus
 }

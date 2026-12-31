@@ -55,6 +55,11 @@ type RuntimeConfig struct {
 	Jobs      *jobs.Store       // durable plugin job queue (nil = jobs disabled)
 	JobsReady <-chan struct{}   // close after boot wiring, nil for fully wired standalone hosts
 
+	// PurgeExternalLogin removes the plugin's external-login bindings and
+	// pending states on uninstall; it returns the deleted row counts. Wired by
+	// main to the same store the core sign-in flow reads.
+	PurgeExternalLogin func(ctx context.Context, plugin string) (identities, states int64, err error)
+
 	HookTimeout  time.Duration // default 100ms
 	AuthTimeout  time.Duration // default 50ms
 	RouteTimeout time.Duration // default 1s

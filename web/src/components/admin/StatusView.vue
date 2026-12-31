@@ -3,9 +3,9 @@
 // build metadata, runtime/environment, site paths, dependencies and modules —
 // plus the deployment self-check (U16), which reads live configuration rather
 // than the boot snapshot and is therefore fetched separately.
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, onBeforeUnmount, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { fetchJSON } from '../../adminApi.js'
+import { fetchJSON, downloadFile } from '../../adminApi.js'
 import { formatWhen } from '../../format.js'
 
 const { t } = useI18n()
@@ -18,6 +18,88 @@ const diagBusy = ref(false)
 const mailBusy = ref(false)
 const mailMsg = ref('')
 const mailErr = ref('')
+
+// Diagnostics archive export (M2.2)
+const exportBusy = ref(false)
+const exportErr = ref('')
+const exportOk = ref('')
+
+// Live log viewer (M2.2): newest first, paged back with cursors. Auto-refresh
+// only polls the first page — once the operator loaded older lines a poll
+// would pull the list out from under them, so it pauses for that view.
+const logRows = ref([])
+const logLevel = ref('')
+const logQuery = ref('')
+const logCursor = ref('')
+const logHasMore = ref(false)
+const logPaged = ref(false)
+const logBusy = ref(false)
+const logErr = ref('')
+const logAuto = ref(false)
+let logSeq = 0
+let logPoll = null
+
+function stopLogPoll() {
+  if (logPoll) { clearInterval(logPoll); logPoll = null }
+}
+
+async function loadLogs(append = false) {
+  if (logBusy.value) return
+  logBusy.value = true
+  logErr.value = ''
+  const mine = ++logSeq
+  const qs = new URLSearchParams({ limit: '200' })
+  if (logLevel.value) qs.set('level', logLevel.value)
+  if (logQuery.value.trim()) qs.set('q', logQuery.value.trim())
+  if (append && logCursor.value) qs.set('cursor', logCursor.value)
+  try {
+    const d = await fetchJSON(`/api/admin/v1/diagnostics/logs?${qs}`)
+    if (mine !== logSeq) return
+    const entries = d.entries || []
+    logRows.value = append ? [...logRows.value, ...entries] : entries
+    logCursor.value = d.next_cursor || ''
+    logHasMore.value = !!d.next_cursor
+  } catch (e) {
+    if (mine === logSeq) logErr.value = e.message
+  } finally {
+    if (mine === logSeq) logBusy.value = false
+  }
+}
+
+function searchLogs() {
+  logPaged.value = false
+  logCursor.value = ''
+  logHasMore.value = false
+  loadLogs(false)
+}
+
+function moreLogs() {
+  if (!logHasMore.value || logBusy.value) return
+  logPaged.value = true
+  loadLogs(true)
+}
+
+watch(logAuto, (on) => {
+  stopLogPoll()
+  if (!on) return
+  if (!logPaged.value) loadLogs(false)
+  logPoll = setInterval(() => {
+    if (!logPaged.value && !logBusy.value) loadLogs(false)
+  }, 5000)
+})
+
+const logLevelClass = (l) => ({ ERROR: 'danger', WARN: 'gold' }[String(l || '').toUpperCase()] || 'dim')
+
+async function exportBundle() {
+  if (exportBusy.value) return
+  exportBusy.value = true
+  exportErr.value = ''
+  exportOk.value = ''
+  try {
+    const name = await downloadFile('/api/admin/v1/diagnostics/export', 'skin-nexus-diagnostics.zip')
+    exportOk.value = t('admin.diagBundleExportDone', { name })
+  } catch (e) { exportErr.value = e.message } finally { exportBusy.value = false }
+}
 
 const build = computed(() => {
   const s = status.value || {}
@@ -79,6 +161,12 @@ onMounted(async () => {
     status.value = await fetchJSON('/api/admin/v1/status')
   } catch (e) { error.value = e.message }
   loadDiag()
+  loadLogs(false)
+})
+
+onBeforeUnmount(() => {
+  logSeq++
+  stopLogPoll()
 })
 </script>
 
@@ -148,11 +236,18 @@ onMounted(async () => {
     <section class="status-section">
       <div class="diag-head">
         <h3>{{ t('admin.diagTitle') }}</h3>
-        <button class="secondary" :disabled="diagBusy" @click="loadDiag">
-          {{ diagBusy ? t('admin.diagChecking') : t('admin.diagRecheck') }}
-        </button>
+        <div class="diag-head-actions">
+          <button class="secondary" :disabled="exportBusy" @click="exportBundle">
+            {{ exportBusy ? t('admin.diagBundleExporting') : t('admin.diagBundleExport') }}
+          </button>
+          <button class="secondary" :disabled="diagBusy" @click="loadDiag">
+            {{ diagBusy ? t('admin.diagChecking') : t('admin.diagRecheck') }}
+          </button>
+        </div>
       </div>
       <div class="muted diag-intro">{{ t('admin.diagIntro') }}</div>
+      <div class="success" role="status" v-if="exportOk">{{ exportOk }}</div>
+      <div class="error" role="alert" v-if="exportErr">{{ exportErr }}</div>
       <div class="error" role="alert" v-if="diagError">{{ diagError }}</div>
       <template v-if="diag && diag.items">
         <div class="diag-row" v-for="it in diag.items" :key="it.id">
@@ -173,6 +268,38 @@ onMounted(async () => {
         <div class="muted diag-at">{{ t('admin.diagCheckedAt') }} {{ formatTime(diag.checked_at) }}</div>
       </template>
     </section>
+
+    <section class="status-section">
+      <div class="diag-head">
+        <h3>{{ t('admin.logsTitle') }}</h3>
+      </div>
+      <div class="muted diag-intro">{{ t('admin.logsHint') }}</div>
+      <div class="logs-bar">
+        <select v-model="logLevel" @change="searchLogs" :aria-label="t('admin.logsLevel')" style="max-width: 160px;">
+          <option value="">{{ t('admin.logsLevelAll') }}</option>
+          <option value="error">{{ t('admin.logsLevelError') }}</option>
+          <option value="warn">{{ t('admin.logsLevelWarn') }}</option>
+          <option value="info">{{ t('admin.logsLevelInfo') }}</option>
+          <option value="debug">{{ t('admin.logsLevelDebug') }}</option>
+        </select>
+        <input v-model="logQuery" :placeholder="t('admin.logsSearchPlaceholder')" style="max-width: 240px;"
+               :aria-label="t('admin.logsSearchPlaceholder')" @keyup.enter="searchLogs" />
+        <button class="secondary" :disabled="logBusy" @click="searchLogs">{{ t('admin.logsRefresh') }}</button>
+        <label class="logs-auto"><input type="checkbox" v-model="logAuto" /> {{ t('admin.logsAuto') }}</label>
+        <span class="muted" v-if="logBusy">{{ t('common.loading') }}</span>
+      </div>
+      <div class="error" role="alert" v-if="logErr">{{ logErr }}</div>
+      <div class="logs-box" v-if="logRows.length">
+        <div class="log-line" v-for="(row, i) in logRows" :key="i">
+          <span class="badge log-level" :class="logLevelClass(row.level)">{{ row.level || '—' }}</span>
+          <span class="log-text">{{ row.line }}</span>
+        </div>
+      </div>
+      <p class="muted" v-else-if="!logBusy && !logErr">{{ t('admin.logsEmpty') }}</p>
+      <button class="secondary" style="margin-top: 12px;" v-if="logHasMore" :disabled="logBusy" @click="moreLogs">
+        {{ t('admin.logsOlder') }}
+      </button>
+    </section>
   </div>
 </template>
 
@@ -187,7 +314,15 @@ onMounted(async () => {
 .status-badges { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
 .diag-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
 .diag-head h3 { margin: 0; }
+.diag-head-actions { display: flex; gap: 8px; flex-wrap: wrap; }
 .diag-intro { font-size: var(--fs-xs); margin: 8px 0 16px; }
+.logs-bar { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin: 0 0 12px; }
+.logs-auto { display: inline-flex; align-items: center; gap: 4px; font-size: var(--fs-xs); color: var(--muted); }
+.logs-box { max-height: 480px; overflow: auto; border: 1px solid var(--line); border-radius: 8px; padding: 8px; }
+.log-line { display: flex; gap: 8px; align-items: flex-start; padding: 4px 0; border-top: 1px solid var(--line); }
+.log-line:first-child { border-top: 0; }
+.log-level { flex: 0 0 auto; min-width: 4.5em; text-align: center; font-size: var(--fs-xs); }
+.log-text { font-family: var(--mono, ui-monospace, monospace); font-size: var(--fs-xs); color: var(--text); white-space: pre-wrap; overflow-wrap: anywhere; min-width: 0; }
 .diag-row { display: flex; gap: 12px; align-items: flex-start; padding: 12px 0; border-top: 1px solid var(--line); }
 .diag-row:first-of-type { border-top: 0; }
 .diag-row .badge { flex: 0 0 auto; min-width: 5.5em; text-align: center; }

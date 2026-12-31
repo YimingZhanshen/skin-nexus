@@ -193,7 +193,7 @@ app 进程能看到哪些变量，取决于 compose 文件里 `environment:` 段
 | `SKIN_SKIN_DOMAINS` | 面板真源 | 空 | 皮肤域白名单，逗号分隔；不接联盟填本站域名，接入 MUA Union 以联盟公布清单为准（改动会破坏联盟互认） |
 | `SKIN_INVITE_REQUIRED` | 面板真源 | `false` | 注册强制邀请码（等价老站必填语义） |
 | `SKIN_REQUIRE_VERIFICATION` | 面板真源 | `false` | 邮箱验证门（面板可热切），**2026-11-12 起同时管两侧**：Minecraft 进服与网页身份操作一起拦，公开浏览不受影响；**permission=2 超管豁免**（发信坏了总得有人能修）。开之前先看部署自检的「邮箱验证门」一行；**迁移站先配好发信、留足宽限期再开**（导进来的老账号默认全未验证） |
-| `SKIN_INDEXNOW_ENABLED` | 面板真源 | `false` | IndexNow 收录通知开关（立即生效）。**默认关——开启等于把站点 URL 提交给微软 Bing 收录**：材质发布/删除/改公开性时提交 `/skinlib/{id}`（每批 ≤10，失败只记日志），并对外提供 `/{密钥}.txt` 校验文件。面板「站点设置」另有「立即推送现有公开页面」动作：任意管理员会话一次性提交首页、`/skinlib` 与最多 5000 个公开详情页（单飞防连点，审计 `indexnow_manual_push`） |
+| `SKIN_INDEXNOW_ENABLED` | 面板真源 | `false` | IndexNow 收录通知开关（立即生效）。**默认关——开启等于把站点 URL 提交给微软 Bing 收录**：材质发布/删除/改公开性时提交 `/skinlib/{id}`（每批 ≤10），并对外提供 `/{密钥}.txt` 校验文件。**提交先落台账再发送**：失败按退避（1 分钟 → 5 分钟 → 30 分钟 → 2 小时 → 6 小时）自动重试，5 次仍失败标终态 `failed`，后台每 90 秒扫一次到期记录；已接受的记录保留 90 天后清理（待提交/失败保留供排查）。面板「站点设置 → 搜索引擎收录」组展示已接受/待提交/失败计数、最近 10 条记录（状态、URL、尝试次数、HTTP、下次重试或更新时间、错误）与「重试失败记录」按钮（把失败行重置为待提交并立即尝试；开关关闭时不写账不发送，接口回 409）。「立即推送现有公开页面」动作：任意管理员会话一次性提交首页、`/skinlib` 与最多 5000 个公开详情页（单飞防连点，审计 `indexnow_manual_push`；同样先落账）。事件与手动推送的 URL 均带 `?hl=zh-CN`，与 sitemap/canonical 对齐 |
 | `SKIN_INDEXNOW_KEY` | 环境变量 | 空 | IndexNow 校验密钥（8-128 位 `[a-zA-Z0-9-_]`）。留空或格式非法 = 不发送、校验文件不出门 |
 
 <details>
@@ -474,7 +474,7 @@ hub 会主动回调本站 `api/union/member/*`，每次请求带三头签名，�
 | `SKIN_PLUGINS_DIR` | 可选 | `<data>/plugins` | 插件包目录 |
 | `SKIN_SIGN_KEY` | 可选 | `<data>/sign-key.pem` | Yggdrasil 纹理签名私钥，**丢失 = 全网皮肤失效，务必纳入定期备份** |
 | `SKIN_PLUGIN_STATE_DIR` | 可选 | `<data>/plugins/.state` | 安装与回滚记录、目录摘要、未完成的切换日志，**需与插件目录和数据库一起备份** |
-| `SKIN_PLUGIN_SECRET_KEY` | 可选 | 无 → 自动生成 `<data>/plugin-secrets.key` | 插件配置密钥的主密钥（AES-256-GCM），**需一并备份** |
+| `SKIN_PLUGIN_SECRET_KEY` | 可选 | 无 → 自动生成 `<data>/plugin-secrets.key` 与 `<data>/account-secrets.key` | 插件配置与账号两步验证（TOTP）密钥的加密主密钥（AES-256-GCM），**需一并备份** |
 | `SKIN_LEGACY_ENV` | 可选 | 无 | **从老站迁移且用户密码非 bcrypt/argon2 PHC 格式时必设**：指向挂载进容器的老站 `.env`（盐链来源），否则这些存量用户无法登录（见 [migration.md](migration.md)） |
 
 **建表与迁移**
@@ -653,7 +653,7 @@ docker compose pull && docker compose up -d    # 只换容器，卷不动，数�
 
 | 卷 | 内容 | 备份方式 |
 |---|---|---|
-| `skin-data` | textures/、sign-key.pem、oidc-key.pem、themes/、union 密钥 | 见下 |
+| `skin-data` | textures/、sign-key.pem、oidc-key.pem、plugin-secrets.key、account-secrets.key、themes/、union 密钥、logs/、backups/ | 见下 |
 | `skin-db` | 内置 MySQL 数据（外部库模式无此卷，用你自己的 mysqldump 方案） | `mysqldump` |
 
 ```bash
@@ -671,6 +671,9 @@ docker compose exec db sh -c 'exec mysqldump -uskin -p"$MYSQL_PASSWORD" skin_nex
 > `sign-key.pem` 是纹理签名私钥（**首次启动自动生成**，RSA-4096），建议额外**加密后异地**备份一份；
 > `oidc-key.pem` 与它分离（免密登录 token 专用），**仅在 `SKIN_OIDC_ENABLED=true` 时生成**——
 > OIDC 关闭时文件不存在属正常，开启后首启自动生成。两钥互不代替，都纳入备份。
+> `account-secrets.key` 是账号两步验证（TOTP）密钥密文的加密钥匙（首次启动自动生成；设置了
+> `SKIN_PLUGIN_SECRET_KEY` 时改用该 env 值、不落此文件）。丢了它，已开启两步验证的账号无法校验
+> 验证码——用管理员面板「重置两步验证」或 CLI `disable-2fa` 让玩家重新绑定即可恢复。
 
 服务器接入的租户、服务器、策略、白名单、封禁、事件、凭据摘要/吊销状态与删除期限都在数据库备份中。`skin-data` 还需覆盖插件主密钥 `plugin-secrets.key`；可选 verify-proxy 的凭据文件与私有 CA 不在数据库内，必须单独加密备份并限制为 owner-only。备份不包含任何可恢复的 credential secret 明文。
 
@@ -771,6 +774,12 @@ pg_restore --dbname=skin_nexus_restore "$BACKUP_DIR/skin_nexus.dump"
 
 不要把旧备份直接覆盖到更新状态的生产库：备份可能回滚已吊销凭据或已承诺的删除期限，这类恢复必须作为安全事件审批。
 
+#### 迁移前自动备份与 `backup` 命令
+
+- **SQLite**：启动迁移发现待执行文件时，先写 `<data>/backups/pre-migrate-<UTC>.db`（`VACUUM INTO` 一致性快照，保留最近 3 份）再迁移；备份失败会**中止启动**，宁可不起也不在没有回滚点的情况下迁移。手工立即备份用 `skin-nexus backup [--out <路径>]`（默认 `<data>/backups/manual-<UTC>.db`，不覆盖已存在文件）。`skin-data` 整卷 tar 已覆盖 `backups/` 与 `logs/`。
+- **MySQL / PostgreSQL**：应用无法安全快照外部库，升级前按上面的 mysqldump / pg_dump 方案自行导出；`backup` 命令会打印对应命令并以退出码 2 结束，启动日志也会打 WARN 提醒。`doctor` 的 `backups` 一项显示最近一份迁移前快照的文件名与时间（仅 SQLite 会生成）。
+- **从快照恢复**：停应用 → 删除原库文件及同目录的 `-wal`/`-shm` → 把快照复制回主库路径 → 用升级前的旧镜像/二进制启动。迁移后新版可能已写入数据，回退前先确认这段数据可以接受丢失。
+
 ### 2.7 日志与排错
 
 <details>
@@ -794,6 +803,19 @@ pg_restore --dbname=skin_nexus_restore "$BACKUP_DIR/skin_nexus.dump"
 docker compose logs -f skin-nexus          # 应用日志
 docker compose logs --tail 50 db          # 内置库日志
 ```
+
+**文件日志与轮换**：服务启动后同时把日志写一份到 `<data>/logs/skin-nexus.log`（文件 0600、目录 0700），
+按大小轮换为 `.1`…`.N`（N 为保留份数）。默认单文件 10 MB、保留 5 份，可在面板「站点设置 → 日志文件」
+调 `log_max_file_mb`（1–100）与 `log_max_files`（2–20）——保存即生效，调小会立刻裁掉多余旧文件。
+写文件失败不影响请求（只在 stderr 每 60 秒提醒一次）；`logs/` 建不出来时退回仅 stderr，容器 stdout 照常。
+
+**面板里的日志与诊断包**：「运行状态 → 服务日志」查看 `<data>/logs` 下的日志，支持级别与关键字筛选、
+「加载更早」（按文件 + 偏移游标反向翻页，单次最多 500 行，单次扫描上限 8 MB）以及 5 秒自动刷新。
+同页「导出诊断包」下载 `skin-nexus-diagnostics-<UTC>.zip`，固定 7 个文件：`summary.json`、
+`settings.json`、`env.json`、`plugins.json`、`jobs.json`、`logs/tail.log`（最近 2 MB）、`README.txt`。
+导出前统一脱敏：数据目录路径、URL 里的用户信息、查询里的 `token`/`code`/`secret`、Bearer、JWT、
+邮箱与公网 IP 换成占位符；私网与环回地址保留；secret 设置项只写「是否已设置」不写值。**对外发送前
+请先解压逐个文件看一遍**（包内 `README.txt` 写了同一份规则）；每次导出写审计 `diagnostics_export`。
 
 | 现象 | 处理 |
 |---|---|
@@ -855,6 +877,134 @@ docker compose logs --tail 50 db          # 内置库日志
 
 > 注意 `.env` 的行尾：面板编辑器保存下来的文件可能没有行尾换行，用 `echo 'K=V' >> .env` 会把上一条粘进同
 > 一行（`sed -i` 改单行不受影响）。改完 `cat -A .env | tail -5` 确认一眼，省一次启动失败。
+
+### 2.9 维护模式与命令行应急入口
+
+**维护模式**：面板「站点设置 → 站点维护」三个开关（也可命令行 `maintenance on`），对选项做
+2 秒缓存后热读——面板或命令行改完数秒内生效，不用重启容器。
+
+- 开启后**管理员照常使用全站**（登录着管理员账号的浏览器），页头下方有维护提示条链接回设置页。
+- 访客的页面（`/`、皮肤库、用户中心、`/admin*` 等）回 **503** 内联维护页：站名、`maintenance_message`
+  的 Markdown 说明（留空则用默认文案）、60 秒自动刷新、管理员登录链接 `/login`；`/api/*` 回 503
+  JSON（错误码 `maintenance.site`）。
+- 保持开放：`/login`、`/forgot-password`、`/reset-password`、`/email-verify`、登录/找回密码/邮箱
+  验证/登出等认证接口、`/api/v1/setup*`、`/api/v1/site-config`、`/api/v1/me`、`/healthz`、`/metrics`、
+  `/sitemap.xml`、`robots.txt`、`llms.txt`、IndexNow key 文件与前端静态资源——管理员随时能登进来。
+- **游戏协议默认照常**（`maintenance_block_protocols` 关闭）：Yggdrasil、纹理/头像/预览、
+  CustomSkinAPI 等不受影响，玩家照常进服；勾选「维护期间同时停用游戏协议」后这些端点一并回 503，
+  其中 `/api/yggdrasil/*` 沿用冻结错误体 `ForbiddenOperationException`（见
+  [compat-matrix.md](compat-matrix.md) §4）。
+- 所有维护响应带 `Cache-Control: no-store`；关掉开关即恢复。
+
+**命令行**（Docker 里 `docker compose exec skin-nexus /app/skin-nexus <命令>`；源码部署直接跑二进制）：
+
+| 命令 | 作用 |
+|---|---|
+| `help` / `<命令> -h` | 列出全部子命令与单个命令的参数；未知子命令打印用法并退出码 2（不会误启服务） |
+| `doctor [--json]` | 只读体检（十一项）：配置、未识别的 `SKIN_*` 变量、数据库引擎版本、待执行迁移、数据目录可写（含已创建的 `logs` 目录，未创建不算错）、最近一份迁移前备份、前端静态资源、Yggdrasil 签名密钥指纹、信任 keyring、SMTP 配置（不联网）、插件清单；打 `fail` 时退出码 1，`--json` 输出 `{checks:[{id,state,detail}]}` |
+| `backup [--out <路径>]` | 手工写一份 SQLite 快照（默认 `<data>/backups/manual-<UTC>.db`，不覆盖已存在文件）；MySQL/PostgreSQL 打印各自的导出命令并退出码 2 |
+| `set-password <邮箱\|昵称\|uid>` | 重置用户密码。新密码只从 stdin 读一行（≥8 字符，不走命令行参数以免进 shell 历史）；成功后吊销该用户的全部网页会话、Yggdrasil 令牌与 OIDC 授权，并写审计 `cli_set_password` |
+| `disable-2fa <邮箱\|昵称\|uid>` | 清除该用户的两步验证绑定与全部备用码（玩家丢了验证器和备用码时的逃生口）；不动会话与令牌，写站内通知与审计 `cli_disable_2fa` |
+| `disable-captcha` | 关闭人机验证（`captcha_provider` 置 `none`）并保留已保存的站点密钥/密钥；写审计 `cli_disable_captcha`（服务商异常或密钥填错时的逃生口）；已关闭时为 no-op |
+| `clear-custom-code` | 清空 `custom_css` / `custom_js` / `custom_head_html` 三项自定义代码，其他外观设置不动；写审计 `cli_clear_custom_code`（自定义代码把页面弄坏时的逃生口） |
+| `maintenance [on\|off\|status]` | 开关/查看维护模式（默认 `status`：打印开关、协议开关与说明摘要）；变更写审计 `cli_maintenance` |
+
+示例：
+
+```bash
+docker compose exec skin-nexus /app/skin-nexus doctor --json
+docker compose exec skin-nexus /app/skin-nexus maintenance on
+printf '%s\n' 'new-password-here' | docker compose exec -T skin-nexus /app/skin-nexus set-password admin@example.com
+docker compose exec skin-nexus /app/skin-nexus disable-2fa admin@example.com
+docker compose exec skin-nexus /app/skin-nexus disable-captcha
+docker compose exec skin-nexus /app/skin-nexus clear-custom-code
+docker compose exec skin-nexus /app/skin-nexus backup --out /data/backups/pre-upgrade.db
+```
+
+**死信任务**：面板「管理 → 任务队列」列出插件任务（批量导入等）的进度与失败原因；失败行可单独
+重试或删除，也可「重试全部失败 / 删除全部失败」（只处理打开页面那一刻已存在的失败任务），支持按
+状态、插件筛选与「只看失败」。插件没加载时它的任务无法重试（会提示所属插件未加载），需要先让插件
+恢复加载。
+
+### 2.10 两步验证与登录设备（账号安全）
+
+玩家在「个人资料 → 账号安全」自行开启 TOTP 两步验证（RFC 6238：HMAC-SHA1、6 位、30 秒、±1 步）；
+确认时一次性显示 10 个备用码（仅网页可用），同一区域可查看并撤销登录设备。
+
+**启动器怎么填**（开启了两步验证的账号）：
+
+- HMCL / PCL2 等使用外置登录（authlib-injector）的启动器只有一个密码框：填「原密码 + 当前 6 位
+  验证码」，**直接拼接、不加空格**（例：密码 `hunter2` + 验证码 `123456` → `hunter2123456`）。
+- 备用码不能用于启动器登录；`refresh` 不要求密码，已登录的启动器到令牌到期前不受影响。
+- 填错时登录接口仍回冻结的 403 `ForbiddenOperationException`，`errorMessage` 是本地化提示
+  （说明拼接规则，不含密码或验证码）；失败次数与网页共用 `2fa:<uid>` 锁定，锁定后回 429 +
+  `Retry-After`。细节见 [compat-matrix.md](compat-matrix.md) §4。
+
+**排障**：玩家丢了验证器和备用码时，管理员在「管理 → 用户管理」对应行点「重置两步验证」
+（`DELETE /api/admin/v1/users/{id}/2fa`，审计 `user_2fa_reset`），或在服务器上运行
+`skin-nexus disable-2fa <邮箱|昵称|uid>`（审计 `cli_disable_2fa`）。两种方式都会清掉 TOTP 绑定与
+全部备用码并写站内通知，玩家下次登录只需密码即可重新绑定。TOTP 密文用 `account-secrets.key`
+（或 `SKIN_PLUGIN_SECRET_KEY`）加密，务必随数据卷备份——丢失后同样走上面的重置途径恢复。
+
+### 2.11 人机验证（CAPTCHA）
+
+注册、密码登录、找回密码三个未登录入口可选开启人机验证（**默认关闭**）：管理员在「管理 → 站点设置 →
+验证码（人机验证）」选服务商并填好站点密钥与密钥后**保存即生效、无需重启**；服务商与两个密钥全填
+才启用，半填或选 `none` 等于关闭（不会误开）。
+
+| 设置键 | 说明 |
+|---|---|
+| `captcha_provider` | `none`（默认）/ `turnstile` / `hcaptcha` / `recaptcha` |
+| `captcha_site_key` | 公开站点密钥，启用后随 `/api/v1/site-config` 下发浏览器渲染挂件 |
+| `captcha_secret_key` | 服务端校验用的密钥；只写不读，面板/接口/审计都不回显（留空表示保持原值，清除需显式操作） |
+| `captcha_recaptcha_invisible` | 仅 reCAPTCHA：勾选后为隐形模式（提交时才触发验证），需与站点密钥类型一致 |
+
+- **校验方式（fail-closed）**：服务端用各家 `siteverify` 端点核对令牌（10 秒超时）；空令牌或超长
+  令牌不发网络请求。超时、非 200、响应形状异常、服务商内部错误或本站密钥被拒（如
+  `invalid-input-secret`）一律按「不可用」拒绝（HTTP 503 `captcha.unavailable`），不会放行；令牌
+  被拒，或服务商报告的主机名与站点 `site_url` 的主机名不符（hCaptcha 允许其注册域或
+  `not-provided`）判失败（403 `captcha.failed`）；缺 `X-Captcha-Response` 请求头 400
+  `captcha.required`。校验在认证限流与数据库写入之前，失败请求不占登录失败次数、不落库。
+- **CSP 自动放行**：启用或切换服务商时，页面 `Content-Security-Policy` 自动追加该服务商所需源
+  （Turnstile：`https://challenges.cloudflare.com`；hCaptcha：`https://hcaptcha.com` 与
+  `https://*.hcaptcha.com`；reCAPTCHA：`https://www.recaptcha.net` 与 `https://www.gstatic.com`），
+  保存立即生效；关闭后页面策略恢复原样。若前面挂了会改写响应头的 CDN/反代，请确认它不会把这些源
+  删掉（见下文「CDN 场景」）。
+- **自测**：设置页验证码组内嵌挂件，先完成挂件验证再点「测试验证码」，服务端按正式流程核对并返回
+  通过（附服务商报告的主机名）或未通过（分类、错误码、主机名）；该调用不写审计（只记服务端日志：
+  provider/category/code，不含令牌与密钥）。
+- **排障 / 逃生口**：服务商不可达、密钥填错或临时想关掉时，除在面板把服务商改回 `none`，还可运行
+  `skin-nexus disable-captcha`：只把开关置回 `none`，已保存的站点密钥与密钥保留（重开不用重填），
+  写审计 `cli_disable_captcha`（记下关闭前的服务商）；已关闭时再运行打印
+  `captcha is not enabled; nothing changed` 且不重复审计。
+
+### 2.12 通行密钥（Passkey / WebAuthn）
+
+玩家可用系统自带的指纹、面容、Windows Hello 或手机扫码代替密码登录网页（**默认关闭**，增强面功能）。
+
+- **开启前置条件**：管理员在「管理 → 站点设置 → 安全与限流」打开 `passkey_enabled`，**保存即生效**
+  （无新增 env；保存时会校验站点地址）。要求生效的站点地址（`site_url`，未设置时回落到
+  `SKIN_BASE_URL`）是 `https://主域名[:端口]`，本机调试允许 `http://localhost[:端口]`；**IP 地址站点
+  不支持**（WebAuthn 的 RP ID 必须是域名）。`site_url` 在启动时解析，改域名需重启，且 **更换站点
+  域名会使已登记的通行密钥全部失效**（凭据绑定原主机名），玩家需在新域名下重新登记。
+- **玩家侧**：个人资料 → 账号安全 → 「通行密钥」可添加、重命名、删除；开启 `passkey_enabled` 且浏览器
+  支持 WebAuthn 时，登录卡出现「使用通行密钥登录」。登记要求可发现凭据（resident key）、
+  attestation `none`、UV preferred；每次登记前需 10 分钟内通过密码（开启两步验证时连同验证码）复核。
+  删除最后一个通行密钥受「最后登录方式」守卫：账号无密码且无第三方绑定时拒绝（409
+  `passkey.last_method`）。
+- **登录**：`POST /api/v1/login/passkey/begin` 与 `/finish`（匿名、按 IP 滑动窗口限流 + 失败锁定，
+  `skin_pk` HttpOnly cookie 绑定 5 分钟单次 ceremony，校验同源）。**通行密钥登录跳过两步验证**
+  （强持有 + 用户验证），但仍过封禁检查与 `auth.login.check` 插件 guard。签名计数必须前进，计数不增
+  按疑似克隆拒绝登录（401 `passkey.verification_failed`，写审计 `passkey_clone_detected`），且不更新
+  上次使用时间。Yggdrasil / 启动器登录不受影响。
+- **管理逃生口**：「管理 → 用户管理」新增「通行密钥」列（数量）；玩家丢了设备可在对应行点
+  「重置通行密钥」（`DELETE /api/admin/v1/users/{id}/passkeys`，沿用内联守卫：不可操作自己或同级/
+  更高权限账号），清空全部通行密钥与待完成 ceremony，写站内通知与审计 `user_passkeys_reset`。
+  通行密钥存 `user_passkeys` 表（凭据 ID 唯一键、公钥与计数），ceremony 存 `passkey_ceremonies`
+  表并由后台任务每 6 小时清理过期行；备份策略与其它表相同。
+- **反代 / 排障**：浏览器地址栏必须是 https（TLS 在反代终结时 `site_url` 写 https 公网地址），
+  反代/WAF 不要拦截 `/api/v1/me/passkeys*` 与 `/api/v1/login/passkey/*` 的 JSON 请求；登录卡不显示
+  按钮时先查 `passkey_enabled`、站点地址是否满足前置条件、浏览器是否支持 WebAuthn。
 
 ## 三、Nginx 反代（前置 HTTPS 证书）
 
