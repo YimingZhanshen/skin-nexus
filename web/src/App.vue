@@ -424,7 +424,7 @@ onMounted(() => {
     <a class="skip-link" href="#main-content">{{ t('common.skipToContent') }}</a>
     <!-- 顶栏：品牌区 + 语言 + 会话操作（sticky 玻璃带） -->
     <TopBar :view="view" :menu-open="menuOpen" :site-name="siteName"
-            :brand-svg="brandSVG" :photo="groupPhotoOn" @toggle-menu="menuOpen = !menuOpen" @logout="doLogout" @mine="goMine" />
+            :brand-svg="brandSVG" :brand-logo="siteConf.brand_logo" :photo="groupPhotoOn" @toggle-menu="menuOpen = !menuOpen" @logout="doLogout" @mine="goMine" />
 
     <!-- 手动维护提示：管理员照常使用全站，但别忘了关掉维护（M1.2） -->
     <div v-if="isAdmin && siteConf.maintenance && siteConf.maintenance.enabled" class="maint-notice" role="status">

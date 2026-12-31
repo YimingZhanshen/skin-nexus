@@ -30,7 +30,7 @@ const pictured = `{
 
 // The author gets the line the bad value is on, not just the scene's name.
 func TestValidatePackNamesTheLine(t *testing.T) {
-	all := func(string) bool { return true }
+	all := func(string) (int64, bool) { return 1, true }
 	if _, err := ValidatePack([]byte(pictured), "scenes", "0.7.0", all); err != nil {
 		t.Fatalf("a good pack was refused: %v", err)
 	}
@@ -63,7 +63,7 @@ func TestValidatePackNamesTheLine(t *testing.T) {
 	}
 
 	crlf := "\r\n\r\n" + strings.ReplaceAll(pictured, "\n", "\r\n")
-	_, err := ValidatePack([]byte(crlf), "scenes", "0.7.0", func(f string) bool { return f != "park-night.webp" })
+	_, err := ValidatePack([]byte(crlf), "scenes", "0.7.0", func(f string) (int64, bool) { return 1, f != "park-night.webp" })
 	if err == nil || !strings.HasPrefix(err.Error(), "theme.json line 15:") || !strings.Contains(err.Error(), `"park-night.webp" is not in the pack`) {
 		t.Errorf("missing picture = %v, want it named with line 15", err)
 	}

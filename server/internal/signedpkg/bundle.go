@@ -72,17 +72,18 @@ func ReadEntry(zipPath, name string, max int64) ([]byte, error) {
 	return b, err
 }
 
-// ListFiles returns the names of the regular files in the archive.
-func ListFiles(zipPath string) (map[string]bool, error) {
+// ListFiles returns the regular files in the archive with their declared
+// uncompressed sizes; extraction fails on an entry that lies about its own.
+func ListFiles(zipPath string) (map[string]int64, error) {
 	zr, err := zip.OpenReader(zipPath)
 	if err != nil {
 		return nil, err
 	}
 	defer zr.Close()
-	files := make(map[string]bool, len(zr.File))
+	files := make(map[string]int64, len(zr.File))
 	for _, f := range zr.File {
 		if f.Mode().IsRegular() {
-			files[f.Name] = true
+			files[f.Name] = int64(f.UncompressedSize64)
 		}
 	}
 	return files, nil

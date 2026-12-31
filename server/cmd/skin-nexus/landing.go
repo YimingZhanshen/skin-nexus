@@ -22,6 +22,7 @@ import (
 	"skin-nexus/server/internal/appearance"
 	"skin-nexus/server/internal/avatargen"
 	"skin-nexus/server/internal/seo"
+	"skin-nexus/server/internal/theme"
 	"skin-nexus/server/internal/webi18n"
 	"skin-nexus/server/internal/ygg"
 )
@@ -207,6 +208,7 @@ var landingTmpl = newShellTemplate("landing", `<!DOCTYPE html>
     .stats { margin-top: 32px; gap: 8px 24px; }
   }
   @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
+  {{.PhotoCSS}}
 </style>
 </head>
 <body>
@@ -216,7 +218,7 @@ var landingTmpl = newShellTemplate("landing", `<!DOCTYPE html>
       {{.LangSwitch}}
       {{template "topbar-end" .}}
   <header class="hero">
-    <div class="scene sky-scene" aria-hidden="true">{{template "scenery" .}}</div>
+    <div class="scene sky-scene" aria-hidden="true">{{template "scenery" .}}{{if .PhotoCSS}}<div class="scene-photo"></div>{{end}}</div>
     <div class="hero-in">
       <div class="say">
         <h1>{{.SiteName}}</h1>
@@ -288,6 +290,40 @@ type landingView struct {
 	landingData
 	HeadAnchors template.HTML
 	BodyAnchor  template.HTML
+	// PhotoCSS shows the active pack's landing pictures; empty keeps the drawn
+	// landscape and leaves the photo layer out of the page.
+	PhotoCSS template.CSS
+}
+
+// landingPhotoCSS picks the picture by data-sky. Without the sky script, or
+// under a sky that has no picture, no rule matches and the drawn landscape
+// stays; it also stays underneath, so a picture that fails to load reveals it.
+// Only the matching rule's picture is ever downloaded.
+//
+// The veil is --bg at fixed strengths: 68% behind the copy, 32% everywhere for
+// the glass topbar. scripts/check-sky-contrast.mjs reads both numbers and
+// proves 4.5:1 against a pure black and a pure white picture, so no pack can
+// make the hero unreadable. The copy ends at 592px from the shell's left edge;
+// the veil starts to fade there. On one column it covers the whole width.
+//
+// urls comes from theme.LandingBackgrounds: file names are whitelisted and the
+// version is path-escaped, so nothing here can close the url() or the <style>.
+func landingPhotoCSS(urls map[string]string) template.CSS {
+	var rules strings.Builder
+	for _, sky := range theme.LandingSkies {
+		if u := urls[sky]; u != "" {
+			rules.WriteString(`:root[data-sky="` + sky + `"] .scene-photo { display: block; background-image: var(--photo-veil), url("` + u + `"); }` + "\n")
+		}
+	}
+	if rules.Len() == 0 {
+		return ""
+	}
+	return template.CSS(`.scene-photo { display: none; position: absolute; inset: 0; z-index: 1;
+    --veil-copy: color-mix(in srgb, var(--bg) 68%, transparent); --veil-rest: color-mix(in srgb, var(--bg) 32%, transparent);
+    --photo-veil: linear-gradient(90deg, var(--veil-copy) max(592px, 50% - var(--shell-w) / 2 + 592px), var(--veil-rest) calc(max(592px, 50% - var(--shell-w) / 2 + 592px) + 240px));
+    background-position: center bottom; background-size: cover; background-repeat: no-repeat; }
+  @media (max-width: 760px) { .scene-photo { --photo-veil: linear-gradient(var(--veil-copy), var(--veil-copy)); } }
+` + rules.String())
 }
 
 // renderLanding renders the landing page through the same SEO + appearance
@@ -311,6 +347,8 @@ func renderLanding(r *http.Request, seoEng *seo.Engine, appearEng *appearance.En
 	}
 	var sb strings.Builder
 	v := landingView{
+		shellSkin:   shellSkin{BrandLogo: appearEng.BrandLogo(ctx)},
+		PhotoCSS:    landingPhotoCSS(appearEng.LandingBackgrounds(ctx)),
 		landingData: d,
 		HeadAnchors: template.HTML(landingHeadAnchors),
 		BodyAnchor:  template.HTML(landingBodyAnchor),

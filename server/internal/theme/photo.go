@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"net/url"
 	"path"
 	"slices"
 	"strconv"
@@ -93,8 +92,9 @@ func checkContent(m Manifest) error {
 	if m.Name == "" || m.Version == "" {
 		return fmt.Errorf("name/version/inject are required")
 	}
-	if len(m.Inject.CSS) == 0 && len(m.Inject.JS) == 0 && len(m.PhotoScenes) == 0 {
-		return fmt.Errorf("name/version/inject are required (a pack without inject must carry photo_scenes)")
+	if len(m.Inject.CSS) == 0 && len(m.Inject.JS) == 0 && len(m.PhotoScenes) == 0 &&
+		len(m.LandingBackgrounds) == 0 && m.BrandLogo == "" {
+		return fmt.Errorf("name/version/inject are required (a pack without inject must carry photo_scenes, landing_backgrounds or brand_logo)")
 	}
 	if len(m.PhotoScenes) > MaxPhotoScenes {
 		return faultf([]string{"photo_scenes", strconv.Itoa(MaxPhotoScenes)}, "photo_scenes: at most %d scenes", MaxPhotoScenes)
@@ -114,7 +114,7 @@ func checkContent(m Manifest) error {
 			}
 		}
 	}
-	return nil
+	return checkPictures(m)
 }
 
 // checkPhotoFiles refuses a scene whose picture did not come with the pack: it
@@ -141,7 +141,7 @@ func photoFile(name string) bool {
 // PhotoScenes returns the pack's scenes with their images as versioned asset
 // URLs, the same address shape HeadHTML uses.
 func (t *Theme) PhotoScenes() []PhotoScene {
-	base := "/theme-assets/" + t.Manifest.ID + "/" + url.PathEscape(t.Manifest.Version) + "/"
+	base := t.assetBase()
 	out := make([]PhotoScene, 0, len(t.Manifest.PhotoScenes))
 	for _, s := range t.Manifest.PhotoScenes {
 		images := make(map[string]string, len(s.Images))

@@ -9,10 +9,10 @@ import (
 )
 
 // ValidatePack is the whole acceptance rule for a pack: its theme.json parses,
-// passes Validate, and every scene picture it names is among its files. Rescan,
+// passes Validate, and every picture it names is among its files. Rescan,
 // the installer and the packer all call it, so an accepted upload always loads.
-// Errors about one value start with the theme.json line it is on.
-func ValidatePack(raw []byte, dirName, hostVer string, has func(name string) bool) (*Manifest, error) {
+// size reports a file's length and whether the pack has it. Errors about one value start with the theme.json line it is on.
+func ValidatePack(raw []byte, dirName, hostVer string, size func(name string) (int64, bool)) (*Manifest, error) {
 	var m Manifest
 	if err := json.Unmarshal(raw, &m); err != nil {
 		return nil, withLine(raw, err)
@@ -23,7 +23,10 @@ func ValidatePack(raw []byte, dirName, hostVer string, has func(name string) boo
 	if err := Validate(m, dirName, hostVer); err != nil {
 		return nil, withLine(raw, err)
 	}
-	if err := checkPhotoFiles(m, has); err != nil {
+	if err := checkPhotoFiles(m, func(name string) bool { _, ok := size(name); return ok }); err != nil {
+		return nil, withLine(raw, err)
+	}
+	if err := checkPictureFiles(m, size); err != nil {
 		return nil, withLine(raw, err)
 	}
 	return &m, nil

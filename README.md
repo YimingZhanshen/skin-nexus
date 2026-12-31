@@ -89,7 +89,7 @@ This repository ([WZBCMC/skin-nexus](https://github.com/WZBCMC/skin-nexus)) serv
 
 ### Group Photo and Four Skies (Optional `wzbc-campus` Theme Pack)
 
-The scenes below come from the optional [`examples/themes/wzbc-campus/`](examples/themes/wzbc-campus/) pack (`/photo` is disabled by default; installing it adds photo spots without changing site colours, and all four skies stay available).
+The scenes below come from the optional [`examples/themes/wzbc-campus/`](examples/themes/wzbc-campus/) pack (`/photo` is disabled by default; installing it adds photo spots, landing-page backdrops and a topbar logo without changing site colours, and all four skies stay available).
 
 <table>
   <tr><th width="50%">Day</th><th width="50%">Dusk</th></tr>
@@ -179,7 +179,7 @@ The club site or a trusted backend can submit off-campus invite requests without
 | [server/](server/) | Go backend: `cmd/skin-nexus` (server + ops CLI), `cmd/skin-plugin` (packaging/signing CLI), `internal/` packages and `migrations/` DDL trees |
 | [web/](web/) | Vue 3 + Vite front end (`npm run build` outputs to `web/dist`) |
 | [docs/](docs/) | VitePress documentation site and in-repo runbooks |
-| [examples/](examples/) | Sample plugins (including `hello-ui` sky-sync example) and the `themes/wzbc-campus/` photo-scene pack |
+| [examples/](examples/) | Sample plugins (including `hello-ui` sky-sync example) and the `themes/wzbc-campus/` picture pack (photo scenes, landing backdrops, logo) |
 | [demo/](demo/) | Fabricated blessing-skin-server fixture for migration rehearsals |
 | [scripts/](scripts/) | Repository gates for docs, locales, sky contrast, accessibility and theme contract |
 | [docker-compose.quickstart.yml](docker-compose.quickstart.yml) | Zero-edit quick-start Compose file (see also [docker-compose.yml](docker-compose.yml)) |

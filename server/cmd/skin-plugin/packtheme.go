@@ -117,7 +117,14 @@ func runPackTheme(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	m, err := theme.ValidatePack(raw, filepath.Base(filepath.Clean(*dir)), hostVersionAny,
-		func(name string) bool { return hasEntry(entries, name) })
+		func(name string) (int64, bool) {
+			for _, e := range entries {
+				if e.Name == name {
+					return int64(len(e.Data)), true
+				}
+			}
+			return 0, false
+		})
 	if err != nil {
 		fmt.Fprintf(stderr, "pack-theme: %v\n", err)
 		return 1

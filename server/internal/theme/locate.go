@@ -49,8 +49,8 @@ func lineAt(raw []byte, offset int) int {
 func locate(raw []byte, path []string) int {
 	base := 0
 	for i, step := range path {
-		// Images is a map, so its keys are data and "DAY" is not "day".
-		exact := i > 0 && path[i-1] == "images"
+		// These two are maps, so their keys are data and "DAY" is not "day".
+		exact := i > 0 && (path[i-1] == "images" || path[i-1] == "landing_backgrounds")
 		start, end, ok := child(raw[base:], step, exact)
 		if !ok {
 			break

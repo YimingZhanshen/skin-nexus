@@ -15,6 +15,7 @@ const props = defineProps({
   menuOpen: { type: Boolean, default: false },
   siteName: { type: String, default: '' },
   brandSvg: { type: String, default: '' },
+  brandLogo: { type: String, default: '' }, // 启用中的主题包自带的标志
   photo: { type: Boolean, default: false }, // 站点开了场景合影
 })
 const emit = defineEmits(['toggle-menu', 'logout', 'mine'])
@@ -35,6 +36,9 @@ function onLocaleChange(e) {
   setLocale(e.target.value)
 }
 
+// 记下载入失败的地址，只对它退回 N 牌
+const badLogo = ref('')
+
 const bar = ref(null)
 let unbend = null
 onMounted(() => { if (window.__skinSky) unbend = window.__skinSky.bend(bar.value, 20, 14, 16) })
@@ -45,7 +49,8 @@ onBeforeUnmount(() => { if (unbend) unbend() })
   <header class="topbar">
     <div ref="bar" class="topbar-inner">
       <a class="brand" href="/" :title="siteName">
-        <span class="brand-n" v-html="brandSvg"></span>
+        <span v-if="brandLogo && brandLogo !== badLogo" class="brand-n"><img :src="brandLogo" :alt="siteName" width="32" height="32" @error="badLogo = brandLogo" /></span>
+        <span v-else class="brand-n" v-html="brandSvg"></span>
         <span class="brand-name">{{ siteName }}</span>
       </a>
       <nav class="topnav" :aria-label="t('nav.menu')">

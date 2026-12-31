@@ -1,13 +1,20 @@
 {
   "id": "wzbc-campus",
   "name": "校园场景",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "author": "WZBC MC",
-  "description": "给「场景合影」用的四个校园机位，不改任何配色，四种天色照常可用。",
+  "description": "校园首页背景、社团标志，和「场景合影」用的四个机位。不改任何配色，四种天色照常可用。",
   "inject": {
     "css": [],
     "js": []
   },
+  "landing_backgrounds": {
+    "day": "field-day.webp",
+    "dusk": "field-dusk.webp",
+    "rain": "field-rain.webp",
+    "night": "field-night.webp"
+  },
+  "brand_logo": "club-logo.png",
   "photo_scenes": [
     {
       "name": "南校区操场",

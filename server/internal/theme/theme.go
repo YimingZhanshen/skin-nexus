@@ -39,7 +39,11 @@ type Manifest struct {
 	Palette     map[string]string `json:"palette,omitempty"`
 	// PhotoScenes are backdrops for the group-photo page (photo.go).
 	PhotoScenes []PhotoScene `json:"photo_scenes,omitempty"`
-	Requires    Requires     `json:"requires,omitempty"`
+	// LandingBackgrounds maps a sky to the landing page's backdrop, and
+	// BrandLogo replaces the topbar mark (pictures.go).
+	LandingBackgrounds map[string]string `json:"landing_backgrounds,omitempty"`
+	BrandLogo          string            `json:"brand_logo,omitempty"`
+	Requires           Requires          `json:"requires,omitempty"`
 }
 
 // Inject lists pack-relative files to load, in order.
@@ -130,9 +134,12 @@ func (r *Registry) Rescan() error {
 			slog.Info("theme: skip: no theme.json", "name", e.Name(), "error", err)
 			continue // packs without a manifest are ignored
 		}
-		m, err := ValidatePack(raw, e.Name(), r.hostVer, func(name string) bool {
+		m, err := ValidatePack(raw, e.Name(), r.hostVer, func(name string) (int64, bool) {
 			fi, err := os.Stat(filepath.Join(base, name))
-			return err == nil && fi.Mode().IsRegular()
+			if err != nil || !fi.Mode().IsRegular() {
+				return 0, false
+			}
+			return fi.Size(), true
 		})
 		if err != nil {
 			slog.Info("theme: skip: "+err.Error(), "name", e.Name())

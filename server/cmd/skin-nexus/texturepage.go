@@ -417,6 +417,7 @@ func texturePageHandler(st *store.Mysql, seoEng *seo.Engine, appearEng *appearan
 		}
 
 		d := texDetailData{
+			shellSkin:   shellSkin{BrandLogo: appearEng.BrandLogo(r.Context())},
 			Lang:        lang,
 			SiteName:    siteName,
 			TID:         row.TID,

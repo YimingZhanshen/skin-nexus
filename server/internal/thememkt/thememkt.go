@@ -381,7 +381,7 @@ func manifestFromZip(zipPath, wantID, hostVer string) (*theme.Manifest, error) {
 	if err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrBadThemePkg, err)
 	}
-	m, err := theme.ValidatePack(raw, wantID, hostVer, func(name string) bool { return files[name] })
+	m, err := theme.ValidatePack(raw, wantID, hostVer, func(name string) (int64, bool) { n, ok := files[name]; return n, ok })
 	if err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrBadThemePkg, err)
 	}

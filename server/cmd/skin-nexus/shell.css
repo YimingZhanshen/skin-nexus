@@ -30,7 +30,7 @@
 .topbar .brand { display: flex; align-items: center; gap: 12px; min-width: 0; margin-right: 8px; color: var(--moon); text-decoration: none; }
 .topbar .brand:hover { color: var(--moon); text-decoration: none; }
 .topbar .brand-n { width: 32px; height: 32px; display: block; flex: none; }
-.topbar .brand-n svg, .topbar .brand-n img { width: 100%; height: 100%; display: block; }
+.topbar .brand-n svg, .topbar .brand-n img { width: 100%; height: 100%; display: block; object-fit: contain; }
 .topbar .brand-name { font-size: 20px; font-weight: 700; line-height: 32px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 /* 当前项只换颜色和短线：字号、字重、内距与其它项完全相同，切页时谁也不动。 */
 .topnav { display: flex; align-items: center; gap: 4px; flex: none; margin-right: auto; }

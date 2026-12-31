@@ -65,8 +65,10 @@ data/themes/<id>/
 | `id` | ✅ | 与目录名一致（不一致整个包被跳过并记日志） |
 | `name` | ✅ | 展示名 |
 | `version` | ✅ | `x.y[.z]` 版本号（可带 `v` 前缀，不接受 `-beta` 之类预发布后缀——解析不了整包被跳过）；同时用作 CSS/JS 链接的 `?v=` 缓存破除号（改样式请升版本号） |
-| `inject.css` / `inject.js` | ✅ | 按序注入的包内文件列表（两者至少一个非空；包里有 `photo_scenes` 时可以都为空） |
+| `inject.css` / `inject.js` | ✅ | 按序注入的包内文件列表（两者至少一个非空；包里有 `photo_scenes`、`landing_backgrounds` 或 `brand_logo` 时可以都为空） |
 | `photo_scenes` | | 「场景合影」的背景与站位，见下 |
+| `landing_backgrounds` | | 首页首屏的背景图，按天色各一张，见下 |
+| `brand_logo` | | 顶栏的站点标志，见下 |
 | `author` / `description` | | 展示用 |
 | `requires.skin_nexus` | | 版本约束，**加载器真实校验**：仅支持 `>=x.y`（可带 patch）；不满足则跳过该包并记日志；约束写错（如 `~1`）按不满足处理 |
 | `palette` | | 声明式色板（文档/预览用） |
@@ -100,7 +102,25 @@ data/themes/<id>/
 
 画面上有几个站位，访客就只能请几个人。取景会把整排人从头到脚（含举手）都留在框内；图片裁不出这么大一块时
 （比如横图里两人站在两端、又选了方形），上下或左右用同一张图的模糊底色补齐。站位靠拢些、别贴边，就不会出现补边。
-只放场景、`inject` 留空的包不改任何配色，四种天色照常可用；样例是 `examples/themes/wzbc-campus/`。
+只放图片、`inject` 留空的包不改任何配色，四种天色照常可用；样例是 `examples/themes/wzbc-campus/`。
+
+### 首页背景与顶栏标志（`landing_backgrounds` / `brand_logo`）
+
+```json
+"landing_backgrounds": { "day": "field-day.webp", "night": "field-night.webp" },
+"brand_logo": "club-logo.png"
+```
+
+| 字段 | 说明 |
+|---|---|
+| `landing_backgrounds` | 键是 `day` / `dusk` / `rain` / `night`（没有 `any`），值是包内文件名，单张不超过 2 MiB。图片铺满首页首屏，贴底居中裁切，人物和文字在它前面。没给图的天色、没有脚本、或图片加载失败时，显示原来的远山布景 |
+| `brand_logo` | 包内文件名，不超过 512 KiB。顶栏里按 32×32 完整显示，建议用方图；站名照常保留并作为替代文本，加载失败时换回默认的 N 牌。只换顶栏这一处：浏览器图标、登录页与启动器看到的标志不变 |
+
+- 两项都只收 `png` / `jpg` / `jpeg` / `webp`，文件名全小写。写错键名、扩展名、大小写，文件不在包里或超出大小，
+  整包被拒并报出 `theme.json` 的行号；上传、`skin-plugin pack-theme` 与启动扫描用同一套检查。
+- 首页背景跟着天色走。包里只要有 `inject.css`，或站点自定义 CSS 改了 `--bg`，天色就整套让位（见 §11），背景图也不显示。
+- 图片上会盖一层当前天色的底色：文字一侧 68%，其余 32%（手机上整张 68%），保证任何图片上文字对比度不低于 4.5:1，
+  由 `scripts/check-sky-contrast.mjs` 核对。选图时把主体放在右侧。
 
 > `name`/`version`/`inject` 是硬性必需——缺任何一个包会被跳过，日志（`docker compose logs skin-nexus`）
 > 里有 `theme: skip ...` 原因；id≠目录名、JSON 坏、约束不满足同样只在日志可见。
@@ -384,7 +404,7 @@ SPA 经 `web/src/style.css` `@import` 引入，SSR 两页 `//go:embed` 注入 `<
 `server/cmd/skin-nexus/theme-sky.css`，由 `sky-boot.js` 在首帧前把 `data-sky="day|dusk|rain|night"`
 写到 `<html>` 上。「自动」按访客设备的钟点选晴日、傍晚或晴夜，雨天只能手选；选择存在访客自己的浏览器里。
 
-**装了主题包，或自定义 CSS 里改了 `--bg`，天色整套让位**：不写 `data-sky`，也不显示选择器，站点回到
+**主题包注入了 CSS（`inject.css` 非空），或自定义 CSS 里改了 `--bg`，天色整套让位**：不写 `data-sky`，也不显示选择器，站点回到
 `theme-base.css` 的底色加你的覆盖。主题作者不用为四种天色各写一份。
 
 新增的令牌都从契约键派生，不覆盖也会跟着变色：

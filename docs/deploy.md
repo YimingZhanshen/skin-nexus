@@ -1021,7 +1021,7 @@ docker compose exec skin-nexus /app/skin-nexus backup --out /data/backups/pre-up
 - 一个场景都没配置时，用站内自带的四种天色布景。启用中的主题包可以自带场景（`docs/theme-spec.md` §2），排在这些后面。
 - **图片放在别的网站时**，对方要返回 `Access-Control-Allow-Origin`；没有的话画面照常显示，但浏览器不允许导出，
   页面会说明原因并停用保存。最省事的做法是放进主题包，随本站同源提供。
-- 仓库里的 `examples/themes/wzbc-campus/` 是一个只带场景的主题包，不改配色。用法：把目录里的文件打成 zip，在
+- 仓库里的 `examples/themes/wzbc-campus/` 是一个只带图片的主题包（合影场景、首页背景、顶栏标志），不改配色。用法：把目录里的文件打成 zip，在
   「管理 → 外观」上传并启用；或把目录放进 `data/themes/` 后重启。然后打开上面的开关。
 
 ## 三、Nginx 反代（前置 HTTPS 证书）

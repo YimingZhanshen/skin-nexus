@@ -21,7 +21,7 @@ var shellCSS = template.CSS(mustSkyFile("shell.css"))
 const shellPartials = `
 {{define "topbar-start"}}<header class="topbar">
     <div class="topbar-inner" data-lens>
-      <a class="brand" href="/" title="{{.SiteName}}"><span class="brand-n"><img src="/favicon.svg" alt="{{.SiteName}}" width="32" height="32" /></span><span class="brand-name">{{.SiteName}}</span></a>
+      <a class="brand" href="/" title="{{.SiteName}}"><span class="brand-n">{{if .BrandLogo}}<img src="{{.BrandLogo}}" alt="{{.SiteName}}" width="32" height="32" onerror="this.onerror=null;this.src='/favicon.svg'" />{{else}}<img src="/favicon.svg" alt="{{.SiteName}}" width="32" height="32" />{{end}}</span><span class="brand-name">{{.SiteName}}</span></a>
       <nav class="topnav" aria-label="{{t .Lang "page.topnav"}}">
         <a href="/user/dashboard">{{t .Lang "page.userCenter"}}{{if and .LoggedIn .Unread}}<span class="unread-badge">{{.Unread}}</span>{{end}}</a>
         <a href="/skinlib">{{t .Lang "page.skinlib"}}</a>{{if .Photo}}
@@ -41,7 +41,10 @@ const shellPartials = `
 
 // shellSkin is what every page on this shell inlines; embedding it keeps the
 // three stylesheets and the first-paint script from being wired one by one.
-type shellSkin struct{}
+type shellSkin struct {
+	// BrandLogo is the active pack's topbar logo URL; empty keeps the N plate.
+	BrandLogo string
+}
 
 func (shellSkin) SkyCSS() template.CSS   { return themeSkyCSS }
 func (shellSkin) ShellCSS() template.CSS { return shellCSS }

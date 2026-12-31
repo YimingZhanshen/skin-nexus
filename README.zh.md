@@ -89,7 +89,7 @@
 
 ### 场景合影与四种天色（可选 `wzbc-campus` 主题包）
 
-以下机位来自可选主题包 [`examples/themes/wzbc-campus/`](examples/themes/wzbc-campus/)（`/photo` 默认关闭；导入启用后不改动站点配色，四种天色照常切换）。
+以下机位来自可选主题包 [`examples/themes/wzbc-campus/`](examples/themes/wzbc-campus/)（`/photo` 默认关闭；导入启用后另带首页背景与顶栏标志，不改动站点配色，四种天色照常切换）。
 
 <table>
   <tr><th width="50%">晴日</th><th width="50%">傍晚</th></tr>
@@ -179,7 +179,7 @@ go run ./cmd/skin-nexus migrate import \
 | [server/](server/) | Go 后端：`cmd/skin-nexus`（服务与运维 CLI）、`cmd/skin-plugin`（打包签名 CLI）、`internal/` 模块与 `migrations/` 三套 DDL 树 |
 | [web/](web/) | Vue 3 + Vite 前端（`npm run build` 输出至 `web/dist`） |
 | [docs/](docs/) | VitePress 文档站与部署、迁移、协议、插件与主题手册 |
-| [examples/](examples/) | 示例插件（含天色跟随样例 `hello-ui`）与校园场景主题包 `themes/wzbc-campus/` |
+| [examples/](examples/) | 示例插件（含天色跟随样例 `hello-ui`）与校园图片主题包 `themes/wzbc-campus/`（合影场景、首页背景、顶栏标志） |
 | [demo/](demo/) | blessing-skin-server 迁移演练夹具 |
 | [scripts/](scripts/) | 文档一致性、多语言、天色对比度、可访问性与主题契约校验脚本 |
 | [docker-compose.quickstart.yml](docker-compose.quickstart.yml) | 一键快速开始 Compose 文件（另见 [docker-compose.yml](docker-compose.yml)） |
