@@ -546,6 +546,13 @@ func main() {
 	maintenanceCtx, stopMaintenance := context.WithCancel(context.Background())
 	var maintenance sync.WaitGroup
 	maintenance.Go(func() {
+		runMaintenanceLoop(maintenanceCtx, time.Minute, func(bg context.Context) {
+			if err := st.SweepInviteApplications(bg); err != nil {
+				slog.Warn("invite application cleanup failed")
+			}
+		})
+	})
+	maintenance.Go(func() {
 		runMaintenanceLoop(maintenanceCtx, 6*time.Hour, func(bg context.Context) {
 			if n, err := st.PurgeAccessLogs(bg, 90*24*time.Hour); err == nil && n > 0 {
 				slog.Info("access_logs: purged rows older than 90d", "count", n)
@@ -1039,6 +1046,8 @@ func main() {
 	}
 
 	root := http.NewServeMux()
+	stopInviteLimits := admin.MountApplications(root, os.Getenv("SKIN_INVITE_KEY_ID"), os.Getenv("SKIN_INVITE_SECRET"))
+	defer stopInviteLimits()
 	mountServerAccess(root, sastack)
 	mountCompatSurfaces(root, yggAPI.Handler())
 	if oidcProvider != nil {

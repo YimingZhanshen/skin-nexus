@@ -158,6 +158,18 @@ export const union = {
   remapuuid: (me, target) => req('POST', '/api/v1/union/remapuuid', { me, target }),
 }
 
+// Off-campus invitation requests (docs/invite-applications.md). Review is bound
+// to the administrator's own session: cookie only, never a machine token. An
+// approval carries no publicReason — the server refuses one that does.
+const applicationPath = (ref) => `/api/admin/v1/invite-applications/${encodeURIComponent(ref)}`
+export const inviteApplications = {
+  list: (status, page, perPage) => req('GET',
+    `/api/admin/v1/invite-applications?${status ? `status=${encodeURIComponent(status)}&` : ''}page=${Number(page) || 1}&perPage=${Number(perPage) || 20}`),
+  get: (ref) => req('GET', applicationPath(ref)),
+  approve: (ref) => req('POST', `${applicationPath(ref)}/decision`, { decision: 'approved' }),
+  reject: (ref, publicReason) => req('POST', `${applicationPath(ref)}/decision`, { decision: 'rejected', publicReason }),
+}
+
 // The model is not sent: the server reads it from the pixels, so the upload
 // cannot claim an arm width the file does not have.
 export function uploadTexture(type, file, description, pluginData, meta = {}) {

@@ -17,6 +17,7 @@ import (
 	"os"
 	"runtime"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -120,6 +121,7 @@ func jsonDecode(r *http.Request, v interface{}) error {
 
 func (b *Backend) Handler() http.Handler {
 	mux := http.NewServeMux()
+	b.mountReviews(mux)
 	mux.HandleFunc("GET /api/admin/v1/overview", b.auth(b.handleOverview))
 	mux.HandleFunc("GET /api/admin/v1/status", b.auth(b.handleStatus))
 	// Deployment self-check (U16): mutable configuration + filesystem + a real
@@ -245,6 +247,10 @@ func (b *Backend) Handler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Body != nil && !packageUploadRoutes[r.URL.Path] {
 			r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
+		}
+		if strings.HasPrefix(r.URL.Path, reviewPath) {
+			invitePrivate(mux.ServeHTTP)(w, r)
+			return
 		}
 		mux.ServeHTTP(w, r)
 	})
