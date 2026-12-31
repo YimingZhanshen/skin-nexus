@@ -87,7 +87,7 @@
       "unavailable": "人机验证服务暂时不可用，请稍后再试"
     },
     "indexnow": {
-      "busy": "已有手动推送正在进行，请等待完成后重试",
+      "busy": "手动推送正在进行，请等待完成后重试",
       "not_configured": "IndexNow 尚未启用：请先在站点设置中开启，并确认环境变量 SKIN_INDEXNOW_KEY 配置有效"
     },
     "invite": {
