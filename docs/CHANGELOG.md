@@ -11,6 +11,12 @@ description: "SkinNexus 变更日志：按日期倒序的迭代历史，只记�
 
 ## 2026-12-31 · 下游后端优化同步上游
 
+**同日第二轮（竞品快照与文档同步）**
+
+- 竞品源码快照刷新至 2026-12-31：`docs/competitor-analysis.md` 新增 AsterYggdrasil（Rust，`v0.1.0-beta.6`）维度对照；HRPAuth 按上游改名 Armorial，记录其拆出 Yggdrasil/皮肤面与 external-auth v1；补 PigeonSkin、KØRA（原 vitra）、neoskin-dotnet、mythic-mirror、valhalla 与插件侧 yggdrasil-connect 的增量；SkinNexus 列按 v0.7.0 复核（覆盖率实测 66.1%，账号安全、按服接入、IndexNow、SQLite 迁移前快照已计入，对象存储/CDN 仍为最大缺口）。
+- `docs/compat-matrix.md` 增记协议侧 delta：authlib-injector PR #303 的可选 `serverRoutes` 发现（我方不下发该字段，ALI 头回退路径兼容）；yggdrasil-connect `e3a672a` 入站验签切到 SigV2（我方仍是 V1，hub 切 V2 会 403，记为待补）。仅文档，无代码改动。
+- 中英文 README 的「其他项目」段同步新快照口径与 Armorial / AsterYggdrasil 表述。验证：`node scripts/check-docs.mjs` 通过。
+
 - 将 `feat/backend-optimization`（34 个提交）与同期上游 `main`（统一 CLI、维护模式、死信任务、账号安全/2FA/通行密钥、外部登录、验证码、IndexNow 调度与提交账本、日志轮换、诊断包与备份等）完成合并，保留双方提交历史与原提交者。
 - 冲突处置：`webapi` 站点配置沿用上游全量字段并保留下游 `Union` 原子指针读取与后台任务队列；`store.DeleteUser` 在上游新增表清理（TOTP、恢复码、登录挑战、外部身份/登录态、通行密钥与仪式）之上保留下游的玩家映射、衣橱引用与角色/UUID 锁序；插件卸载保留下游的暂存区原子移入与实例回收，再执行上游的外部登录态清洗；插件运行时以 `withContextTimeout` 统一 VM 准入与调用上下文，`login_provider` 回调改为在其内部导出值；IndexNow 取消时提前退出并把未触及分块记为失败；下游维护循环改名 `runMaintenanceLoop`，避免与上游 CLI `maintenance` 子命令的 `runMaintenance` 重名。
 - 验证：`gofmt -l` 无输出；`go build ./...`、`go vet ./...` 退出码 0；`go test ./...` 退出码 0（52 个包 ok）。

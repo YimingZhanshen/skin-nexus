@@ -6,6 +6,9 @@ description: "SkinNexus 与 blessing / yggdrasil-connect 的兼容矩阵：Yggdr
 
 > 依据：2026-10-23 对线上 legacy 站点全量只读实测（报文留档于维护者本地，不随仓库分发）
 > 与上游源码级审计。图例：✅ 达成 / 🔧 实测后修复 / ⚠️ 缺口 / ➖ 不复刻。
+> 2026-12-31 增量：authlib-injector PR #303 新增可选 `serverRoutes` 发现——我方不下发该字段，
+> 新客户端回退旧路径（见 §1 表注末条），老客户端不受影响；yggdrasil-connect `e3a672a` 入站验签
+> 改 SigV2（`X-Message-Signature-V2` + `X-Union-Audience`）——我方仍是 V1，若 hub 切 V2 会 403（见 §3.2 末段）。
 
 **本表怎么读**：四节从硬到软——[§1](#_1-yggdrasil-面-authlib-injector-硬契约) 是 authlib-injector
 硬契约，坏 = 皮肤站不可用；[§2](#_2-yggc-oidc-免密面-sjmcl-等社区启动器契约) 是社区启动器免密契约；
@@ -37,6 +40,9 @@ JWT access token 实测形状：`aud="2"（shared_client_id）、sub=uid、scope
   启动器配置框里粘贴的也是它），而 Go 的 ServeMux 对 `{$}` 模式的不带斜杠形式会自己回一个 307——
   那条重定向上没有任何处理器头，跨源读它的浏览器直接按 CORS 失败处理。2026-11-09 补齐 Yggdrasil
   与 Union 的规范地址注册，并增加组装层回归，确保裸地址直接返回 200 且恰好一个 ACAO。
+- **`serverRoutes`（2026-12-31 新增表注）**：authlib-injector PR #303（`79a08e6`，2026-12-26）起，新客户端优先读元数据里的可选
+  `serverRoutes` 映射；未提供时回退 `<ALI>/authserver`、`/sessionserver`、`/api`、`/minecraftservices`。我方没有返回该字段，
+  但 `X-Authlib-Injector-API-Location` 一直由 `server/internal/ygg/http.go:222` 下发，旧前缀全部已挂，回退路径即可命中。
 
 </details>
 
@@ -163,6 +169,19 @@ JWT access token 实测形状：`aud="2"（shared_client_id）、sub=uid、scope
 入站请求体最多 16 MiB，以容纳超过 1 MiB 的 `remapped_uuid` 批次（已覆盖 16,000 对 UUID）。
 数据库在同一事务内分批锁定和更新映射，按原始键排序后依次判定冲突。已占用的目标、无本地角色的来源和无效映射均计入跳过数。整批 SQL 共用 60 秒预算。服务端数据库中，账号删除、删角与重映射先按角色 ID 升序锁角色，再按 UUID 升序锁映射。重映射若发现锁定时的归属集合已变，回滚并有限次重试整个事务。SQLite 文件库在事务开始时取得写锁。
 验签仍按原始请求体、时间戳、nonce 的顺序拼接。推送和定时轮换共用同一密钥版本，过期的拉取结果不会覆盖新版本。
+
+**2026-12-31 协议侧 delta（已取证，未改代码）**：
+
+- **SigV2 缺口**：上游 `yggdrasil-connect` `e3a672a`（2026-12-24）的入站验签（`src/Middleware/UnionHostVerify.php:51-103`）已只认
+  `X-Message-Signature-V2`，并要求 `X-Union-Audience` 等于本站后端代码；签名载荷为
+  `json_encode(['bs-union-host-request-v2', strtoupper($request->getMethod()), $request->getRequestUri(), $audience, (string)$request->header('Content-Type',''), (string)$timestamp, $nonce, hash('sha256', $request->getContent())], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE)`，RSA-SHA256；
+  nonce 改用 `Cache::add(..., 60)` 原子防并发重放，时间窗 `-10s..+30s`。SkinNexus `internal/union` 的入站验签仍是 V1 三头方案；
+  **若 MUA hub 同步切到 V2，我方入站验签会 403**。后续升级需补 V2 验签（规范化 method/URI/audience/Content-Type/body 哈希）、
+  `X-Union-Audience` 配置项与原子 nonce 防重放，并保留 V1 兼容窗口。
+- **`serverRoutes`（authlib-injector `79a08e6`，2026-12-26，PR #303）**：元数据可选返回 `serverRoutes` 映射；未返回时新客户端回退
+  `<ALI>/authserver`、`/sessionserver`、`/api`、`/minecraftservices`。我方 `server/internal/ygg/http.go:222` 下发
+  `X-Authlib-Injector-API-Location`（`/api/yggdrasil`）且三个旧前缀均已挂载，回退路径无需改动；`serverRoutes` 与
+  `minecraftservices/player/certificates` 属可选升级项，不是当前兼容缺口。
 
 ## 4. 取舍与偏差（blessing 1:1 口径）
 

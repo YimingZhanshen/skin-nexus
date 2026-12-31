@@ -43,7 +43,7 @@ SkinNexus 是一个自托管皮肤站，把缺的那一半内置了进来：兼�
 | 部署与运维 | PHP/Laravel + MySQL 栈，部署与升级都要维护运行环境 | Go 单二进制 + Vue 3；MySQL、MariaDB、PostgreSQL 或 SQLite；官方 GHCR 镜像与一份 Compose 文件；面板内置部署自检；统一的运维 CLI |
 | 扩展生态 | 插件生态庞大，但插件目录没有签名链（快照 2026-11-01） | Ed25519 签名的插件市场与主题市场；免构建主题包；带 guard 与持久任务队列的插件宿主 |
 
-这个领域里的其他项目各有取舍：Drasl（Go）工程纪律扎实，挂载了 authlib-injector 之外的完整接口面，包括 `/publickeys` 与证书族；HRPAuth 的 MFA 栈最深，但 Yggdrasil 与皮肤站分在并列仓库里；chrly 专注 Ely.by 生态的签名纹理分发；element-skin 功能面较广。表中的 bs 一列依据 [docs/competitor-analysis.md](docs/competitor-analysis.md)：逐格都有源码出处，快照口径 2026-11-01（复测 2026-11-09，状态校正与增补 2026-11-15）；竞品仍在演进，证据与方法见[竞品分析](https://docs.skin.yimingzhanshen.cn/competitor-analysis)。
+这个领域里的其他项目各有取舍：Drasl（Go）工程纪律扎实，挂载了 authlib-injector 之外的完整接口面，包括 `/publickeys` 与证书族；Armorial（原 HRPAuth）的 MFA 栈最深（TOTP / WebAuthn / 邮箱二要素 / 恢复密钥），但 Yggdrasil 与皮肤站已拆出本仓；新入场的 AsterYggdrasil（Rust）在对象存储、全文检索与发布工程上成体系；chrly 专注 Ely.by 生态的签名纹理分发；element-skin 功能面较广；PigeonSkin 以 Cloudflare 免费服务方案占位搜索。表中的 bs 一列依据 [docs/competitor-analysis.md](docs/competitor-analysis.md)：逐格都有源码出处——bs 列事实取自 2026-11-01 快照（复测 2026-11-09，状态校正与增补 2026-11-15），竞品列与 SkinNexus 列为 2026-12-31 快照（AsterYggdrasil `0ce44d3d`、Armorial `5f91b80`、Drasl `6557318` 等）；竞品仍在演进，证据与方法见[竞品分析](https://docs.skin.yimingzhanshen.cn/competitor-analysis)。
 
 同样的纪律也体现在仓库本身：CI 里跑六套真实数据库的集成测试（MySQL 8.0/5.7、MariaDB 11.4/10.11、PostgreSQL 16、SQLite）；一道 AST 闸把错误码收口在闭集目录里；`scripts/check-docs.mjs` 对照代码校验文档里的环境变量与快速开始键。在一台 2 核 / 3.5GB 的 VPS 上，记录到的一次运行里，落地页约 600 RPS、纹理分发 5,182 RPS、Yggdrasil 元数据 2,365 RPS，全程零错误；这是小机器上的实测，不是容量承诺（见 [docs/CHANGELOG.md](docs/CHANGELOG.md)）。想先看它跑起来？[快速开始](#快速开始) 只起一个新站，不会碰现有的 bs；搬数据是之后独立的一步，对老站只读。
 
