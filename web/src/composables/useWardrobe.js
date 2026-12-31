@@ -38,6 +38,10 @@ export function useWardrobe({ api, onSessionLoss = () => false, remember = () =>
   const undo = ref(null) // { pid, kind, before, after, label }；after 是换上的那件的 id
   const loadError = ref('')
   let seq = 0
+  // 保存报错、重读也失败的槽位：屏幕上那件只是猜的，不能当「上一身」记下来。
+  // 读到一次角色，或这个槽位存上一次，就又有准数了。
+  const unsure = new Set()
+  const slot = (pid, kind) => pid + ':' + kind
 
   const find = (pid) => players.value.find((p) => p.ID === pid)
   const player = computed(() => find(playerId.value) || null)
@@ -49,6 +53,7 @@ export function useWardrobe({ api, onSessionLoss = () => false, remember = () =>
       const d = await api.players()
       if (mine !== seq) return false
       players.value = d.players || []
+      unsure.clear()
       const u = undo.value
       if (u && wornTid(find(u.pid), u.kind) !== u.after) undo.value = null
       loadError.value = ''
@@ -81,20 +86,24 @@ export function useWardrobe({ api, onSessionLoss = () => false, remember = () =>
     const before = find(pid)
     if (!before) return false
     const tid = item ? Number(item.id) : 0
-    if (wornTid(before, kind) === tid) return false
+    if (wornTid(before, kind) === tid && !unsure.has(slot(pid, kind))) return false
     seq++ // 正在路上的旧列表不许盖掉这次换装
     failure.value = null
     saving.value = tid || -1
     replace(pid, dressed(before, kind, item))
     try {
       await (kind === 'cape' ? api.setCape(pid, tid) : api.setSkin(pid, tid))
+      unsure.delete(slot(pid, kind))
       return before
     } catch (e) {
       replace(pid, before)
       if (onSessionLoss(e)) return false
       const known = await load()
       if (known && find(pid) && wornTid(find(pid), kind) === tid) return before
-      if (!known) undo.value = null // 不知道身上到底是哪件，也就没有可靠的上一步
+      if (!known) {
+        unsure.add(slot(pid, kind))
+        undo.value = null // 不知道身上到底是哪件，也就没有可靠的上一步
+      }
       failure.value = { kind, reason: e.message }
       return false
     } finally {
@@ -105,9 +114,10 @@ export function useWardrobe({ api, onSessionLoss = () => false, remember = () =>
   // 穿上一件；item 为 null 就是脱下。返回是否真的保存了。
   async function wear(kind, item) {
     const pid = playerId.value
+    const guessed = unsure.has(slot(pid, kind))
     const before = await put(pid, kind, item)
     if (!before) return false
-    undo.value = { pid, kind, before, after: item ? Number(item.id) : 0, label: item ? item.label || '' : '' }
+    undo.value = guessed ? null : { pid, kind, before, after: item ? Number(item.id) : 0, label: item ? item.label || '' : '' }
     if (playerId.value === pid) remember(pid) // 保存途中换了角色，以后选的那个为准
     return true
   }

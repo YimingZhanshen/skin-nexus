@@ -170,6 +170,43 @@ test('a refused save keeps the earlier undo; an unconfirmed one drops it', async
   assert.equal(await b.wear('skin', scarf), false)
   assert.equal(b.failure.value.reason, 'timeout')
   assert.equal(b.undo.value, null, 'nobody knows what is on, so there is no known step back')
+
+  // The next save lands, but what it replaced was never confirmed (30, not the 20 on screen).
+  assert.equal(await b.wear('skin', { ...slim, id: 40, label: 'Boots' }), true)
+  assert.equal(b.undo.value, null, 'the outfit it replaced was a guess')
+  assert.equal(await b.takeBack(), false)
+  assert.deepEqual(dark.calls, [20, 30, 40])
+  // That save is itself a confirmed baseline, so undo works again from here.
+  await b.wear('skin', { ...slim, id: 50, label: 'Hat' })
+  assert.equal(await b.takeBack(), true)
+  assert.deepEqual(dark.calls, [20, 30, 40, 50, 40])
+})
+
+test('while the slot is unconfirmed, picking the outfit on screen still saves it', async () => {
+  const s = flaky({ lost: [2], unreadable: (n) => n === 2 })
+  const w = useWardrobe({ api: s.api })
+  await w.load()
+  await w.wear('skin', slim)
+  await w.wear('skin', scarf)
+  assert.equal(wornTid(w.player.value, 'skin'), 20, 'on screen; the server has 30')
+  assert.equal(await w.wear('skin', slim), true)
+  assert.deepEqual(s.calls, [20, 30, 20])
+  assert.equal(w.undo.value, null)
+})
+
+test('a later successful read is a baseline too', async () => {
+  let offline = false
+  const s = flaky({ lost: [2], unreadable: () => offline })
+  const w = useWardrobe({ api: s.api })
+  await w.load()
+  await w.wear('skin', slim)
+  offline = true
+  await w.wear('skin', scarf)
+  offline = false
+  await w.load()
+  await w.wear('skin', { ...slim, id: 40 })
+  assert.equal(await w.takeBack(), true)
+  assert.deepEqual(s.calls, [20, 30, 40, 30])
 })
 
 test('no new save starts until a failed one has been checked against the server', async () => {
