@@ -58,7 +58,7 @@ const readme = `SkinNexus 诊断包
 - 邮箱地址 → <emailN>，公网 IPv4/IPv6 → <ipN>（同一值同一编号；环回与私网地址保留）
 - URL 里的 user:pass、query 参数 token/code/secret、Bearer 令牌与 JWT → [redacted]
 
-提醒：脱敏只覆盖已知形状，环境变量名称、插件错误文本与日志内容仍可能透露部署细节。
+提醒：自动脱敏仅覆盖常见敏感格式，环境变量名称、插件错误文本与日志内容仍可能包含部署信息。
 把诊断包发到论坛、工单或群聊之前，请先自行打开各文件检查一遍。
 `
 
