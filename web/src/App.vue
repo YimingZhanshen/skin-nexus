@@ -31,6 +31,7 @@ const ProfilePage = asyncPage(() => import('./pages/ProfilePage.vue'))
 const UploadPage = asyncPage(() => import('./pages/UploadPage.vue'))
 const AccessPage = asyncPage(() => import('./pages/AccessPage.vue'))
 const HelpPage = asyncPage(() => import('./pages/HelpPage.vue'))
+const PhotoPage = asyncPage(() => import('./pages/PhotoPage.vue'))
 const PluginPage = asyncPage(() => import('./components/plugin/PluginPage.vue'))
 import { loadPluginUI, navPages, pageByPath, pluginLabel } from './pluginUI.js'
 import { useSiteConfig } from './composables/useSiteConfig.js'
@@ -45,6 +46,7 @@ import ResetCard from './components/auth/ResetCard.vue'
 import VerifyCard from './components/auth/VerifyCard.vue'
 import TopBar from './components/shell/TopBar.vue'
 import RoomNav from './components/shell/RoomNav.vue'
+import RoomDock from './components/shell/RoomDock.vue'
 import SiteFooter from './components/shell/SiteFooter.vue'
 import { setLocale } from './i18n.js'
 import { clearLegacyAdminToken, setUnauthorizedHandler } from './session.js'
@@ -55,7 +57,7 @@ const { t, locale } = useI18n()
 const {
   siteConf, confLoaded, normalizeFooter,
   siteFooter, siteName, inviteFieldShown, inviteIsRequired,
-  mailEnabled, verifyGateEnabled, emailFieldShown, unionEnabled, oidcEnabled, serverAccessEnabled,
+  mailEnabled, verifyGateEnabled, emailFieldShown, unionEnabled, oidcEnabled, serverAccessEnabled, groupPhotoOn,
 } = useSiteConfig()
 
 // Session state and the two sign-in guards live with the auth flow; App keeps
@@ -73,7 +75,7 @@ const {
 // gates read the address-bar contract out of this file.
 const {
   view, extPath, pendingExt, pendingView, menuOpen,
-  openExt, finishAuth, authWaitingElsewhere, skinlibLogin, goHome, backToDashboard,
+  openExt, finishAuth, authWaitingElsewhere, loginThen, skinlibLogin, goHome, backToDashboard,
 } = useGoto({ isAdmin, user })
 
 // Frozen injection keys (W4-1): sessionUser, siteConfig, gotoView — and
@@ -130,6 +132,8 @@ const rooms = computed(() => {
   })
 })
 const inRoom = computed(() => !!roomOf(view.value, extPath.value))
+// 维护中的非管理员、还没验证邮箱的账号只看得到一张卡片，标题导航和底栏都不给。
+const shut = computed(() => !!(siteConf.value.maintenance && siteConf.value.maintenance.enabled && !isAdmin.value) || !!verifyPending.value)
 // 以读和填为主的页面收窄；左边线和其它页一样，切换时不横移。
 const slimPage = computed(() => ['profile', 'apps', 'notifications', 'myreports', 'access', 'union', 'help'].includes(view.value))
 
@@ -284,11 +288,11 @@ function applyInitialRoute() {
   }
   else if (legacyRoutes[location.pathname]) {
     // launcher deep link: logged in → straight there; logged out → login card,
-    // resume into the target view after authentication. /skinlib and /help are
-    // public: an anonymous visitor must be able to read them, not be bounced
+    // resume into the target view after authentication. /skinlib, /help
+    // and /photo are public: an anonymous visitor must be able to read them, not be bounced
     // into a login wall (help exists precisely for people stuck outside).
     if (user.value) view.value = legacyRoutes[location.pathname]
-    else if (location.pathname === '/skinlib' || location.pathname === '/help') view.value = legacyRoutes[location.pathname]
+    else if (['/skinlib', '/help', '/photo'].includes(location.pathname)) view.value = legacyRoutes[location.pathname]
     else pendingView.value = legacyRoutes[location.pathname]
   }
   else view.value = user.value ? 'dashboard' : 'login'
@@ -413,7 +417,7 @@ onMounted(() => {
     <a class="skip-link" href="#main-content">{{ t('common.skipToContent') }}</a>
     <!-- 顶栏：品牌区 + 语言 + 会话操作（sticky 玻璃带） -->
     <TopBar :view="view" :menu-open="menuOpen" :site-name="siteName"
-            :brand-svg="brandSVG" @toggle-menu="menuOpen = !menuOpen" @logout="doLogout" @mine="goMine" />
+            :brand-svg="brandSVG" :photo="groupPhotoOn" @toggle-menu="menuOpen = !menuOpen" @logout="doLogout" @mine="goMine" />
 
     <!-- 手动维护提示：管理员照常使用全站，但别忘了关掉维护（M1.2） -->
     <div v-if="isAdmin && siteConf.maintenance && siteConf.maintenance.enabled" class="maint-notice" role="status">
@@ -484,6 +488,10 @@ onMounted(() => {
       <HelpPage />
     </template>
 
+    <template v-else-if="!user && view === 'photo'">
+      <PhotoPage @login="loginThen('photo')" />
+    </template>
+
     <!-- 手动维护期间普通用户登录后只能看到这张卡片（页面本身由服务端的维护门
          挡在外面，这里只接住从 /login 登录进来的非管理员）。 -->
     <template v-else-if="user && siteConf.maintenance && siteConf.maintenance.enabled && !isAdmin">
@@ -527,6 +535,7 @@ onMounted(() => {
         <main class="user-main" :class="{ slim: slimPage }">
           <DashboardPage v-if="view === 'dashboard'" :read-me="readMe" />
           <SkinlibPage v-else-if="view === 'skinlib'" :user="user" @login="skinlibLogin" />
+          <PhotoPage v-else-if="view === 'photo'" @login="loginThen('photo')" />
           <ClosetPage v-else-if="view === 'closet'" />
           <PlayersPage v-else-if="view === 'players'" />
           <UploadPage v-else-if="view === 'upload'" />
@@ -545,6 +554,7 @@ onMounted(() => {
     </template>
     </div><!-- /container -->
     <SiteFooter :site-footer="siteFooter" />
+    <RoomDock v-if="user && inRoom && !shut" :view="view" :ext-path="extPath" :rooms="rooms" />
   </div><!-- /app-shell -->
   <ToastHub />
   <ModalHost />

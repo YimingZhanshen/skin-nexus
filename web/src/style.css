@@ -331,6 +331,37 @@ tbody tr:hover, table tr:hover { background: var(--hover-wash); }
   .room-tab.sep::before { display: none; }
 }
 
+/* ── 手机底栏 ──
+   sticky 而不是 fixed：它是外壳的最后一行，自己占位，滚到底也不会盖住页脚。
+   五格等宽、字重不变、角标绝对定位，切标签时没有东西能动。 */
+.dock { display: none; }
+@media (max-width: 760px) {
+  .dock {
+    position: sticky; bottom: 0; z-index: var(--z-topbar); flex: none;
+    display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); padding: 0 4px env(safe-area-inset-bottom, 0);
+    background: var(--glass-solid); border-top: 1px solid var(--line-strong);
+    -webkit-backdrop-filter: var(--glass-blur); backdrop-filter: var(--glass-blur);
+  }
+  .dock-item {
+    display: grid; place-items: center; min-height: 56px;
+    color: var(--moon-2); font-size: 14px; font-weight: 700; line-height: 20px; text-decoration: none; white-space: nowrap;
+  }
+  .dock-item:hover { text-decoration: none; }
+  .dock-item[aria-current] { color: var(--jade); box-shadow: inset 0 4px 0 var(--jade); }
+  .dock-item.mid {
+    min-height: 44px; margin: 6px 4px; border-radius: var(--r-m); corner-shape: squircle;
+    background-color: var(--cinnabar); background-image: var(--btn-sheen); color: var(--on-cinnabar);
+  }
+  .dock-item.mid[aria-current] { box-shadow: inset 0 0 0 2px var(--on-cinnabar); }
+  .dock-item:focus-visible { outline-offset: -4px; }
+  .dock-label { position: relative; }
+  .dock-label .nav-badge { left: calc(100% + 2px); right: auto; top: -6px; width: max-content; }
+  .site-footer { margin-top: 24px; }
+  /* 键盘走到屏幕外的控件时，停在底栏上方；提示也让开它 */
+  html:has(.dock) { scroll-padding-bottom: 72px; }
+  body:has(.dock) .toast-stack { bottom: calc(72px + env(safe-area-inset-bottom, 0)); }
+}
+
 /* ── 侧栏条目（管理面板） ── */
 .nav-group + .nav-group { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); }
 .nav-title {

@@ -6,6 +6,8 @@
 //
 // 一间屋子装多个视图时（账号＝资料＋授权），第一项是进门默认看到的，其余在子标签里。
 
+import { viewURLs } from './routes.js'
+
 export function buildRooms({ user, isAdmin = false, oidc = false, union = false, servers = false, plugins = [] } = {}) {
   if (!user) return []
   const rooms = [
@@ -53,6 +55,21 @@ const OWNER = {
 export function roomOf(view, extPath = '') {
   if (view === 'ext') return 'ext:' + extPath
   return OWNER[view] || ''
+}
+
+// 手机底栏：五格，拇指最常去的几间。完整的八间仍在页面标题那一排，两边用同一份
+// 屋子和同一个 roomOf，所以亮的永远是同一间；停在底栏没有的屋子（角色、接入、管理、
+// 插件页）时底栏谁也不亮。
+const DOCK = ['dashboard', 'closet', 'upload', 'messages', 'account']
+export function dockRooms(rooms) {
+  return DOCK.map((id) => rooms.find((r) => r.id === id)).filter(Boolean)
+}
+
+export const roomHref = (r) => r.path || viewURLs[r.tabs[0].id]
+
+// 地址是真的，中键和 Ctrl 点击照常开新标签；只有普通左键走站内切换。
+export function plainClick(e) {
+  return e.button === 0 && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey
 }
 
 export function badgeText(n) {

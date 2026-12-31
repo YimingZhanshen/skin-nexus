@@ -22,6 +22,7 @@ import (
 	"strconv"
 	"strings"
 
+	"skin-nexus/server/internal/avatargen"
 	"skin-nexus/server/internal/seo"
 	"skin-nexus/server/internal/store"
 	"skin-nexus/server/internal/webi18n"
@@ -37,6 +38,7 @@ type ssrCard struct {
 	Name  string
 	Href  string
 	Img   string
+	Flat  bool // a cape: Img is the unfolded sheet, not a rendered figure
 	Alt   string
 	Who   string
 	Sort  string
@@ -68,15 +70,14 @@ const ssrListStyle = `.ssr-list{max-width:1040px;margin:0 auto;padding:24px 20px
 .ssr-list .ssr-meta{margin:0 0 16px;color:var(--muted);font-size:var(--fs-s)}
 .ssr-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:16px;list-style:none;margin:0;padding:0}
 .ssr-grid a{display:block;text-decoration:none;color:inherit;border:1px solid var(--line);border-radius:var(--r-l);padding:8px}
-.ssr-grid img{display:block;width:100%;height:auto;aspect-ratio:1/1;object-fit:cover;border-radius:var(--r-s);image-rendering:pixelated}
+.ssr-grid .fig{--fh:128px;margin-inline:auto}
 .ssr-grid .ssr-n{display:block;margin-top:4px;font-size:var(--fs-s);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .ssr-grid .ssr-w{display:block;font-size:var(--fs-xs);color:var(--muted)}
 .ssr-pager{display:flex;gap:16px;margin-top:24px;font-size:var(--fs-s)}
 .langsw{display:flex;gap:8px;align-items:center;font-size:var(--fs-s)}
 .langsw a{color:var(--muted);text-decoration:none;padding:2px 6px;border-radius:var(--r-s)}
 .langsw a:hover{color:var(--text);text-decoration:underline}
-.langsw a[aria-current="true"]{color:var(--text);font-weight:600;text-decoration:none}
-@media (prefers-reduced-motion:reduce){.ssr-grid img{transition:none}}`
+.langsw a[aria-current="true"]{color:var(--text);font-weight:600;text-decoration:none}`
 
 var ssrListTmpl = template.Must(template.New("ssr-skinlib").Funcs(tmplFuncs).Parse(`
 <style>{{.Style}}</style>
@@ -87,7 +88,7 @@ var ssrListTmpl = template.Must(template.New("ssr-skinlib").Funcs(tmplFuncs).Par
   {{if .Empty}}<p class="ssr-meta">{{t .Lang "lib.empty"}}</p>{{else}}
   <ul class="ssr-grid">
     {{range .Cards}}
-    <li><a href="{{.Href}}"><img src="{{.Img}}" alt="{{.Alt}}" width="128" height="128" loading="lazy" /><span class="ssr-n">{{.Name}}</span><span class="ssr-w">{{.Who}}</span></a></li>
+    <li><a href="{{.Href}}"><span class="fig{{if .Flat}} flat{{end}}"><img src="{{.Img}}" alt="{{.Alt}}" loading="lazy" decoding="async" /></span><span class="ssr-n">{{.Name}}</span><span class="ssr-w">{{.Who}}</span></a></li>
     {{end}}
   </ul>
   {{end}}
@@ -200,10 +201,17 @@ func prerenderSkinlib(ctx context.Context, r *http.Request, st skinlibLister, si
 		if kind != "" {
 			alt = row.Name + " — " + kind
 		}
+		// Capes have no body render: /preview answers 404 for them, so they show
+		// the unfolded sheet cropped to its outer face, like the landing page.
+		img, flat := avatargen.PreviewThumb(row.TID), false
+		if row.Type == "cape" {
+			img, flat = "/textures/"+row.Hash, true
+		}
 		cards = append(cards, ssrCard{
 			TID: row.TID, Name: row.Name, Alt: alt,
 			Href: "/skinlib/" + strconv.FormatInt(row.TID, 10),
-			Img:  "/preview/" + strconv.FormatInt(row.TID, 10),
+			Img:  img,
+			Flat: flat,
 			Who:  webi18n.F(lang, "lib.by", "name", row.Nickname),
 		})
 	}

@@ -348,13 +348,19 @@ v2 的 UI 采用**固定插槽 + iframe/schema 页面**，不允许第三方直�
   反过来 frame→宿主可以用 init 里的 `origin`，因为宿主的源是真实的。
   代价是规则：**凡经 `'*'` 出去的 payload 不得含凭据**，所以 `init` 不带 `csrf`——
   宿主在代发 `request` 时自己加 `X-CSRF-Token`，frame 从来不需要持有它。
-- 宿主→frame：`init`（plugin/src/origin/path/locale/user/theme）；`path` 是宿主当前 URL，便于 slot 识别上下文；
-  `theme` 提供 `{bg,panel,border,text,muted,accent,link,danger,ok,dark}`，插件页面应把它写入自己的 CSS 变量，
+- 宿主→frame：`init`（plugin/src/origin/path/locale/user/theme）、`theme`；`path` 是宿主当前 URL，便于 slot 识别上下文；
+  `theme` 提供 `{bg,panel,border,text,muted,accent,link,danger,ok,dark,sky}`，
+  `sky` 是当前天色（`day` / `dusk` / `rain` / `night`；主题包接管配色时为空串），插件页面应把它写入自己的 CSS 变量，
   不要硬编码浅色文字/透明背景（iframe 不继承宿主样式）；页面型 iframe 的背景应与宿主卡片一致（`panel`），
   输入框可用 `bg` 形成层次；
   `init` 的投递时机是「frame 文档启动」（子页重新 `ready` 一次即再投一次，插件自己 reload 亦然），
   **处理 `init` 的代码必须可重入**：列表与下拉要先清后建，别用 `appendChild` 追加——
   追加写法在宿主重投握手时会把每一项渲染两遍（官方 skin-importer 1.1.0 就中过一次）；
+- `theme` 消息（2026-12-31 起）：访客切换天色时宿主再发一次颜色，payload 就是上面那个 `theme` 对象，
+  iframe **不重新加载，也不会再收到 `init`**。frame 收到后重写自己的 CSS 变量即可；没处理这条消息的旧插件照常工作，
+  只是颜色停在打开时那一套，刷新后才变。`theme` 只会在该文档的 `init` 之后到达；
+- frame 侧收消息要核对来源，写法见 `examples/plugins/hello-ui/ui/hello.html`：`ev.source === window.parent`；
+  记下 `init` 里的 `nonce` 与 `payload.origin`，之后每条消息都要 `ev.origin` 等于它、`nonce` 相同，否则丢弃；
 - frame→宿主：`ready`、`resize`、`toast`、`navigate`、`confirm`、`request`。
 - `resize` 的 `height` 必须是**内容高度**（不是 iframe 视口高度），并建议在 `ResizeObserver`/提交状态变化时上报；
   宿主 clamp 80–2000，页面型 iframe 不再依赖固定 420/520 高度。

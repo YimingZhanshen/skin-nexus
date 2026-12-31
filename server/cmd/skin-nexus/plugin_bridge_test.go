@@ -76,6 +76,15 @@ func TestPluginBridgeDeliversToAnOpaqueFrameWithoutLeavingCredentials(t *testing
 	if !strings.Contains(init, "theme:") {
 		t.Error("init no longer sends theme tokens; plugin UIs fall back to their own palette and stop following the active theme")
 	}
+
+	// Changing the sky must not re-run the handshake: init rebuilds the page.
+	sky := topLevelFunc(t, src, "function onSky(")
+	if !strings.Contains(sky, "send('theme', themePayload())") || strings.Contains(sky, "init(") {
+		t.Errorf("a sky change has to travel as a colours-only `theme` message:\n%s", sky)
+	}
+	if theme := topLevelFunc(t, src, "function themePayload("); regexp.MustCompile(`\b(csrf|user|token)\b`).MatchString(theme) {
+		t.Errorf("the theme payload leaves through \"*\" and may only carry colours:\n%s", theme)
+	}
 }
 
 // `navigate` is the one bridge message that moves the whole page, so its filter

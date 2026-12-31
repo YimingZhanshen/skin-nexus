@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { badgeText, buildRooms, roomOf } from './roomNav.js'
+import { badgeText, buildRooms, dockRooms, plainClick, roomHref, roomOf } from './roomNav.js'
 import { viewURLs, legacyRoutes } from './routes.js'
 
 const member = { id: 1, permission: 0, unreadNotifications: 3 }
@@ -40,6 +40,34 @@ test('every tab belongs to its own room; admin never lights the account room', (
   assert.equal(roomOf('admin'), 'admin')
   assert.equal(roomOf('skinlib'), '')
   assert.equal(roomOf('help'), '')
+})
+
+test('the phone dock is five fixed slots picked from the same rooms', () => {
+  const all = { oidc: true, union: true, servers: true, plugins: [{ path: '/ext/a/x', label: 'X' }] }
+  const want = ['dashboard', 'closet', 'upload', 'messages', 'account']
+  for (const rooms of [buildRooms({ user: member }), buildRooms({ user: member, isAdmin: true, ...all })]) {
+    assert.deepEqual(ids(dockRooms(rooms)), want)
+    for (const r of dockRooms(rooms)) assert.ok(rooms.includes(r), 'the dock keeps no copy of a room')
+  }
+  assert.deepEqual(dockRooms([]), [])
+})
+
+test('the dock lights the same room as the title strip, or nothing at all', () => {
+  const dock = ids(dockRooms(buildRooms({ user: member, isAdmin: true })))
+  const lit = (view, ext) => dock.filter((id) => id === roomOf(view, ext))
+  assert.deepEqual(lit('apps'), ['account'])
+  assert.deepEqual(lit('myreports'), ['messages'])
+  // 停在管理页时以前亮着「账号」
+  for (const view of ['admin', 'players', 'access', 'union', 'servers', 'skinlib', 'help']) assert.deepEqual(lit(view), [], view)
+  assert.deepEqual(lit('ext', '/ext/a/x'), [])
+})
+
+test('dock links are real addresses and leave modified clicks to the browser', () => {
+  assert.deepEqual(dockRooms(buildRooms({ user: member })).map(roomHref),
+    ['/user/dashboard', '/user/closet', '/user/upload', '/user/notifications', '/user/profile'])
+  const click = (over) => plainClick({ button: 0, metaKey: false, ctrlKey: false, shiftKey: false, altKey: false, ...over })
+  assert.equal(click({}), true)
+  for (const over of [{ button: 1 }, { ctrlKey: true }, { metaKey: true }, { shiftKey: true }, { altKey: true }]) assert.equal(click(over), false)
 })
 
 test('plugin pages sit between access and admin and match by path', () => {

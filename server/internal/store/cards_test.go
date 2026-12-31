@@ -34,7 +34,7 @@ func TestPageProjections(t *testing.T) {
 	}
 	for _, o := range []SkinlibOpts{{CardsOnly: true, PublicOnly: true}, {OmitDetail: true}, {CardsOnly: true, PublicOnly: true, Keyword: "pub"}, {}} {
 		rows, n, err := s.SkinlibList(ctx, o)
-		if err != nil || len(rows) != 1 || n != 1 || rows[0].Name != "pub" || rows[0].Nickname != "demo" || (rows[0].DetailMD == "") != (o.CardsOnly || o.OmitDetail) {
+		if err != nil || len(rows) != 1 || n != 1 || rows[0].Name != "pub" || rows[0].Nickname != "demo" || rows[0].Hash != hashOf("public") || (rows[0].DetailMD == "") != (o.CardsOnly || o.OmitDetail) {
 			t.Fatalf("list %+v %d %v", rows, n, err)
 		}
 	}

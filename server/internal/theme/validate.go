@@ -15,8 +15,8 @@ func Validate(m Manifest, dirName, hostVer string) error {
 	if m.ID != dirName {
 		return fmt.Errorf("theme.json id %q != directory name %q", m.ID, dirName)
 	}
-	if m.Name == "" || m.Version == "" || (len(m.Inject.CSS) == 0 && len(m.Inject.JS) == 0) {
-		return fmt.Errorf("name/version/inject are required")
+	if err := checkContent(m); err != nil {
+		return err
 	}
 	if !satisfiesRequires(m.Requires.SkinNexus, hostVer) {
 		return fmt.Errorf("requires.skin_nexus %q not met by host %s", m.Requires.SkinNexus, hostVer)

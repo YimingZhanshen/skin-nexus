@@ -15,6 +15,7 @@ import (
 	"strings"
 	"testing"
 
+	"skin-nexus/server/internal/avatargen"
 	"skin-nexus/server/internal/store"
 )
 
@@ -41,7 +42,7 @@ func TestSkinlibPrerenderShipsContentInHTML(t *testing.T) {
 	st := &fakeSkinlib{
 		rows: []store.SkinlibRow{
 			{TID: 7, Name: "夜行者", Nickname: "steve", Type: "skin"},
-			{TID: 8, Name: `Cape "quoted"`, Nickname: "alex", Type: "cape"},
+			{TID: 8, Name: `Cape "quoted"`, Nickname: "alex", Type: "cape", Hash: "c4fe"},
 		},
 		total: 61,
 	}
@@ -61,13 +62,18 @@ func TestSkinlibPrerenderShipsContentInHTML(t *testing.T) {
 	}
 	for _, want := range []string{
 		`<a href="/skinlib/7">`, `href="/skinlib/8"`,
-		`<img src="/preview/7"`,
+		`<span class="fig">`, `src="/preview/7?v=` + avatargen.RenderVersion + `&amp;small=1" alt="夜行者`,
+		`<span class="fig flat">`, `src="/textures/c4fe" alt="Cape`,
 		`alt="夜行者 — skin"`, // the name is text, not an image-only tile
 		"61 public textures",
 	} {
 		if !strings.Contains(block, want) {
 			t.Errorf("prerendered block missing %q:\n%s", want, block)
 		}
+	}
+	// /preview renders a body and answers 404 for a cape.
+	if strings.Contains(block, "/preview/8") {
+		t.Errorf("a cape card points at the body render:\n%s", block)
 	}
 	// A name with quotes cannot break out of the attribute it lands in.
 	if strings.Contains(block, `alt="Cape "quoted`) {
@@ -187,7 +193,7 @@ func TestSkinlibEmptyStateStillSaysSomething(t *testing.T) {
 	if !ok {
 		t.Fatal("an empty library is a page, not a failure")
 	}
-	if !strings.Contains(block, "还没有公开材质") {
+	if !strings.Contains(block, "还没有公开的皮肤或披风") {
 		t.Errorf("empty state missing (zh is the negotiated default):\n%s", block)
 	}
 	if !strings.Contains(pm.Description, "0") {

@@ -216,7 +216,7 @@ CI（`.github/workflows/ci.yml`）还包含 race 测试、六套数据库的组�
 | 看改了什么、何时改的 | [`docs/CHANGELOG.md`](docs/CHANGELOG.md) |
 | 翻知识手册 | [docs.skin.yimingzhanshen.cn/handbook](https://docs.skin.yimingzhanshen.cn/handbook/) |
 
-当前版本：v0.7.0。最近一次变更（2026-12-31）：站点前端改版第一阶段：四种天色、更衣间点选换装、后台标签导航；完整历史见 [docs/CHANGELOG.md](docs/CHANGELOG.md)。
+当前版本：v0.7.0。最近一次变更（2026-12-31）：站点前端改版第二阶段：手机底部快捷栏、场景合影、缩略图补画衣服外层、插件页跟随天色、文案用词统一；完整历史见 [docs/CHANGELOG.md](docs/CHANGELOG.md)。
 
 ## 贡献与许可
 

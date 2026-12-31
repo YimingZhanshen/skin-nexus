@@ -718,6 +718,13 @@ func (b *Backend) handleSiteConfig(w http.ResponseWriter, r *http.Request) {
 			},
 			"footer": footer,
 		}
+		// Absent while the switch is off, so an off site neither shows the entry
+		// nor tells anyone which pictures it has prepared.
+		if b.Appearance != nil {
+			if gp := b.Appearance.GroupPhoto(r.Context()); gp != nil {
+				resp["group_photo"] = gp
+			}
+		}
 		// Captcha is exposed only while it is enabled: the frontend must not
 		// load a provider script for a half-filled or switched-off config.
 		if c := b.publicCaptcha(r.Context()); c != nil {

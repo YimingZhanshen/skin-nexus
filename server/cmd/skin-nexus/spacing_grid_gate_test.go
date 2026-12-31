@@ -45,6 +45,8 @@ var gridFiles = []string{
 	"../../../web/src/pages/ClosetPage.vue",
 	"../../../web/src/pages/DashboardPage.vue",
 	"../../../web/src/pages/UploadPage.vue",
+	"../../../web/src/pages/PhotoPage.vue",
+	"../../../web/src/components/PhotoPicker.vue",
 	"../../../web/src/pages/AccessPage.vue",
 	"../../../web/src/components/LauncherCard.vue",
 	"../../../web/src/components/SkinPreview.vue",

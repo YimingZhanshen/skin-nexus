@@ -84,7 +84,7 @@ const vite = await createServer({
       if (compiled.has(id)) return compiled.get(id)
       if (id === '\0app-use-session') return `import { useSession as base } from ${JSON.stringify(pathToFileURL(fileURLToPath(new URL('./src/composables/useSession.js', pathToFileURL(root)))).href)}; export function useSession(){ const session = base(); globalThis.__appSession = session; return session }`
       if (id === '\0app-use-goto') return `import { useGoto as base } from ${JSON.stringify(pathToFileURL(fileURLToPath(new URL('./src/composables/useGoto.js', pathToFileURL(root)))).href)}; export function useGoto(args){ const goto = base(args); globalThis.__appGoto = goto; return goto }`
-      if (id === '\0app-use-site-config') return `import { ref, computed } from 'vue'; export function useSiteConfig(){ const siteConf=ref({serveraccess_enabled:true}); return { siteConf, confLoaded:ref(true), normalizeFooter:(v)=>v, siteFooter:computed(()=>''), siteName:computed(()=>'SkinNexus'), inviteFieldShown:ref(false), inviteIsRequired:ref(false), mailEnabled:ref(true), verifyGateEnabled:ref(false), emailFieldShown:ref(true), unionEnabled:ref(false), oidcEnabled:ref(false), serverAccessEnabled:computed(()=>siteConf.value.serveraccess_enabled) } }`
+      if (id === '\0app-use-site-config') return `import { ref, computed } from 'vue'; export function useSiteConfig(){ const siteConf=ref({serveraccess_enabled:true}); return { siteConf, confLoaded:ref(true), normalizeFooter:(v)=>v, siteFooter:computed(()=>''), siteName:computed(()=>'SkinNexus'), inviteFieldShown:ref(false), inviteIsRequired:ref(false), mailEnabled:ref(true), verifyGateEnabled:ref(false), emailFieldShown:ref(true), unionEnabled:ref(false), oidcEnabled:ref(false), serverAccessEnabled:computed(()=>siteConf.value.serveraccess_enabled), groupPhotoOn:ref(false) } }`
       if (id === '\0app-api') return 'export const api = new Proxy({}, { get: (_target,key) => key === "me" ? () => globalThis.__appMe() : key === "logout" ? () => globalThis.__appLogout() : async () => ({}) }); export const gateWatch = {}'
       if (id === '\0app-errors') return 'export function transportError(){return "network"}; export function describe(data,status){return data.message || `HTTP ${status}`}'
       if (id === '\0app-plugin-ui') return `export async function loadPluginUI(){}; export function navPages(){return []}; export function pageByPath(){return null}; export function pluginLabel(_plugin,_key,fallback){return fallback || 'Plugin'}`
@@ -102,7 +102,7 @@ const vite = await createServer({
 })
 const { default: AdminPanel } = await vite.ssrLoadModule('/src/components/AdminPanel.test-compiled.js')
 globalThis.__appRealAdminPanel = AdminPanel
-const pageNames = ['AdminPanel', 'DevicePage', 'AuthorizedAppsPage', 'NotificationsPage', 'MyReportsPage', 'UnionBindPage', 'ServersPage', 'SetupPage', 'DashboardPage', 'ClosetPage', 'SkinlibPage', 'PlayersPage', 'UploadPage', 'AccessPage', 'ProfilePage', 'HelpPage', 'PluginPage']
+const pageNames = ['AdminPanel', 'DevicePage', 'AuthorizedAppsPage', 'NotificationsPage', 'MyReportsPage', 'UnionBindPage', 'ServersPage', 'SetupPage', 'DashboardPage', 'ClosetPage', 'SkinlibPage', 'PlayersPage', 'UploadPage', 'AccessPage', 'ProfilePage', 'HelpPage', 'PhotoPage', 'PluginPage']
 const ServerPageStub = {
   setup() {
     const lifecycle = globalThis.__appServerLifecycle = { disposed: false, actions: 0 }

@@ -911,6 +911,9 @@ func main() {
 		"maintenance_enabled":         "0",
 		"maintenance_block_protocols": "0",
 		"maintenance_message":         "",
+		// 场景合影：默认关，没有配置场景时用站内自带的布景。
+		"group_photo_enabled": "0",
+		"group_photo_scenes":  "",
 		// 日志文件轮换（M2.1）：单个文件上限（MB）与保留份数（含当前文件）。
 		"log_max_file_mb": strconv.Itoa(logx.DefaultMaxFileMB),
 		"log_max_files":   strconv.Itoa(logx.DefaultMaxFiles),
@@ -1138,7 +1141,7 @@ func main() {
 	landingCache.cache.Reads = st.SharedReads()
 	landingFn := func(r *http.Request) landingData {
 		ctx := r.Context()
-		d := landingData{Lang: webi18n.ResolveLang(r), SiteName: cfg.SiteName, SiteURL: cfg.BaseURL}
+		d := landingData{Lang: webi18n.ResolveLang(r), SiteName: cfg.SiteName, SiteURL: cfg.BaseURL, Photo: appearEng.GroupPhotoEnabled(ctx)}
 		// 已登录访客的 hero CTA 换成进站动作（2026-10-27 逻辑修复）
 		if c, err := r.Cookie("skin_session"); err == nil {
 			if id, err := st.SessionUser(ctx, c.Value); err == nil {
@@ -1437,7 +1440,7 @@ func isKnownSPAPath(p string, uiPath func(string) bool) bool {
 	}
 	switch p {
 	case "index.html", "login", "register", "forgot-password", "reset-password", "email-verify", "device",
-		"setup", "skinlib", "help", "servers", "user/skinlib", "user/closet", "user/profile",
+		"setup", "skinlib", "help", "servers", "photo", "user/skinlib", "user/closet", "user/profile",
 		"user/players", "user/dashboard":
 		return true
 	}

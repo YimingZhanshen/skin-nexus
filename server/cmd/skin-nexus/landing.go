@@ -91,6 +91,8 @@ type landingData struct {
 	ThemeBase  template.CSS
 	// LoggedIn: 已登录访客不再展示登录/注册 CTA（2026-10-27 逻辑修复）
 	LoggedIn bool
+	// Photo: 场景合影开着时顶栏多一项（同 SPA 顶栏）
+	Photo bool
 	// Unread: 站内通知未读数，SSR 与 SPA 同一来源（2026-11-02）
 	Unread int
 	// LangSwitch: 可见的中·EN 对照链接，由 renderLanding 从请求算出，

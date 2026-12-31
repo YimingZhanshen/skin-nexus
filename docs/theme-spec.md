@@ -65,11 +65,38 @@ data/themes/<id>/
 | `id` | ✅ | 与目录名一致（不一致整个包被跳过并记日志） |
 | `name` | ✅ | 展示名 |
 | `version` | ✅ | `x.y[.z]` 版本号（可带 `v` 前缀，不接受 `-beta` 之类预发布后缀——解析不了整包被跳过）；同时用作 CSS/JS 链接的 `?v=` 缓存破除号（改样式请升版本号） |
-| `inject.css` / `inject.js` | ✅ | 按序注入的包内文件列表（css 与 js 至少各有一个列表非空） |
+| `inject.css` / `inject.js` | ✅ | 按序注入的包内文件列表（两者至少一个非空；包里有 `photo_scenes` 时可以都为空） |
+| `photo_scenes` | | 「场景合影」的背景与站位，见下 |
 | `author` / `description` | | 展示用 |
 | `requires.skin_nexus` | | 版本约束，**加载器真实校验**：仅支持 `>=x.y`（可带 patch）；不满足则跳过该包并记日志；约束写错（如 `~1`）按不满足处理 |
 | `palette` | | 声明式色板（文档/预览用） |
 | `extends` / `slots` | | **预留字段**（解析但当前不生效，见 §5） |
+
+### 场景合影的背景（`photo_scenes`）
+
+站点打开「场景合影」后（见 `docs/deploy.md`），启用中的主题包可以自带场景，排在站长在设置里填的场景后面：
+
+```json
+"photo_scenes": [
+  {
+    "name": "操场",
+    "note": "看台边",
+    "images": { "day": "field-day.webp", "night": "field-night.webp" },
+    "spots": [ { "x": 0.32, "y": 0.8, "h": 0.24 } ],
+    "zoom": 0.92
+  }
+]
+```
+
+| 字段 | 说明 |
+|---|---|
+| `name` | 必填，最多 40 字；`note` 选填，最多 80 字 |
+| `images` | 必填，至少一张。键是 `day` / `dusk` / `rain` / `night` / `any`，值是**包内文件名**（不接受外链）。缺某种天色时先用 `any`，再用现有的一张，页面会说明用的是哪一张 |
+| `spots` | 选填，最多 3 个站位。`x`、`y` 是脚底在图上的位置，`h` 是人的身高，都按图宽、图高的比例写（`h` 不小于 0.05）；不写就用默认的三个站位 |
+| `zoom` | 选填，0.3–1：从图片底边往上取多少高度，用来裁掉过多的天空 |
+
+每包最多 12 个场景。不合格的场景会让整包被拒，上传与启动扫描用的是同一套检查。
+只放场景、`inject` 留空的包不改任何配色，四种天色照常可用；样例是 `examples/themes/wzbc-campus/`。
 
 > `name`/`version`/`inject` 是硬性必需——缺任何一个包会被跳过，日志（`docker compose logs skin-nexus`）
 > 里有 `theme: skip ...` 原因；id≠目录名、JSON 坏、约束不满足同样只在日志可见。
@@ -126,7 +153,7 @@ CSS **之后**（同特异性后定义者胜）——所以平实的 `:root { --
   `.card`、`.badge`、`.muted`、`.error`、`.success`、
   `.container`、`.container.wide`、`.row`、`.crumb`、
   `.site-footer`、`.site-footer-links`、`.site-footer-text`、`.site-footer-credit`
-- 组件类（注意下方特异性说明）：`.nav-item`、`.nav-title`、`.nav-group`、`.user-shell`、`.rooms`、`.room-tab`、`.rooms-ink`、`.topnav`、`.seg`、
+- 组件类（注意下方特异性说明）：`.nav-item`、`.nav-title`、`.nav-group`、`.user-shell`、`.rooms`、`.room-tab`、`.rooms-ink`、`.dock`、`.dock-item`、`.topnav`、`.seg`、
   `.user-main`、`.admin-nav`、`.tab`、`.md`（公告 Markdown，内含 `:deep(a)` / `:deep(code)` 风格）、
   `.ali`、`.avatar-box`、`.avatar-empty`、`.danger-text`、`.cell-input`、`.uploader`、`.stat-card`、`.stat-label`、`.like-btn`
 
@@ -372,6 +399,10 @@ SPA 经 `web/src/style.css` `@import` 引入，SSR 两页 `//go:embed` 注入 `<
 
 `.rooms` 的约束：标签的字号、字重、内外边距在选中前后必须一样，选中只靠颜色和滑动短线表达；
 角标绝对定位、不占位。给选中项加粗或加宽，整排就会在切页时移位。
+
+`.dock`（2026-12-31 起）是手机上的底部快捷栏：视口 ≤760px、登录后、在「我的后台」里才出现，五格等宽，
+选中项同样只变颜色。它 `position: sticky; bottom: 0`，自己占位，不会盖住页脚；消息提示与滚动留白按 72px 让位，
+主题改它的高度时请一起覆盖。
 
 四种天色的对比度由 `scripts/check-sky-contrast.mjs` 把关（文字对底色都不低于 4.5:1）。
 

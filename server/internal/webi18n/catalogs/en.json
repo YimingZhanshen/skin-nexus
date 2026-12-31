@@ -59,7 +59,7 @@
   "landing.help": "Help",
   "landing.intro": "A Minecraft skin site: upload skins and capes, run your closet, browse the library — and with Yggdrasil external login, launchers and servers swap the look directly.",
   "landing.registerAccount": "Create an account",
-  "landing.statPlayers": "Game profiles",
+  "landing.statPlayers": "Profiles",
   "landing.statTextures": "Textures",
   "landing.statUsers": "Registered users",
   "landing.tag": "A self-hosted Minecraft skin site — accounts, textures and signing keys stay on the operator's own machine",
@@ -153,5 +153,6 @@
   "mail.linkFallback": "If the button does not open, copy this link into your browser:",
   "mail.footerNoReply": "Sent automatically by {site}. Please do not reply.",
   "mail.ttlMinutes": "{n} minutes",
-  "mail.ttlHours": "{n} hours"
+  "mail.ttlHours": "{n} hours",
+  "page.photo": "Group photo"
 }

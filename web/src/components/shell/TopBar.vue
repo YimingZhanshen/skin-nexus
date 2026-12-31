@@ -15,6 +15,7 @@ const props = defineProps({
   menuOpen: { type: Boolean, default: false },
   siteName: { type: String, default: '' },
   brandSvg: { type: String, default: '' },
+  photo: { type: Boolean, default: false }, // 站点开了场景合影
 })
 const emit = defineEmits(['toggle-menu', 'logout', 'mine'])
 
@@ -52,9 +53,11 @@ onBeforeUnmount(() => { if (unbend) unbend() })
           {{ t('nav.mine') }}<span v-if="unread" class="unread-badge"><span aria-hidden="true">{{ badgeText(unread) }}</span><span class="sr-only">{{ t('nav.unread', { n: unread }) }}</span></span>
         </a>
         <a href="/skinlib" :aria-current="view === 'skinlib' ? 'page' : undefined" @click="go($event, () => goto('skinlib'))">{{ t('nav.skinlib') }}</a>
+        <a v-if="photo" class="opt" href="/photo" :aria-current="view === 'photo' ? 'page' : undefined" @click="go($event, () => goto('photo'))">{{ t('nav.photo') }}</a>
         <a class="opt" href="/help" :aria-current="view === 'help' ? 'page' : undefined" @click="go($event, () => goto('help'))">{{ t('nav.help') }}</a>
       </nav>
       <div class="topbar-right" :class="{ open: menuOpen }">
+        <a v-if="photo" class="topbar-act drawer-only" href="/photo" @click="go($event, () => goto('photo'))">{{ t('nav.photo') }}</a>
         <a class="topbar-act drawer-only" href="/help" @click="go($event, () => goto('help'))">{{ t('nav.help') }}</a>
         <select :value="locale" class="locale-sel" :aria-label="t('common.language')" @change="onLocaleChange">
           <option value="zh-CN">{{ t('common.langZh') }}</option>

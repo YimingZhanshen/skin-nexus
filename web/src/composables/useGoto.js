@@ -70,7 +70,8 @@ export function useGoto({ isAdmin, user }) {
   }
 
   // 皮肤库客访点 ♥ 等需登录操作：登录后回到皮肤库（pendingView 闭环）
-  function skinlibLogin() { pendingView.value = 'skinlib'; view.value = 'login' }
+  function loginThen(v) { pendingView.value = v; view.value = 'login' }
+  const skinlibLogin = () => loginThen('skinlib')
 
   // 品牌点击 = 回工作台（URL 由 App 的 watch 同步为 /user/dashboard）
   function goHome() {
@@ -85,7 +86,7 @@ export function useGoto({ isAdmin, user }) {
 
   return {
     view, extPath, pendingExt, pendingView, menuOpen,
-    openExt, finishAuth, authWaitingElsewhere, skinlibLogin, goHome, backToDashboard,
+    openExt, finishAuth, authWaitingElsewhere, loginThen, skinlibLogin, goHome, backToDashboard,
     sameOriginNext,
   }
 }

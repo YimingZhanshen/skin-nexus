@@ -81,6 +81,7 @@ type texDetailData struct {
 	DetailRaw     string
 	CanEdit       bool
 	LoggedIn      bool
+	Photo         bool // 场景合影开着时顶栏多一项
 	// Unread: 站内通知未读数，SSR 顶栏角标与 SPA 侧栏同一来源（2026-11-02）
 	Unread     int
 	Year       int
@@ -435,6 +436,7 @@ func texturePageHandler(st *store.Mysql, seoEng *seo.Engine, appearEng *appearan
 			DetailRaw:   row.DetailMD,
 			CanEdit:     uid != 0 && (uid == row.UID || admin),
 			LoggedIn:    uid != 0,
+			Photo:       appearEng != nil && appearEng.GroupPhotoEnabled(r.Context()),
 		}
 		if uid != 0 {
 			// Same source as the SPA sidebar badge; a count failure just hides the badge.

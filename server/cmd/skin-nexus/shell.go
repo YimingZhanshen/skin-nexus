@@ -24,7 +24,8 @@ const shellPartials = `
       <a class="brand" href="/" title="{{.SiteName}}"><span class="brand-n"><img src="/favicon.svg" alt="{{.SiteName}}" width="32" height="32" /></span><span class="brand-name">{{.SiteName}}</span></a>
       <nav class="topnav" aria-label="{{t .Lang "page.topnav"}}">
         <a href="/user/dashboard">{{t .Lang "page.userCenter"}}{{if and .LoggedIn .Unread}}<span class="unread-badge">{{.Unread}}</span>{{end}}</a>
-        <a href="/skinlib">{{t .Lang "page.skinlib"}}</a>
+        <a href="/skinlib">{{t .Lang "page.skinlib"}}</a>{{if .Photo}}
+        <a class="opt" href="/photo">{{t .Lang "page.photo"}}</a>{{end}}
         <a class="opt" href="/help">{{t .Lang "page.help"}}</a>
       </nav>{{end}}
 {{define "topbar-end"}}{{if not .LoggedIn}}<a class="topbar-act opt" href="/login">{{t .Lang "page.login"}}</a><a class="topbar-act primary opt" href="/register">{{t .Lang "page.register"}}</a>{{end}}

@@ -42,7 +42,7 @@ func TestLandingRendersEnglish(t *testing.T) {
 		"Enter my space",
 		"Browse the skin library",
 		"Registered users",
-		"Game profiles",
+		">Profiles<",
 		"From the skin library",
 		"Enter the skin library",
 	} {
@@ -66,8 +66,8 @@ func TestLandingChineseUnchanged(t *testing.T) {
 		"进入后台",
 		"浏览皮肤库",
 		"注册用户",
-		"游戏角色",
-		"皮肤材质",
+		"角色",
+		"皮肤与披风",
 		"皮肤库精选",
 		"进入皮肤库",
 	} {

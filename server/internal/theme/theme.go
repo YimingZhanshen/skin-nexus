@@ -38,7 +38,9 @@ type Manifest struct {
 	Inject      Inject            `json:"inject"`
 	Slots       map[string]string `json:"slots,omitempty"`
 	Palette     map[string]string `json:"palette,omitempty"`
-	Requires    Requires          `json:"requires,omitempty"`
+	// PhotoScenes are backdrops for the group-photo page (photo.go).
+	PhotoScenes []PhotoScene `json:"photo_scenes,omitempty"`
+	Requires    Requires     `json:"requires,omitempty"`
 }
 
 // Inject lists pack-relative files to load, in order.
@@ -139,9 +141,10 @@ func (r *Registry) Rescan() error {
 			slog.Info("theme: skip: theme.json id != directory name", "name", e.Name(), "id", m.ID)
 			continue
 		}
-		// required fields (theme-spec §2): name, version, inject
-		if m.Name == "" || m.Version == "" || (len(m.Inject.CSS) == 0 && len(m.Inject.JS) == 0) {
-			slog.Info("theme: skip: name/version/inject are required", "name", e.Name())
+		// required fields (theme-spec §2): name, version, and something to
+		// deliver — an inject list, photo scenes, or both
+		if err := checkContent(m); err != nil {
+			slog.Info("theme: skip: "+err.Error(), "name", e.Name())
 			continue
 		}
 		if !satisfiesRequires(m.Requires.SkinNexus, r.hostVer) {

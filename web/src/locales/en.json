@@ -123,7 +123,8 @@
     },
     "option": {
       "save_failed": "Could not save the setting",
-      "unknown_key": "Unknown setting"
+      "unknown_key": "Unknown setting",
+      "photo_scene_line": "Line {line} is wrong: write the scene name, image address and sky, separated by vertical bars. Addresses start with http(s):// or /. One picture per sky in a scene, 12 scenes at most"
     },
     "player": {
       "bad_id": "Player id is not valid",
@@ -285,7 +286,9 @@
     "accessHome": "Launcher",
     "admin": "Admin",
     "rooms": "My space navigation",
-    "unread": "{n} unread"
+    "unread": "{n} unread",
+    "dock": "Quick bar",
+    "photo": "Group photo"
   },
   "skinlib": {
     "title": "Skin library",
@@ -1152,7 +1155,8 @@
       "oidc": "OIDC Sign-in",
       "serveraccess": "Server Access",
       "union": "Union Federation",
-      "indexnow": "Search Engines"
+      "indexnow": "Search Engines",
+      "photo": "Group photo"
     },
     "accessTitle": "Access & Communication Logs",
     "accessHint": "Web/launcher logins, MC server Yggdrasil traffic, Union in/outbound — all recorded here (90-day retention).",
@@ -2060,6 +2064,14 @@
     "passkey_enabled": {
       "label": "Passkeys (WebAuthn)",
       "desc": "Lets players register passkeys from their profile and sign in without a password; passkey sign-in skips two-factor verification. Off by default; enabling requires an https site URL (http://localhost is allowed for local testing) and a non-IP host. Passkeys are bound to the site URL (site_url): after a domain change, previously registered passkeys stop working and must be registered again."
+    },
+    "group_photo_enabled": {
+      "label": "Open the group photo page",
+      "desc": "Adds “Group photo” to the top bar: pick a scene, place up to three people in it and save the picture. Off by default. With no scenes configured, the built-in landscape is used."
+    },
+    "group_photo_scenes": {
+      "label": "Group photo scenes",
+      "desc": "One picture per line: scene name, image address and sky, separated by vertical bars; the sky is optional. Lines with the same name are one scene under different skies. Pictures on another site need cross-origin access (CORS), otherwise the photo can be viewed but not saved. Scenes from the active theme pack are listed after these."
     }
   },
   "sky": {
@@ -2091,7 +2103,7 @@
     "emptyHint": "Upload a skin or save some from the skin library. They will show up here.",
     "tidy": "Tidy the closet",
     "todoTitle": "To do",
-    "todoNone": "All set. Nothing needs your attention.",
+    "todoNone": "Nothing needs your attention.",
     "todoRole": "Create your first profile",
     "todoMail": "Verify your email",
     "todoTotp": "Turn on two-step verification",
@@ -2104,11 +2116,66 @@
     "goWear": "Wear it in the fitting room"
   },
   "access": {
-    "deviceTitle": "Did your launcher show a code?",
-    "deviceBody": "Some launchers show a device code and ask you to confirm the login on the website.",
+    "deviceTitle": "Enter a device code",
+    "deviceBody": "If your launcher shows a device code, enter it on the web page to confirm sign-in.",
     "deviceGo": "Enter the device code",
     "stuckTitle": "Skin not showing in game?",
     "stuckBody": "Check that the launcher signs in with the address above, then that the profile name matches your in-game name.",
     "stuckGo": "Open help"
+  },
+  "photo": {
+    "builtin": "Built-in landscape",
+    "closed": "Group photo is not open on this site",
+    "closedHint": "An administrator can turn it on under Admin → Settings → Group photo.",
+    "stage": "Viewfinder",
+    "canvas": "{scene}, {n} in the picture: {names}",
+    "nobody": "nobody yet",
+    "start": "Press a + in the picture to add someone. Up to {n} people.",
+    "skyMissing": "This scene has no picture for {want}, so the one for {used} is shown.",
+    "blockedNote": "This backdrop comes from another site that does not allow reading it: you can look, but not save. Other scenes can be saved.",
+    "sceneFailed": "This scene’s picture did not load, so the built-in backdrop is used. You can also pick another scene.",
+    "skinFailed": "The skin of {name} did not load. Pick another one or try again later.",
+    "scenes": "Scenes",
+    "who": "Who is in it",
+    "add": "Add",
+    "addAt": "Choose who stands at spot {n}",
+    "changeWho": "Change the skin of {name}",
+    "remove": "Remove",
+    "removeWho": "Remove {name}",
+    "removed": "{name} removed",
+    "clear": "Clear all",
+    "cleared": "Everyone removed",
+    "undo": "Undo",
+    "shape": "Shape",
+    "save": "Save picture",
+    "pickFirst": "Add someone first",
+    "saveBlocked": "Cannot save: the site hosting this backdrop does not allow reading it. Switch to another scene.",
+    "saveFailed": "The picture could not be created. Try again.",
+    "pickTitle": "Choose a profile or skin",
+    "done": "Done",
+    "from": "Where to pick from",
+    "mine": "Mine",
+    "search": "Search by name",
+    "noMatch": "Nothing found. Try another word.",
+    "emptyMine": "Your closet has no skins yet. Pick one from the library.",
+    "emptyLibrary": "The library has no public skins yet.",
+    "guestHint": "Sign in to use your own characters and closet.",
+    "pose": "Pose",
+    "turn": "Facing",
+    "shapes": {
+      "wide": "Wide",
+      "square": "Square"
+    },
+    "poses": {
+      "stand": "Stand",
+      "wave": "Wave",
+      "cheer": "Cheer"
+    },
+    "turns": {
+      "left": "Left",
+      "front": "Front",
+      "right": "Right",
+      "back": "Back"
+    }
   }
 }

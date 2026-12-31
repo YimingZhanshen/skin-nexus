@@ -10,6 +10,7 @@
 export const viewURLs = {
   skinlib: '/skinlib',
   help: '/help',
+  photo: '/photo',
   closet: '/user/closet',
   profile: '/user/profile',
   players: '/user/players',
@@ -39,6 +40,8 @@ export const legacyRoutes = {
   // Readable without a session: the page exists for the player who is stuck
   // outside, so it must be reachable from a shared link before login.
   '/help': 'help',
+  // 场景合影也不用登录；开关关着时页面自己说明
+  '/photo': 'photo',
   '/user/apps': 'apps',
   '/user/notifications': 'notifications',
   '/user/reports': 'myreports',

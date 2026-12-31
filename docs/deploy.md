@@ -1006,6 +1006,22 @@ docker compose exec skin-nexus /app/skin-nexus backup --out /data/backups/pre-up
   反代/WAF 不要拦截 `/api/v1/me/passkeys*` 与 `/api/v1/login/passkey/*` 的 JSON 请求；登录卡不显示
   按钮时先查 `passkey_enabled`、站点地址是否满足前置条件、浏览器是否支持 WebAuthn。
 
+### 2.13 场景合影
+
+「管理 → 站点设置 → 场景合影」，**默认关闭**，保存即生效。打开后顶栏多出「合影」（`/photo`）：选一个场景，
+最多请三个人站进去，再保存成 PNG。人物取自访客自己的角色、衣柜，或公开的皮肤库；合成在浏览器里完成，不上传、不落库。
+
+| 设置键 | 说明 |
+|---|---|
+| `group_photo_enabled` | 开关，默认 `0` |
+| `group_photo_scenes` | 每行一张图：`场景名称 \| 图片地址 \| 天色`。天色写 `day` / `dusk` / `rain` / `night`（也认「晴日、傍晚、雨天、晴夜」），不写表示各种天色通用；同名的几行算同一个场景 |
+
+- 一个场景都没配置时，用站内自带的四种天色布景。启用中的主题包可以自带场景（`docs/theme-spec.md` §2），排在这些后面。
+- **图片放在别的网站时**，对方要返回 `Access-Control-Allow-Origin`；没有的话画面照常显示，但浏览器不允许导出，
+  页面会说明原因并停用保存。最省事的做法是放进主题包，随本站同源提供。
+- 仓库里的 `examples/themes/wzbc-campus/` 是一个只带场景的主题包，不改配色。用法：把目录里的文件打成 zip，在
+  「管理 → 外观」上传并启用；或把目录放进 `data/themes/` 后重启。然后打开上面的开关。
+
 ## 三、Nginx 反代（前置 HTTPS 证书）
 
 ```nginx
