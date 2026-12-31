@@ -14,6 +14,7 @@ description: "SkinNexus 变更日志：按日期倒序的迭代历史，只记�
 - 将 `feat/backend-optimization`（34 个提交）与同期上游 `main`（统一 CLI、维护模式、死信任务、账号安全/2FA/通行密钥、外部登录、验证码、IndexNow 调度与提交账本、日志轮换、诊断包与备份等）完成合并，保留双方提交历史与原提交者。
 - 冲突处置：`webapi` 站点配置沿用上游全量字段并保留下游 `Union` 原子指针读取与后台任务队列；`store.DeleteUser` 在上游新增表清理（TOTP、恢复码、登录挑战、外部身份/登录态、通行密钥与仪式）之上保留下游的玩家映射、衣橱引用与角色/UUID 锁序；插件卸载保留下游的暂存区原子移入与实例回收，再执行上游的外部登录态清洗；插件运行时以 `withContextTimeout` 统一 VM 准入与调用上下文，`login_provider` 回调改为在其内部导出值；IndexNow 取消时提前退出并把未触及分块记为失败；下游维护循环改名 `runMaintenanceLoop`，避免与上游 CLI `maintenance` 子命令的 `runMaintenance` 重名。
 - 验证：`gofmt -l` 无输出；`go build ./...`、`go vet ./...` 退出码 0；`go test ./...` 退出码 0（52 个包 ok）。
+- README 状态行（中英文）补记本次合并的后端加固内容。`docs/package-lock.json` 按安全公告升级 `js-yaml` 3.15.3、`minimatch` 11.0.31、`brace-expansion` 5.1.6、`@isaacs/nonrecursive-glob-match` 1.1.14，`npm audit --audit-level=low` 报 0 漏洞，文档构建与全部 docs 检查脚本通过。
 
 ## 2026-12-25 · 插件切换与批量更新
 
