@@ -48,8 +48,10 @@ func lineAt(raw []byte, offset int) int {
 // (a missing "name") stops at the value it is missing from.
 func locate(raw []byte, path []string) int {
 	base := 0
-	for _, step := range path {
-		start, end, ok := child(raw[base:], step)
+	for i, step := range path {
+		// Images is a map, so its keys are data and "DAY" is not "day".
+		exact := i > 0 && path[i-1] == "images"
+		start, end, ok := child(raw[base:], step, exact)
 		if !ok {
 			break
 		}
@@ -59,8 +61,9 @@ func locate(raw []byte, path []string) int {
 }
 
 // child finds one member of the object or array doc starts with. Names match
-// the way encoding/json matches them: any case, and the last one wins.
-func child(doc []byte, step string) (start, end int, ok bool) {
+// the way encoding/json matches them: any case for a struct field, exactly for
+// a map key, and the last one wins.
+func child(doc []byte, step string, exact bool) (start, end int, ok bool) {
 	dec := json.NewDecoder(bytes.NewReader(doc))
 	open, err := dec.Token()
 	if err != nil {
@@ -79,7 +82,7 @@ func child(doc []byte, step string) (start, end int, ok bool) {
 		if err := dec.Decode(&v); err != nil {
 			return start, end, ok
 		}
-		if strings.EqualFold(name, step) {
+		if name == step || !exact && strings.EqualFold(name, step) {
 			end = int(dec.InputOffset())
 			start, ok = end-len(v), true
 		}

@@ -35,15 +35,16 @@ func TestValidatePackNamesTheLine(t *testing.T) {
 		t.Fatalf("a good pack was refused: %v", err)
 	}
 	for name, c := range map[string]struct{ old, new, want string }{
-		"file name":     {`"park-night.webp"`, `"https://cdn.example/a.png"`, "line 13:"},
-		"unknown sky":   {`"night":`, `"noon":`, "line 13:"},
-		"second spot":   {`"x": 0.6`, `"x": 1.6`, "line 17:"},
-		"zoom":          {`0.8`, `0.1`, "line 19:"},
-		"blank name":    {`"Park"`, `" "`, "line 9:"},
-		"name left out": {`"name": "Park",`, ``, "line 8:"},
-		"wrong type":    {`"zoom": 0.8`, `"zoom": "wide"`, "line 19:"},
-		"syntax":        {`"note": "photo_scenes",`, `"note": oops,`, "line 10:"},
-		"lines on top":  {`{` + "\n" + `  "id"`, "\n\n{\n" + `  "zoom": 1, "id"`, ""},
+		"file name":                        {`"park-night.webp"`, `"https://cdn.example/a.png"`, "line 13:"},
+		"unknown sky":                      {`"night":`, `"noon":`, "line 13:"},
+		"sky in capitals, then a good one": {`"day": "park-day.webp",`, "\"DAY\": \"a.webp\",\n\"day\": \"park-day.webp\",", "line 12:"},
+		"second spot":                      {`"x": 0.6`, `"x": 1.6`, "line 17:"},
+		"zoom":                             {`0.8`, `0.1`, "line 19:"},
+		"blank name":                       {`"Park"`, `" "`, "line 9:"},
+		"name left out":                    {`"name": "Park",`, ``, "line 8:"},
+		"wrong type":                       {`"zoom": 0.8`, `"zoom": "wide"`, "line 19:"},
+		"syntax":                           {`"note": "photo_scenes",`, `"note": oops,`, "line 10:"},
+		"lines on top":                     {`{` + "\n" + `  "id"`, "\n\n{\n" + `  "zoom": 1, "id"`, ""},
 	} {
 		doc := strings.Replace(pictured, c.old, c.new, 1)
 		if doc == pictured {
