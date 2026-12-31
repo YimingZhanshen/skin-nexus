@@ -129,17 +129,17 @@ func (r *Registry) Rescan() error {
 			continue // unknown ids are skipped, never trusted
 		}
 		base := filepath.Join(r.dir, e.Name())
+		if _, ok := packFile(base, "theme.json"); !ok {
+			slog.Info("theme: skip: no theme.json (a regular file, lower-case name)", "name", e.Name())
+			continue
+		}
 		raw, err := os.ReadFile(filepath.Join(base, "theme.json"))
 		if err != nil {
 			slog.Info("theme: skip: no theme.json", "name", e.Name(), "error", err)
 			continue // packs without a manifest are ignored
 		}
 		m, err := ValidatePack(raw, e.Name(), r.hostVer, func(name string) (int64, bool) {
-			fi, err := os.Stat(filepath.Join(base, name))
-			if err != nil || !fi.Mode().IsRegular() {
-				return 0, false
-			}
-			return fi.Size(), true
+			return packFile(base, name)
 		})
 		if err != nil {
 			slog.Info("theme: skip: "+err.Error(), "name", e.Name())
@@ -205,6 +205,28 @@ func (r *Registry) Get(id string) (*Theme, error) {
 	return t, nil
 }
 
+// packFile returns the size of a file directly inside a pack directory. It
+// accepts what the packer and the installer accept: a regular file whose name
+// matches exactly. os.Stat would follow a symlink out of the pack, and on
+// Windows and macOS it finds "Logo.png" when asked for "logo.png".
+func packFile(dir, name string) (int64, bool) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return 0, false
+	}
+	for _, e := range entries {
+		if e.Name() != name {
+			continue
+		}
+		fi, err := e.Info() // describes the entry itself, not a link's target
+		if err != nil || !fi.Mode().IsRegular() {
+			return 0, false
+		}
+		return fi.Size(), true
+	}
+	return 0, false
+}
+
 // ResolveAsset validates a pack-relative asset request and returns the
 // absolute path. Anything outside the pack dir is rejected.
 func (r *Registry) ResolveAsset(id, name string) (string, error) {
@@ -220,7 +242,7 @@ func (r *Registry) ResolveAsset(id, name string) (string, error) {
 	if !strings.HasPrefix(full, t.BaseDir+string(os.PathSeparator)) {
 		return "", ErrBadID
 	}
-	if st, err := os.Stat(full); err != nil || st.IsDir() {
+	if _, ok := packFile(t.BaseDir, name); !ok {
 		return "", ErrNotFound
 	}
 	return full, nil
