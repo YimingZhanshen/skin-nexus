@@ -1,11 +1,35 @@
-// validate.go: the pack-acceptance rules of Rescan, exported so the theme
+// validate.go: the pack-acceptance rules, shared by Rescan and exported so the theme
 // market installer validates a package BEFORE it lands in the themes dir
 // (a rejected pack must never touch the registry-visible tree).
 package theme
 
-import "fmt"
+import (
+	"encoding/json"
+	"fmt"
+)
 
-// Validate checks a manifest exactly the way Rescan does: id matches the
+// ValidatePack is the whole acceptance rule for a pack: its theme.json parses,
+// passes Validate, and every scene picture it names is among its files. Rescan,
+// the installer and the packer all call it, so an accepted upload always loads.
+// Errors about one value start with the theme.json line it is on.
+func ValidatePack(raw []byte, dirName, hostVer string, has func(name string) bool) (*Manifest, error) {
+	var m Manifest
+	if err := json.Unmarshal(raw, &m); err != nil {
+		return nil, withLine(raw, err)
+	}
+	if dirName == "" {
+		dirName = m.ID
+	}
+	if err := Validate(m, dirName, hostVer); err != nil {
+		return nil, withLine(raw, err)
+	}
+	if err := checkPhotoFiles(m, has); err != nil {
+		return nil, withLine(raw, err)
+	}
+	return &m, nil
+}
+
+// Validate checks the manifest alone: id matches the
 // directory name (no aliasing), required fields present (theme-spec §2),
 // and requires.skin_nexus satisfied by hostVer.
 func Validate(m Manifest, dirName, hostVer string) error {

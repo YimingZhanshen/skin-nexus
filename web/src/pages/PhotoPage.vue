@@ -7,7 +7,7 @@ import { computed, inject, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useGroupPhoto } from '../composables/useGroupPhoto.js'
 import { createFigures } from '../photo/figures.js'
-import { RATIOS, SEATS, exportPNG, frameOf, loadPicture, pictureOf, seatIn, spotsOf } from '../photo/stage.js'
+import { RATIOS, cutOf, exportPNG, frameOf, loadPicture, pictureOf, seatIn, spotsOf } from '../photo/stage.js'
 import EmptyState from '../components/EmptyState.vue'
 import PhotoPicker from '../components/PhotoPicker.vue'
 import SkyPicker from '../components/shell/SkyPicker.vue'
@@ -20,8 +20,6 @@ const user = inject('sessionUser', null)
 const conf = computed(() => (siteConf && siteConf.value.group_photo) || null)
 const member = computed(() => !!(user && user.value))
 
-const { seats, undo, people, free, put, move, remove, clear, takeBack } = useGroupPhoto()
-
 // ---- 场景 ----
 const scenes = computed(() => {
   const list = (conf.value && conf.value.scenes) || []
@@ -29,6 +27,8 @@ const scenes = computed(() => {
 })
 const sceneAt = ref(0)
 const scene = computed(() => scenes.value[sceneAt.value] || scenes.value[0])
+// 位置和人数都跟着场景的站位走：画面上有几个站位，就只能请几个人
+const { row, waiting, undo, people, free, put, move, remove, clear, takeBack } = useGroupPhoto(computed(() => spotsOf(scene.value).length))
 const ratio = ref(window.matchMedia('(max-width: 760px)').matches ? 'square' : 'wide')
 const root = document.documentElement
 const sky = ref(root.getAttribute('data-sky') || '')
@@ -40,7 +40,7 @@ const thumbOf = (s) => pictureOf(s, sky.value).url
 
 // ---- 画 ----
 const canvas = ref(null)
-const holds = ref([]) // 三个位置在画面里的位置，按钮照着它摆
+const holds = ref([]) // 每个位置在画面里的位置，按钮照着它摆
 const blocked = ref(false) // 背景来自没有放行跨域的网站：能看不能存
 const err = ref('')
 const drawing = ref(false)
@@ -65,13 +65,24 @@ function tinted(fig, tone) {
   return c
 }
 
+// 图片盖不满取景框时垫在下面的底色：同一张图缩到很小再铺满，等于一层模糊
+function backfill(x, img, w, h) {
+  const c = document.createElement('canvas')
+  c.width = 24
+  c.height = Math.max(1, Math.round((24 * img.naturalHeight) / img.naturalWidth))
+  c.getContext('2d').drawImage(img, 0, 0, c.width, c.height)
+  const k = Math.max(w / c.width, h / c.height)
+  x.imageSmoothingQuality = 'high'
+  x.drawImage(c, (w - c.width * k) / 2, (h - c.height * k) / 2, c.width * k, c.height * k)
+}
+
 async function draw() {
   if (!conf.value) return
   const my = ++turn
   drawing.value = true
   const s = scene.value
   const shot = picture.value
-  const who = seats.value
+  const who = row.value
   const [back, ...figs] = await Promise.all([
     s.builtin ? null : loadPicture(shot.url),
     ...who.map((p) => (p ? figures.draw(p) : null)),
@@ -93,8 +104,11 @@ async function draw() {
   c.width = w
   c.height = h
   const x = c.getContext('2d')
-  if (back) x.drawImage(back.img, f.x, f.y, f.w, f.h, 0, 0, w, h)
-  else drawLandscape(x, w, h)
+  if (back) {
+    const cut = cutOf(IW, IH, f, w, h)
+    if (!cut.full) backfill(x, back.img, w, h)
+    x.drawImage(back.img, cut.sx, cut.sy, cut.sw, cut.sh, cut.dx, cut.dy, cut.dw, cut.dh)
+  } else drawLandscape(x, w, h)
   const placed = spots.map((p) => seatIn(f, IW, IH, p))
   holds.value = placed
   const tone = s.builtin ? sky.value : shot.sky
@@ -114,19 +128,19 @@ async function draw() {
     x.drawImage(tinted(fig, tone), fx - fig.feetX * k, fy - fig.feetY * k, fig.image.width * k, fig.image.height * k)
   })
 }
-watch([scene, picture, ratio, seats, sky, conf], draw)
+watch([scene, picture, ratio, row, sky, conf], draw)
 function onSky() { sky.value = root.getAttribute('data-sky') || '' }
 onMounted(() => { window.addEventListener('skin:sky', onSky); draw() })
 onBeforeUnmount(() => { gone = true; window.removeEventListener('skin:sky', onSky); figures.dispose() })
 
 const pct = (v) => (v * 100).toFixed(2) + '%'
 // 站着人时按钮罩住整个人，空位时是脚下的一个「+」
-const holdStyle = (p, i) => (seats.value[i]
+const holdStyle = (p, i) => (row.value[i]
   ? { left: pct(p.x), top: pct(p.y - p.h), height: pct(p.h), width: pct((p.h * 0.55) / RATIOS[ratio.value]) }
   : { left: pct(p.x), top: pct(p.y) })
 const label = computed(() => t('photo.canvas', {
   scene: scene.value.name, n: people.value,
-  names: seats.value.filter(Boolean).map((s) => s.name).join('、') || t('photo.nobody'),
+  names: row.value.filter(Boolean).map((s) => s.name).join('、') || t('photo.nobody'),
 }))
 
 // ---- 抽屉 ----
@@ -154,7 +168,7 @@ async function save() {
   a.click()
   setTimeout(() => URL.revokeObjectURL(a.href), 5000)
 }
-watch([scene, ratio, seats, sky], () => { saveErr.value = '' })
+watch([scene, ratio, row, sky], () => { saveErr.value = '' })
 </script>
 
 <template>
@@ -164,10 +178,11 @@ watch([scene, ratio, seats, sky], () => { saveErr.value = '' })
       <div class="ph-shot" :class="ratio">
         <canvas ref="canvas" role="img" :aria-label="label"></canvas>
         <span class="ph-where nameplate">{{ scene.name }}<template v-if="scene.note"> · {{ scene.note }}</template></span>
-        <button v-for="(p, i) in holds" :key="i" type="button" class="ph-hold" :class="{ taken: seats[i], on: seat === i }" :style="holdStyle(p, i)"
-                :aria-label="seats[i] ? t('photo.changeWho', { name: seats[i].name }) : t('photo.addAt', { n: i + 1 })" @click="openSeat(i)"><span v-if="!seats[i]" aria-hidden="true">+</span></button>
+        <button v-for="(p, i) in holds.slice(0, row.length)" :key="i" type="button" class="ph-hold" :class="{ taken: row[i], on: seat === i }" :style="holdStyle(p, i)"
+                :aria-label="row[i] ? t('photo.changeWho', { name: row[i].name }) : t('photo.addAt', { n: i + 1 })" @click="openSeat(i)"><span v-if="!row[i]" aria-hidden="true">+</span></button>
       </div>
-      <p v-if="!people" class="muted">{{ t('photo.start', { n: SEATS }) }}</p>
+      <p v-if="!people" class="muted">{{ t('photo.start', { n: row.length }) }}</p>
+      <p v-if="waiting.length" class="muted">{{ t('photo.waiting', { n: row.length, names: waiting.map((s) => s.name).join('、') }) }}</p>
       <p v-if="skyNote && !err" class="muted">{{ skyNote }}</p>
       <p v-if="blocked" class="muted">{{ t('photo.blockedNote') }}</p>
       <p v-if="err || saveErr" class="error" role="alert">{{ saveErr || err }}</p>
@@ -179,9 +194,9 @@ watch([scene, ratio, seats, sky], () => { saveErr.value = '' })
     </section>
     <aside class="ph-desk">
       <h1>{{ t('nav.photo') }}</h1>
-      <div class="ph-row"><h2>{{ t('photo.who') }}</h2><button v-if="people" type="button" class="ghost" @click="clear">{{ t('photo.clear') }}</button></div>
+      <div class="ph-row"><h2>{{ t('photo.who') }}</h2><button v-if="people || waiting.length" type="button" class="ghost" @click="clear">{{ t('photo.clear') }}</button></div>
       <ul class="ph-seats">
-        <li v-for="(s, i) in seats" :key="i">
+        <li v-for="(s, i) in row" :key="i">
           <button type="button" class="ph-seat" :aria-label="s ? t('photo.changeWho', { name: s.name }) : t('photo.addAt', { n: i + 1 })" @click="openSeat(i)">
             <span v-if="s" class="fig" :class="{ flat: !s.preview }"><img :src="s.preview || s.skin" alt="" /></span><span v-else class="ph-plus" aria-hidden="true">+</span>
             <span class="ph-name">{{ s ? s.name : t('photo.add') }}</span>
@@ -196,7 +211,7 @@ watch([scene, ratio, seats, sky], () => { saveErr.value = '' })
       </div>
       <button type="button" class="ph-save" :disabled="saving || drawing" @click="save">{{ people ? t('photo.save') : t('photo.pickFirst') }}</button>
     </aside>
-    <PhotoPicker :open="seat >= 0" :who="seats[seat] || null" :member="member" @close="seat = -1" @pick="put(seat, $event)"
+    <PhotoPicker :open="seat >= 0" :who="row[seat] || null" :member="member" @close="seat = -1" @pick="put(seat, $event)"
                  @change="move(seat, $event)" @remove="removeSeat(seat)" @login="emit('login')" />
   </div>
 </template>

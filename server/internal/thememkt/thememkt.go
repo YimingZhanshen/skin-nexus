@@ -17,7 +17,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net/url"
@@ -378,17 +377,15 @@ func manifestFromZip(zipPath, wantID, hostVer string) (*theme.Manifest, error) {
 	if err != nil {
 		return nil, fmt.Errorf("%w: theme.json missing (%v)", ErrBadThemePkg, err)
 	}
-	var m theme.Manifest
-	if err := json.Unmarshal(raw, &m); err != nil {
-		return nil, fmt.Errorf("%w: theme.json: %v", ErrBadThemePkg, err)
-	}
-	if wantID != "" && m.ID != wantID {
-		return nil, fmt.Errorf("%w: theme.json id %q != registry name %q", ErrBadThemePkg, m.ID, wantID)
-	}
-	if err := theme.Validate(m, m.ID, hostVer); err != nil {
+	files, err := signedpkg.ListFiles(zipPath)
+	if err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrBadThemePkg, err)
 	}
-	return &m, nil
+	m, err := theme.ValidatePack(raw, wantID, hostVer, func(name string) bool { return files[name] })
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrBadThemePkg, err)
+	}
+	return m, nil
 }
 
 // installStaged extracts the validated zip into themesDir/<id> atomically:

@@ -1,9 +1,13 @@
 package theme
 
 import (
+	"errors"
 	"fmt"
+	"maps"
 	"net/url"
 	"path"
+	"slices"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 )
@@ -46,30 +50,30 @@ type PhotoSpot struct {
 // images live.
 func CheckPhotoScene(s PhotoScene) error {
 	if strings.TrimSpace(s.Name) == "" || utf8.RuneCountInString(s.Name) > maxPhotoNameRune {
-		return fmt.Errorf("a scene needs a name of at most %d characters", maxPhotoNameRune)
+		return faultf([]string{"name"}, "a scene needs a name of at most %d characters", maxPhotoNameRune)
 	}
 	if utf8.RuneCountInString(s.Note) > maxPhotoNoteRune {
-		return fmt.Errorf("scene %q: the note is limited to %d characters", s.Name, maxPhotoNoteRune)
+		return faultf([]string{"note"}, "scene %q: the note is limited to %d characters", s.Name, maxPhotoNoteRune)
 	}
 	if len(s.Images) == 0 {
-		return fmt.Errorf("scene %q has no image", s.Name)
+		return faultf([]string{"images"}, "scene %q has no image", s.Name)
 	}
-	for sky := range s.Images {
+	for _, sky := range slices.Sorted(maps.Keys(s.Images)) {
 		if !isPhotoSky(sky) {
-			return fmt.Errorf("scene %q: unknown sky %q (use %s)", s.Name, sky, strings.Join(PhotoSkies, "/"))
+			return faultf([]string{"images", sky}, "scene %q: unknown sky %q (use %s)", s.Name, sky, strings.Join(PhotoSkies, "/"))
 		}
 	}
 	if len(s.Spots) > MaxPhotoSpots {
-		return fmt.Errorf("scene %q: at most %d spots", s.Name, MaxPhotoSpots)
+		return faultf([]string{"spots", strconv.Itoa(MaxPhotoSpots)}, "scene %q: at most %d spots", s.Name, MaxPhotoSpots)
 	}
-	for _, p := range s.Spots {
+	for i, p := range s.Spots {
 		// Written as "inside" rather than "outside": NaN fails every comparison.
 		if !(p.X >= 0 && p.X <= 1 && p.Y > 0 && p.Y <= 1 && p.H >= .05 && p.H <= 1) {
-			return fmt.Errorf("scene %q: a spot is outside the picture", s.Name)
+			return faultf([]string{"spots", strconv.Itoa(i)}, "scene %q: a spot is outside the picture", s.Name)
 		}
 	}
 	if s.Zoom != 0 && !(s.Zoom >= .3 && s.Zoom <= 1) {
-		return fmt.Errorf("scene %q: zoom must be between 0.3 and 1", s.Name)
+		return faultf([]string{"zoom"}, "scene %q: zoom must be between 0.3 and 1", s.Name)
 	}
 	return nil
 }
@@ -84,7 +88,7 @@ func isPhotoSky(s string) bool {
 }
 
 // checkContent is the "does this pack carry anything" rule plus the scene
-// checks, shared by Rescan and Validate so an accepted upload always loads.
+// checks that need nothing but the manifest.
 func checkContent(m Manifest) error {
 	if m.Name == "" || m.Version == "" {
 		return fmt.Errorf("name/version/inject are required")
@@ -93,15 +97,33 @@ func checkContent(m Manifest) error {
 		return fmt.Errorf("name/version/inject are required (a pack without inject must carry photo_scenes)")
 	}
 	if len(m.PhotoScenes) > MaxPhotoScenes {
-		return fmt.Errorf("photo_scenes: at most %d scenes", MaxPhotoScenes)
+		return faultf([]string{"photo_scenes", strconv.Itoa(MaxPhotoScenes)}, "photo_scenes: at most %d scenes", MaxPhotoScenes)
 	}
-	for _, s := range m.PhotoScenes {
+	for i, s := range m.PhotoScenes {
+		at := []string{"photo_scenes", strconv.Itoa(i)}
 		if err := CheckPhotoScene(s); err != nil {
-			return fmt.Errorf("photo_scenes: %w", err)
+			var bad *fault
+			if errors.As(err, &bad) {
+				at = append(at, bad.at...)
+			}
+			return faultf(at, "photo_scenes: %v", err)
 		}
-		for _, f := range s.Images {
-			if !fileRe.MatchString(f) || !photoFile(f) {
-				return fmt.Errorf("photo_scenes: scene %q: %q is not a picture in this pack (png/jpg/webp, lower-case file name)", s.Name, f)
+		for _, sky := range slices.Sorted(maps.Keys(s.Images)) {
+			if f := s.Images[sky]; !fileRe.MatchString(f) || !photoFile(f) {
+				return faultf(append(at, "images", sky), "photo_scenes: scene %q: %q is not a picture in this pack (png/jpg/webp, lower-case file name)", s.Name, f)
+			}
+		}
+	}
+	return nil
+}
+
+// checkPhotoFiles refuses a scene whose picture did not come with the pack: it
+// would install cleanly and then show visitors a broken backdrop.
+func checkPhotoFiles(m Manifest, has func(name string) bool) error {
+	for i, s := range m.PhotoScenes {
+		for _, sky := range slices.Sorted(maps.Keys(s.Images)) {
+			if f := s.Images[sky]; !has(f) {
+				return faultf([]string{"photo_scenes", strconv.Itoa(i), "images", sky}, "photo_scenes: scene %q: %q is not in the pack", s.Name, f)
 			}
 		}
 	}

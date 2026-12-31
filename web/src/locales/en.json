@@ -2131,6 +2131,7 @@
     "canvas": "{scene}, {n} in the picture: {names}",
     "nobody": "nobody yet",
     "start": "Press a + in the picture to add someone. Up to {n} people.",
+    "waiting": "This scene has {n} spot(s), so {names} is not in the picture. Pick a scene with more spots to bring them back.",
     "skyMissing": "This scene has no picture for {want}, so the one for {used} is shown.",
     "blockedNote": "This backdrop comes from another site that does not allow reading it: you can look, but not save. Other scenes can be saved.",
     "sceneFailed": "This scene’s picture did not load, so the built-in backdrop is used. You can also pick another scene.",

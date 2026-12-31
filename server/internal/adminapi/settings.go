@@ -351,7 +351,9 @@ func (b *Backend) handleSettingsPut(w http.ResponseWriter, r *http.Request) {
 			writeErrCode(w, http.StatusBadRequest, "the scene list is limited to 8000 bytes", i18n.MsgTooLong)
 			return
 		}
-		_, err := appearance.ParsePhotoScenes(val)
+		// The text as typed, not val: trimming drops leading blank lines, and the
+		// line number has to match what the operator sees in the box.
+		_, err := appearance.ParsePhotoScenes(req.Value)
 		var bad *appearance.SceneLineError
 		if errors.As(err, &bad) {
 			writeErrBody(w, http.StatusBadRequest, i18n.MsgPhotoSceneLine, bad, map[string]any{"line": bad.Line})

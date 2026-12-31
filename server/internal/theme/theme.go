@@ -13,7 +13,6 @@
 package theme
 
 import (
-	"encoding/json"
 	"errors"
 	"log/slog"
 	"net/url"
@@ -131,27 +130,15 @@ func (r *Registry) Rescan() error {
 			slog.Info("theme: skip: no theme.json", "name", e.Name(), "error", err)
 			continue // packs without a manifest are ignored
 		}
-		var m Manifest
-		if err := json.Unmarshal(raw, &m); err != nil {
-			slog.Info("theme: skip: bad theme.json", "name", e.Name(), "error", err)
-			continue
-		}
-		// manifest id must match the directory name (no aliasing surprises)
-		if m.ID != e.Name() {
-			slog.Info("theme: skip: theme.json id != directory name", "name", e.Name(), "id", m.ID)
-			continue
-		}
-		// required fields (theme-spec §2): name, version, and something to
-		// deliver — an inject list, photo scenes, or both
-		if err := checkContent(m); err != nil {
+		m, err := ValidatePack(raw, e.Name(), r.hostVer, func(name string) bool {
+			fi, err := os.Stat(filepath.Join(base, name))
+			return err == nil && fi.Mode().IsRegular()
+		})
+		if err != nil {
 			slog.Info("theme: skip: "+err.Error(), "name", e.Name())
 			continue
 		}
-		if !satisfiesRequires(m.Requires.SkinNexus, r.hostVer) {
-			slog.Info("theme: skip: requires.skin_nexus not met by host", "name", e.Name(), "skin_nexus", m.Requires.SkinNexus, "host_ver", r.hostVer)
-			continue
-		}
-		found[m.ID] = &Theme{Manifest: m, BaseDir: base}
+		found[m.ID] = &Theme{Manifest: *m, BaseDir: base}
 	}
 	r.mu.Lock()
 	r.themes = found

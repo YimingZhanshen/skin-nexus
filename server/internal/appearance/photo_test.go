@@ -64,8 +64,10 @@ func TestGroupPhotoIsOffByDefaultAndMergesThePack(t *testing.T) {
 		t.Fatal(err)
 	}
 	const man = `{"id":"scenes","name":"Scenes","version":"1.0.0","inject":{},"photo_scenes":[{"name":"Pack","images":{"any":"a.webp"}}]}`
-	if err := os.WriteFile(filepath.Join(dir, "theme.json"), []byte(man), 0o644); err != nil {
-		t.Fatal(err)
+	for name, body := range map[string]string{"theme.json": man, "a.webp": "x"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
 	}
 	reg, err := theme.NewRegistry(root, "0.7.0")
 	if err != nil {

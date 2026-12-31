@@ -32,6 +32,15 @@ func TestScenesOnlyPackLoadsAndInjectsNothing(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if _, err := reg.Get("scenes"); err == nil {
+		t.Error("a pack without its picture was loaded")
+	}
+	if err := os.WriteFile(filepath.Join(pack, "square-day.webp"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := reg.Rescan(); err != nil {
+		t.Fatal(err)
+	}
 	th, err := reg.Get("scenes")
 	if err != nil {
 		t.Fatalf("a scenes-only pack was skipped: %v", err)

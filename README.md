@@ -216,7 +216,7 @@ CI (`.github/workflows/ci.yml`) adds race tests, the six-leg database matrix, th
 | See what changed and when | [`docs/CHANGELOG.md`](docs/CHANGELOG.md) |
 | Browse the knowledge handbook | [docs.skin.yimingzhanshen.cn/handbook](https://docs.skin.yimingzhanshen.cn/handbook/) |
 
-Current release: v0.7.0. Latest change (2026-12-31): second stage of the front-end redesign: a bottom bar on phones, group photos in configurable scenes, jacket, sleeve and trouser layers in thumbnails, and plugin pages that follow the sky; full history in [docs/CHANGELOG.md](docs/CHANGELOG.md).
+Current release: v0.7.0. Latest change (2027-01-01): group photo fixes: as many places as the scene has spots, nobody cropped at the edges, and theme packs with missing scene pictures are refused; full history in [docs/CHANGELOG.md](docs/CHANGELOG.md).
 
 ## Contributing and license
 

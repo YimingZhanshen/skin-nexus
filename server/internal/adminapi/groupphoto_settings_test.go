@@ -36,6 +36,16 @@ func TestGroupPhotoScenesNamesTheBadLine(t *testing.T) {
 	if rec.Code != http.StatusBadRequest || got.Code != i18n.MsgPhotoSceneLine || got.Line != 2 {
 		t.Fatalf("bad second line = %d %s", rec.Code, rec.Body.String())
 	}
+	// Blank lines above the list are lines in the box too, however they end.
+	for value, line := range map[string]int{"\n\n" + good + "\nPark | ftp://x": 4, "\r\n \r\nPark | ftp://x\r\n": 3} {
+		got.Line = 0
+		if err := json.Unmarshal(put(value).Body.Bytes(), &got); err != nil {
+			t.Fatal(err)
+		}
+		if got.Line != line {
+			t.Errorf("%q: line = %d, want %d", value, got.Line, line)
+		}
+	}
 	if stored, _, _ := b.Store.GetOption(context.Background(), "group_photo_scenes"); stored != good {
 		t.Errorf("a rejected list replaced the stored one: %q", stored)
 	}
