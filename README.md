@@ -6,11 +6,11 @@
 
 <img src="docs/assets/logo.svg" width="140" alt="SkinNexus pixel hub N mark">
 
-> The self-hosted external-login and player-management site for Minecraft: players sign in at the launcher and join straight away — identities, skins and management all stay in your hands.
+> The self-hosted skin site, Yggdrasil external login and player management for Minecraft: players sign in once in the launcher and join straight away, skins and capes follow the login, and identities, skins and administration stay in your hands.
 
 [![CI](https://github.com/YimingZhanshen/skin-nexus/actions/workflows/ci.yml/badge.svg)](https://github.com/YimingZhanshen/skin-nexus/actions/workflows/ci.yml) [![release](https://img.shields.io/badge/release-v0.7.0-blue)](https://github.com/YimingZhanshen/skin-nexus/releases/tag/v0.7.0) [![license](https://img.shields.io/badge/license-AGPL--3.0-green)](LICENSE)
 
-[What is this](#what-is-this) · [Why switch](#why-switch) · [Deploy](#deploy) · [Features](#features) · [Docs](https://docs.skin.yimingzhanshen.cn/) · [License](#license)
+[What it is](#what-it-is) · [Why SkinNexus](#why-skinnexus) · [Quick start](#quick-start) · [Features](#features) · [Docs site](https://docs.skin.yimingzhanshen.cn/) · [License](#contributing-and-license)
 
 </div>
 
@@ -23,72 +23,37 @@
   </picture>
 </p>
 
-<p align="center">
-  <img src="https://img.shields.io/badge/-login_once--join_like_premium-2ea44f?style=for-the-badge" alt="Login once, join like premium">
-  <img src="https://img.shields.io/badge/-skins_and_capes--freer_than_premium-1d76db?style=for-the-badge" alt="Skins and capes freer than premium">
-  <img src="https://img.shields.io/badge/-move_from_blessing--lose_nothing-6f42c1?style=for-the-badge" alt="Move from blessing: lose nothing">
-  <img src="https://img.shields.io/badge/-fix_holes_yourself--safe_upgrades-b0453a?style=for-the-badge" alt="Fix holes yourself, safe upgrades">
-</p>
+## What it is
 
-## What is this
+Offline-mode community servers have an identity problem: the server cannot tell who is who. The usual workaround is an in-game password lock such as AuthMe, where players type `/login <password>` after every join, while skins are left to separate mods. Skin sites solve part of this, but a bare blessing-skin-server (bs) only hosts skins — launcher sign-in via Yggdrasil, or device-code login via OIDC, has to be assembled from plugins.
 
-**SkinNexus is an external-login and player-management site for Minecraft servers, in one place.** Most community servers run without premium verification — players are mostly on offline launchers and the server can't tell who is who. The traditional fix is an **in-game password-lock** plugin like AuthMe (players type `/login password` on every join), with skins left to fiddly mods — and even premium players get no skins on such servers.
+SkinNexus is a self-hosted skin site that ships that missing half built in: a Yggdrasil-compatible external-login endpoint (authlib-injector contract), optional OIDC device-code login, a player-facing site for skins, capes and wardrobes, and an admin console for players, bans and content. Players sign in once in a compatible launcher and join without retyping a password; skins and capes load with the login. **Who it is for:** owners of offline-mode community servers and skin-site admins — especially those running bs plus Yggdrasil plugins — teams migrating off blessing-skin-server, small servers that want a low-cost footprint (Docker Compose or SQLite), and, secondarily, launcher, plugin and theme authors. One Go binary plus a Vue 3 front end, AGPL-3.0, current release v0.7.0.
 
-**What bs + Yggdrasil do is move that lock to the launcher.** Players sign in to their site account once; every game start joins the server straight away — **just like premium, no retyping credentials**. Skins and capes load with the login, and the owner manages player profiles, bans and invite codes in one console — identity, skins, management in one place. This setup was made popular by **blessing-skin-server (short: bs — the oldest and most widely used program of this kind)** with its Yggdrasil plugins; most skin sites out there run that combination.
+## Why SkinNexus
 
-**SkinNexus is the modern replacement for that combination.** Already on bs? [The table below](#why-switch) is the whole difference. New to this? In one line: external login works out of the box (bs assembles it from plugins), we fix and ship security holes ourselves, and moving in from blessing loses nothing.
+Many community servers today run bs together with a Yggdrasil/OIDC plugin or a game-side password plugin. SkinNexus starts from that combination and turns it into one system with one data model and one upgrade path.
 
-## Why switch
-
-| Pain you may know | blessing-skin-server (bs) | SkinNexus |
+| Area | blessing-skin-server (bs) as commonly deployed | SkinNexus |
 |---|---|---|
-| Typing `/login` after joining (AuthMe in-game password lock) | Solvable via Yggdrasil plugins, but assemble-it-yourself | External login built in — works right after setup |
-| Aging tech, nobody fixes holes | A decade of PHP, fixes come when upstream ships | Modern rewrite — we fix and ship ourselves |
-| Fear of losing data on migration | — | Accounts / skins / identities / old passwords preserved |
-| Passwordless login is a chore | Needs an extra login add-on | Built in — works right after setup |
-| One bad skin hurts everyone | Report takedowns skip ref-counts, closets break too | Reference count first, evidence kept, then delete |
-| Players can't find your site | Default pages unreadable to search engines | Readable by search engines and AI assistants |
-| Deploy and maintenance are heavy | A pile of PHP plumbing | Two commands to run, upgrades never touch data |
-| Bans that die when the player renames | Bare site refuses at the website only; the join path needs a Yggdrasil plugin | Account-level ban: refused on site and at Yggdrasil join; renaming does not revive it |
-| Premium players whose skin turns to Steve | — | Mojang fallback on by default: a local miss queries Mojang's official sessionserver |
-| Nothing tells you the site is half-broken | No built-in panel check | Deployment self-check in the admin panel: eight items, each with a plain-language fix |
+| External login (passwordless) | Skin site on its own; Yggdrasil or OIDC login comes from separate plugins | Yggdrasil endpoint built in (authlib-injector contract); OIDC device-code login built in and enabled with one setting |
+| Lossless migration into SkinNexus | — | `migrate preflight → dry-run → import` keeps accounts, players, UUIDs, legacy password hashes and texture files; the old site is read-only and rollback is restoring the target backup (see [minimal example](#minimal-example-moving-from-blessing-skin-server)) |
+| Account-level bans | Website-side ban; refusing the player on join needs the Yggdrasil plugin or a game-side lock | Banning an account revokes its site sessions, launcher tokens, OIDC tokens and join sessions, and the Yggdrasil login/join path refuses it; renaming a player does not change its UUID, so it does not lift the ban |
+| Reported-texture moderation | Report takedown skips the reference-count guard and leaves no tombstone (snapshot 2026-11-01) | Reference count first (players, closets, avatars); a still-referenced texture is hidden rather than deleted, and deletions leave a tombstone |
+| Search visibility | Content pages are a Twig shell with limited server-side rendering (snapshot 2026-11-01) | SSR home and texture detail pages, sitemap, robots.txt, llms.txt, and optional IndexNow submissions with a retry ledger (off by default) |
+| Deployment and operations | PHP/Laravel + MySQL stack to run and upgrade | One Go binary + Vue 3; MySQL, MariaDB, PostgreSQL or SQLite; official GHCR image and one Compose file; deployment self-check in the panel; unified operations CLI |
+| Extensions | Large plugin ecosystem; the plugin directory has no signature chain (snapshot 2026-11-01) | Ed25519-signed plugin market and theme market; build-free theme packs; plugin host with guards and durable jobs |
 
-Measured on a small 2-core / 3.5 GB server: skin images answered 5,182 requests per second, the landing page 600 per second, zero errors. Per-cell comparison evidence: [competitor analysis](https://docs.skin.yimingzhanshen.cn/competitor-analysis).
+Other projects in this space make different trade-offs: Drasl (Go) is strong on engineering discipline and mounts the full non-authlib-injector surface, including `/publickeys` and the certificates family; HRPAuth has the deepest MFA stack but keeps Yggdrasil and the skin site in sibling repositories; chrly focuses on signed texture delivery for the Ely.by ecosystem; element-skin is broad in features. The bs column reflects [docs/competitor-analysis.md](docs/competitor-analysis.md) — a per-cell, source-referenced comparison with snapshot date 2026-11-01 (coverage re-checked 2026-11-09, status corrections and additions 2026-11-15) — and competitors keep changing; see the [competitor analysis](https://docs.skin.yimingzhanshen.cn/competitor-analysis) for evidence and method.
 
-**Just want to try it?** [Jump to Deploy](#deploy) — the commands only stand up a fresh site and never touch your existing blessing-skin-server data. Still evaluating? Read the "rehearsal" part of the [migration guide](https://docs.skin.yimingzhanshen.cn/migration) first — read-only, zero risk.
-
-## Deploy
-
-Images are on GHCR (public, no `docker login` needed), no source checkout required — and the process never touches your existing blessing-skin-server data (moving over is a separate later step, read-only against the old site):
-
-```bash
-mkdir skin-nexus && cd skin-nexus
-curl -fsSLO https://raw.githubusercontent.com/YimingZhanshen/skin-nexus/main/docker-compose.quickstart.yml
-cat > .env <<EOF
-SKIN_BASE_URL=https://skin.example.com
-SKIN_DB_PASSWORD=$(openssl rand -hex 16)
-SKIN_DB_ROOT_PASSWORD=$(openssl rand -hex 16)
-SKIN_ADMIN_TOKEN=$(openssl rand -hex 32)
-SKIN_SETUP_TOKEN=$(openssl rand -hex 16)
-EOF
-docker compose -f docker-compose.quickstart.yml up -d
-```
-
-Open `http://<host>:8080/setup` and fill in the site name, admin account, skin domains and the `SKIN_SETUP_TOKEN` above — on an empty database whoever submits that form becomes the super admin, so the step asks for a value only you have. Upgrades are `docker compose pull && docker compose up -d`; data is never touched.
-
-Two things before going live:
-
-1. If you use a reverse proxy (Nginx, BaoTa, …), forward `X-Forwarded-Proto` and `X-Forwarded-For` (copy the config from the [deploy docs](https://docs.skin.yimingzhanshen.cn/deploy)) — otherwise address detection and login protection misbehave.
-2. Back up the signing key (`/data/sign-key.pem` inside the `skin-data` volume). Lose it and every skin image players have downloaded fails verification.
-
-More options (external databases, bare-metal, migrating your existing site) live at [docs.skin.yimingzhanshen.cn](https://docs.skin.yimingzhanshen.cn/deploy). Coming from blessing-skin-server? See the [migration guide](https://docs.skin.yimingzhanshen.cn/migration) — check first, rehearse, then switch, with rollback.
+The same discipline is visible in the repository itself: six real-database integration legs in CI (MySQL 8.0/5.7, MariaDB 11.4/10.11, PostgreSQL 16, SQLite), an AST gate that keeps error codes in a closed catalogue, and `scripts/check-docs.mjs`, which checks documented environment variables and quick-start keys against the code. On a 2-core / 3.5 GB VPS, the recorded run served about 600 RPS for the landing page, 5,182 RPS for texture delivery and 2,365 RPS for Yggdrasil metadata with zero errors — a small-machine measurement, not a capacity promise (see [docs/CHANGELOG.md](docs/CHANGELOG.md)). If you just want to see it run, [Quick start](#quick-start) stands up a fresh site and never touches an existing bs installation; moving data over is a separate, read-only-for-the-old-site step.
 
 ## Features
 
-- **Players** — upload skins/capes (drag-and-drop, 3D preview), dress up characters, browse the skin library, report and favourite.
-- **Owners** — manage players and content, bans and brute-force protection, invite codes, announcements, one-click theming, password reset / email verification, activity trail. Login credentials are stored as fingerprints only — stealing the database does not hand over usable logins.
-- **Game servers** — works out of the box with mainstream launchers, passwordless login built in, MUA Union interop, premium-account fallback, batch skin import; optional per-server access policies and owner portal included.
-- **Extensions** — Chinese/English, build-free theming (theme packs), plugin platform, search-engine and AI visibility.
+- **Players** — upload skins and capes by drag-and-drop with a 3D preview, build a wardrobe, browse the skin library, report and favourite; TOTP two-factor authentication with backup codes, passkeys (WebAuthn; opt-in in the panel, and only on HTTPS or localhost), a login-device list, email verification, password reset and optional CAPTCHA on the public forms. The web UI ships in English and Simplified Chinese.
+- **Owners and moderators** — manage players and content; account-level bans that revoke sessions and launcher tokens; invite codes, announcements, an admin audit trail and theming with theme packs; reference-counted moderation with tombstones; a panel self-check (site, migrations, mail and DNS, verification gate, preview rendering, assets, signing keyring), a downloadable redacted diagnostics bundle, and consistent SQLite snapshots/backups.
+- **Game servers and launchers** — built-in Yggdrasil endpoint whose legacy `/api/yggdrasil/**` wire contract is kept compatible with existing launchers, optional OIDC device-code login, Mojang sessionserver fallback for premium profiles (on by default), MUA Union interoperability, an optional per-server access module, and an official launcher API plugin.
+- **Extensions and discoverability** — Ed25519-signed plugin market (goja host, guards, durable jobs) and theme market, build-free theme packs, SSR home and detail pages with sitemap, robots.txt and llms.txt, and event-driven IndexNow submissions with a retry ledger when enabled.
+- **Operators** — the same binary is an operations CLI (`doctor`, `fsck`, `maintenance`, `backup`, `set-password`, `disable-2fa`, `disable-captcha`, `clear-custom-code`, `redetect-models`, `verify-proxy`, `migrate`, `version`); argon2id password hashing with lazy rehashing of 12 legacy bs/AuthMe schemes; sessions and launcher tokens stored as SHA-256 digests; optional Prometheus `/metrics` endpoint (off by default).
 
 <p align="center">
   <picture>
@@ -105,28 +70,156 @@ More options (external databases, bare-metal, migrating your existing site) live
   </picture>
 </p>
 
-Full feature list: [docs site](https://docs.skin.yimingzhanshen.cn/). Under the hood: one Go binary + Vue 3, with a choice of MySQL / MariaDB / PostgreSQL / SQLite.
+Full feature tour: [docs site](https://docs.skin.yimingzhanshen.cn/). Under the hood: one Go binary + Vue 3, with MySQL / MariaDB / PostgreSQL / SQLite.
+
+## Quick start
+
+You need Docker Engine with the Compose v2 plugin (`pull_policy` and the quick-start file require Compose v2), `openssl` to generate secrets, and a browser. The image is published on GHCR as `ghcr.io/yimingzhanshen/skin-nexus:latest` (public, so no `docker login` is needed); no source checkout is required — the commands below download only the Compose file and write `.env`, and they never touch an existing blessing-skin-server.
+
+```bash
+mkdir skin-nexus && cd skin-nexus
+curl -fsSLO https://raw.githubusercontent.com/YimingZhanshen/skin-nexus/main/docker-compose.quickstart.yml
+cat > .env <<EOF
+SKIN_BASE_URL=https://skin.example.com
+SKIN_DB_PASSWORD=$(openssl rand -hex 16)
+SKIN_DB_ROOT_PASSWORD=$(openssl rand -hex 16)
+SKIN_ADMIN_TOKEN=$(openssl rand -hex 32)
+SKIN_SETUP_TOKEN=$(openssl rand -hex 16)
+EOF
+docker compose -f docker-compose.quickstart.yml up -d
+```
+
+Open `http://<host>:8080/setup`. On an empty database the first run of the install wizard creates the super admin and closes the site's setup gate; because the form is reachable before anyone exists, it asks for the `SKIN_SETUP_TOKEN` you set above. Fill in the site name, the admin account (nickname, email, password), the skin domains and the setup token. The wizard is a one-way door: once completed, the setup endpoint answers 404 forever. If `SKIN_SETUP_TOKEN` is left empty, the server generates a random token on each boot while the site is still uninitialised and prints it in the startup log; a wrong token returns HTTP 403.
+
+Upgrades keep the data volumes (`skin-data`, `skin-db`) in place and only replace the container:
+
+```bash
+docker compose -f docker-compose.quickstart.yml pull && docker compose -f docker-compose.quickstart.yml up -d
+```
+
+Schema migrations only move forward, so rollback means running the previous image tag (`SKIN_IMAGE_TAG`) against the backup you took first — see the [deploy docs](https://docs.skin.yimingzhanshen.cn/deploy) before upgrading.
+
+Two things before going live:
+
+1. **Reverse proxy** — forward `X-Forwarded-Proto` and `X-Forwarded-For` (copy the Nginx config from the [deploy docs](https://docs.skin.yimingzhanshen.cn/deploy)). Without them, scheme detection, per-IP registration limits and login rate limiting all see the proxy's address instead of the player's. `SKIN_TRUSTED_PROXIES` controls which peers may claim `X-Forwarded-For` (empty trusts loopback and private ranges). Do not expose port 8080 directly to the public internet.
+2. **Back up the signing key** — copy `/data/sign-key.pem` out of the `skin-data` volume (and `oidc-key.pem` if you enable OIDC). It is generated on first boot; lose it and every skin profile players have downloaded fails signature verification. Whole-volume backup commands are in the deploy docs.
+
+More options — external databases (MySQL 5.7/8.0, MariaDB 10.11/11.4, PostgreSQL 14+, SQLite), bare-metal/systemd, reverse proxy, backups, troubleshooting — live at [docs.skin.yimingzhanshen.cn/deploy](https://docs.skin.yimingzhanshen.cn/deploy). Coming from blessing-skin-server? See the [migration guide](https://docs.skin.yimingzhanshen.cn/migration): check first, rehearse, then switch, with a rollback path.
+
+## Minimal example: moving from blessing-skin-server
+
+Migration is a separate step after the new site is running, and it is operator-driven: check first, rehearse, then import. `migrate preflight` is read-only and does not connect to any database; `migrate import --dry-run` writes nothing; the real import queries the old database and reads/copies the old texture tree, leaving the old site untouched. The repository ships a fully fabricated fixture under [`demo/legacy`](demo/README.md) (3 users, 3 players, 4 textures, 4 UUID mappings, 2 invite codes; passwords are `demo1234`) so you can run the whole flow before touching real data:
+
+```bash
+cd server
+
+# 1. Preflight: read the old .env password schemes and audit the texture tree
+go run ./cmd/skin-nexus migrate preflight \
+  --env ../demo/legacy/.env --textures ../demo/legacy/textures
+
+# 2. Dry run: read the old fixture and report what would be imported; writes nothing
+go run ./cmd/skin-nexus migrate import \
+  --source-dsn sqlite:$(pwd)/../demo/legacy/legacy.db \
+  --target-dsn sqlite:/path/to/skin-nexus.db \
+  --source-prefix legacy_ \
+  --textures-src ../demo/legacy/textures \
+  --textures-dst /path/to/skin-nexus-textures \
+  --dry-run
+
+# 3. Real import: run the same command without --dry-run
+#    (back up the target database and texture directory first)
+```
+
+The target paths above are placeholders; the target site must have been started once with `SKIN_AUTO_MIGRATE=true` so its schema exists. On the fixture, the measured result (2026-11-15, SQLite on both ends, from [`demo/README.md`](demo/README.md)) is:
+
+- preflight reports the texture tree 4/4 clean (`hashMismatch=0`, `badIHDR=0`) and the bcrypt chain aligned;
+- dry-run reports users 3 / players 3 / textures 4 / uuid_map 4 / options 2 / closet 3 / invite codes 2;
+- import inserts every row with zero skipped and prints `uuid clean: in=4 orphans=1 out=3` — the orphan `GhostDemo` mapping is dropped by the UUID cleaner;
+- after import, starting the server with `SKIN_LEGACY_ENV` pointing at the fixture `.env` lets `alice@example.com` (super admin), `bob@example.com` and `carol@example.com` sign in with `demo1234`. The old password hashes keep verifying without a reset (lazily rehashed to argon2id on web login). In the measured Yggdrasil `authenticate` call, alice's old password returned HTTP 200 with profile `AliceDemo` and UUID `aaaa1111…` unchanged.
+
+For real data, follow the full runbook in [`docs/migration.md`](docs/migration.md): variant pre-checks for forked bs schemas, target backup, `SKIN_LEGACY_ENV` for sites with non-bcrypt/argon2 hashes, reconciliation assertions and rollback. Files whose name is not the content hash (`HASH-MISMATCH`) are refused rather than silently copied, and preflight lists them before you commit. Docker deployments run the same commands inside the container, e.g. `docker compose exec skin-nexus /app/skin-nexus migrate preflight …` with in-container paths.
+
+## Configuration
+
+The quick-start Compose file sets only what is required; everything else has a default. Its `.env` file carries the first five variables below; the last three are the most useful knobs to know about:
+
+| Variable | Required / default (quick start) | Purpose |
+|---|---|---|
+| `SKIN_BASE_URL` | Required (e.g. `https://skin.example.com`) | Public site URL used for texture URLs, page links and the default OIDC issuer. Set the final address before the first start: changing it later leaves old and new texture URLs in use at the same time. |
+| `SKIN_DB_PASSWORD` | Required | Password for the built-in MySQL `skin` user; substituted into `SKIN_DATABASE_DSN` and `MYSQL_PASSWORD`. |
+| `SKIN_DB_ROOT_PASSWORD` | Required | Root password for the bundled `mysql:8.0` service only. |
+| `SKIN_ADMIN_TOKEN` | Required by the quick-start Compose file | Machine/API fallback for admin endpoints (`X-Admin-Token`). The admin panel itself signs in with an admin account; in a self-maintained deployment an empty value turns the machine-token channel off. |
+| `SKIN_SETUP_TOKEN` | Optional; empty → random token per boot, printed in the log | One-time token the `/setup` wizard asks for. It closes the window in which the first visitor to an empty site would become super admin; a wrong token returns HTTP 403; it is ignored once the site is initialised. |
+| `SKIN_DATA_DIR` | `/data` in the quick-start Compose file (source default `./data`) | Data root: `textures/`, `themes/`, signing keys, `logs/`, `backups/`. |
+| `SKIN_MOJANG_FALLBACK` | `1` (on) | Query Mojang's official sessionserver when `profile`/`hasJoined` misses locally. Set `0` to avoid outbound requests; the panel toggle `ygg_mojang_fallback` overrides it at runtime. |
+| `SKIN_PORT` | `8080` (Compose-only, read by the Compose file) | Host port mapped to container port 8080. |
+
+Once the site is running, panel-backed settings (site name, skin domains, SMTP, rate limits, federation parameters) are stored in the database and should be changed in the admin panel; the matching environment variable is only a first-boot default. Also remember that `.env` only interpolates the Compose file: a variable that is not listed under `environment:` there never reaches the container.
+
+Full environment variable table, database options, reverse-proxy settings and backup procedures: [docs.skin.yimingzhanshen.cn/deploy](https://docs.skin.yimingzhanshen.cn/deploy) (repository copy: [`docs/deploy.md`](docs/deploy.md)).
+
+## Boundaries and limitations
+
+- **No object storage or CDN integration.** Textures are stored on local disk under `SKIN_DATA_DIR` (`/data` in the image). There is no S3/OSS/COS adapter and no CDN cache-invalidation API; the panel's CDN switch only changes how the client IP is detected behind a CDN. Back up the `skin-data` volume together with the database.
+- **No `/publickeys` endpoint or certificate family.** Yggdrasil metadata advertises the texture-signing public key in authlib-injector style, and OIDC discovery is served at `/api/yggdrasil/.well-known/openid-configuration`; `minecraftservices/publickeys` answers 404, as it did on bs. External login targets authlib-injector-compatible launchers (and OIDC device-code launchers), not native clients pointed at `-Dminecraft.api.*.host`.
+- **No Microsoft/Xbox Live sign-in or built-in premium-account binding.** Accounts are site accounts. Premium players are covered by the Mojang sessionserver fallback (`SKIN_MOJANG_FALLBACK`, on by default, which sends local misses to Mojang); there is no built-in code path that links a Mojang account to a site account.
+- **Optional modules are off until you enable them.** OIDC device-code login (`SKIN_OIDC_ENABLED`), MUA Union, the per-server access module, IndexNow, CAPTCHA, passkeys, `/metrics` and third-party login providers each need an explicit enable step. Turning IndexNow on submits public site URLs to Microsoft Bing.
+- **Upgrades move the schema forward only.** Migrations are not rolled back by the application: rolling back means running the previous image tag (`SKIN_IMAGE_TAG`) against the backup you took first. The release that rewrote sessions and launcher tokens as SHA-256 digests (0.6.x) is one-way — after it, a downgrade forces players to sign in again. Take a backup of the database and `skin-data` before every upgrade.
+- **What CI covers and what it does not.** CI runs unit tests, race tests, a loopback Server Access E2E over a disposable SQLite file, the web tests/build/audit, and integration suites on MySQL 8.0/5.7, MariaDB 11.4/10.11, PostgreSQL 16 and SQLite. It does not start a real Minecraft client, authlib-injector or a browser; the Server Access E2E is not a substitute for acceptance with real clients or external databases (see [`docs/compat-matrix.md`](docs/compat-matrix.md)).
+- **Documentation is Chinese-first.** The docs site, deployment/migration runbooks and handbook are written in Chinese. The two READMEs and the web UI (English / Simplified Chinese) are bilingual, but English coverage beyond the READMEs is thin.
+
+## Project structure and development
+
+```
+server/        Go backend: cmd/skin-nexus (HTTP server + operations CLI), cmd/skin-plugin (package/sign CLI),
+               internal/ (ygg, oidc, auth, texture, migrate, store, webapi, adminapi, plugin, seo, ...)
+  migrations/  DDL trees for mysql/, sqlite/, postgres/
+web/           Vue 3 + Vite front end (npm ci && npm run build → web/dist)
+docs/          VitePress docs site and in-repo runbooks
+demo/          Fabricated blessing-skin-server fixture for migration rehearsals
+scripts/       Repository gates (check-docs, check-locales, ...)
+docker-compose.quickstart.yml, docker-compose.yml, Dockerfile
+```
+
+Toolchain: Go 1.26.0 (`server/go.mod`), Node 22.x for the docs site (`docs/package.json` `engines`; CI uses Node 22 for web and docs), Docker for images. The shortest local loop:
+
+```bash
+# Backend: build, vet, test
+cd server && go build ./... && go vet ./... && go test ./...
+
+# Backend integration tests (needs a reachable test database)
+SKIN_TEST_DSN='user:pass@tcp(127.0.0.1:3306)/skin_nexus_test?parseTime=true' \
+  go test -tags integration ./internal/store/
+
+# Frontend
+cd web && npm ci && npm run build
+
+# Docs site
+cd docs && npm ci && npm run docs:build
+```
+
+CI (`.github/workflows/ci.yml`) adds race tests, the six-leg database matrix, the Server Access E2E, locale/error-code parity, a documentation job and Docker build checks. Build, CI and self-check details are in [`docs/build.md`](docs/build.md).
 
 ## Documentation
 
 | I want to… | Go to |
 |---|---|
-| Deploy, env vars, reverse proxy, backup | [docs.skin.yimingzhanshen.cn/deploy](https://docs.skin.yimingzhanshen.cn/deploy) |
-| Migrate from blessing-skin-server | [docs.skin.yimingzhanshen.cn/migration](https://docs.skin.yimingzhanshen.cn/migration) |
-| Build from source / understand CI | [docs.skin.yimingzhanshen.cn/build](https://docs.skin.yimingzhanshen.cn/build) |
+| Deploy, environment variables, reverse proxy, backups | [docs.skin.yimingzhanshen.cn/deploy](https://docs.skin.yimingzhanshen.cn/deploy) |
+| Migrate from blessing-skin-server | [docs.skin.yimingzhanshen.cn/migration](https://docs.skin.yimingzhanshen.cn/migration) · [`docs/migration.md`](docs/migration.md) |
+| Build from source, understand CI | [docs.skin.yimingzhanshen.cn/build](https://docs.skin.yimingzhanshen.cn/build) |
 | Check protocol compatibility | [docs.skin.yimingzhanshen.cn/compat-matrix](https://docs.skin.yimingzhanshen.cn/compat-matrix) |
-| Write a plugin / theme | [plugin-spec](https://docs.skin.yimingzhanshen.cn/plugin-spec) · [theme-spec](https://docs.skin.yimingzhanshen.cn/theme-spec) |
-| Publish & sign extensions | [docs.skin.yimingzhanshen.cn/plugin-publishing](https://docs.skin.yimingzhanshen.cn/plugin-publishing) |
+| Write a plugin or theme | [plugin-spec](https://docs.skin.yimingzhanshen.cn/plugin-spec) · [theme-spec](https://docs.skin.yimingzhanshen.cn/theme-spec) |
+| Publish and sign extensions | [docs.skin.yimingzhanshen.cn/plugin-publishing](https://docs.skin.yimingzhanshen.cn/plugin-publishing) |
 | Integrate a launcher | [docs.skin.yimingzhanshen.cn/launcher-api](https://docs.skin.yimingzhanshen.cn/launcher-api) |
+| Use the optional per-server access module | [`docs/server-access.md`](docs/server-access.md) |
+| Read the competitor evidence and method | [docs.skin.yimingzhanshen.cn/competitor-analysis](https://docs.skin.yimingzhanshen.cn/competitor-analysis) |
+| See what changed and when | [`docs/CHANGELOG.md`](docs/CHANGELOG.md) |
 | Browse the knowledge handbook | [docs.skin.yimingzhanshen.cn/handbook](https://docs.skin.yimingzhanshen.cn/handbook/) |
 
-Current release v0.7.0; iteration history in [`docs/CHANGELOG.md`](docs/CHANGELOG.md). IndexNow ships with an event-driven change ping and a session-only panel action that submits every current public page in one click (single-flight, audited); each URL is first recorded in a submission ledger, failed sends retry with backoff up to a terminal failure, and the panel shows accepted/pending/failed counts, the ten most recent submissions and a one-click requeue for failed rows (accepted rows are purged after 90 days). Skin-library search links keep a self-consistent canonical URL and JSON-LD SearchAction (`?q=`), and the page applies the keyword from the URL on load — anonymous deep links such as `/skinlib` and `/help` are no longer reset to the login card by the boot session check. The optional server-access module is implemented behind the default-off panel switch: super-admins can atomically create a tenant with its first owner; the `/servers` portal includes invitation acceptance, paginated lists with quota metadata, servers, credentials, policies, whitelist, bans, join events, JSON export and exact tenant-name deletion confirmation; platform controls cover status, quota, emergencies and due-date deletion. Browser administration is session-only, while cookie-less machine tokens remain a backend API contract and are not accepted by platform server-access endpoints. URL-secret and Bearer-header verification, the database-free verify-proxy command, fallback circuit breaking, event retention, operational documentation, safe monitoring labels and an executed SQLite restore drill are included. Operational escape hatches ship in the same binary: a unified CLI with help, a read-only doctor (--json), set-password (password read from stdin, sessions and tokens revoked), clear-custom-code and maintenance on/off/status; a hot-readable maintenance mode that serves 503 maintenance pages and APIs to visitors while administrators keep working; and dead-letter job retry/delete (single and batch) in the panel. Logs also rotate to files under the data directory (size and count limits hot-applied from the panel; the status page adds a log viewer with level/keyword filters and auto-refresh and a redacted diagnostics bundle export covering summary, settings, env names, plugins, jobs and log tail), and SQLite gets an automatic pre-migration snapshot before any pending migration (three kept, backup failure aborts boot) plus a backup CLI subcommand. Accounts also get two-factor authentication: TOTP enrollment from the profile page (QR plus one-time backup codes), a two-step web sign-in (authenticator or backup code), "password + 6-digit code" launcher sign-in for enrolled accounts, a sign-in device list with per-device revocation, recent-password re-auth for sensitive actions, security notifications, admin reset in the panel and a disable-2fa CLI escape hatch. Site owners can also enable an optional human-verification check (Cloudflare Turnstile, hCaptcha or reCAPTCHA v2) on registration, password sign-in and password recovery: tokens are verified server-side fail-closed before rate limiting and writes, provider origins are added to the CSP as soon as the setting is saved, the settings panel self-tests a live token, and a disable-captcha CLI escape hatch turns the check off while keeping the saved keys. Local acceptance includes isolated SQLite HTTP E2E; real Minecraft/authlib-injector clients and external databases are outside that script. Third-party sign-in ships as a plugin interface with no built-in providers: plugins declare `login:provider` providers (authorize URL + code exchange over bounded `skin.net.post`), while the core owns state, PKCE, callback checks, account rules (never auto-linked by email; passwordless accounts can set a password via recovery), linking/unlinking with recent-password re-auth, the TOTP step-up, audit and logs. Passkeys (WebAuthn) ship behind a default-off panel switch: players register, rename and remove passkeys from the profile (recent-password re-check), sign in from the login card with a discoverable credential (skipping TOTP while still passing bans and plugin guards, with sign-counter clone refusal and an IP rate limit), keep at least one way in (last-method guard), and operators can reset a player's passkeys from user management. Most detailed documentation is Chinese-first. This release also merges the backend-hardening line: hot renders, site options and profile reads are coalesced behind bounded caches, texture, rate-limit and outbound work cap their memory and queues, external jobs are scheduled within bounds, and plugin callbacks and account deletion keep locks and transactions short.
+Current release: v0.7.0. Latest change (2026-12-31): merged the backend-hardening branch and synced upstream features; full history in [docs/CHANGELOG.md](docs/CHANGELOG.md).
 
-## Compatibility promise
+## Contributing and license
 
-"Moving over loses nothing" is backed by four long-frozen contracts: the original semantics of `/api/yggdrasil/**`, zero player-UUID drift, persisted data isomorphic to blessing-skin-server conventions (directly migratable), and the frozen `internal/union` / `internal/plugin` contracts. Before touching any of these, read the iron rules in [`AGENTS.md`](AGENTS.md) and run the matching contract tests.
+SkinNexus is licensed under AGPL-3.0 — see [`LICENSE`](LICENSE). `Copyright (c) 2026 YMZS (YimingZhanshen) and SkinNexus contributors`.
 
-## License
-
-AGPL-3.0 (see [`LICENSE`](LICENSE)). `Copyright (c) 2026 YMZS (YimingZhanshen) and SkinNexus contributors`.
-Translations, theme packs, code and documentation contributions are welcome — see [`CONTRIBUTING.md`](CONTRIBUTING.md). Governance is BDFL and changes go through PRs.
+Contributions are welcome: translations (the UI is English / Simplified Chinese), theme packs, plugins, code and documentation. Open an issue or a pull request; branch model, commit format and PR requirements are in [`CONTRIBUTING.md`](CONTRIBUTING.md). Governance is BDFL and changes go through pull requests — see [`GOVERNANCE.md`](GOVERNANCE.md); participation is covered by [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md), and vulnerability reports and supported versions are in [`SECURITY.md`](SECURITY.md).
