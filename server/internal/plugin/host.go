@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -52,6 +53,7 @@ type RuntimeConfig struct {
 	MarketURL string            // signed static registry URL (empty = market off)
 	UploadMax int64             // admin bundle upload cap (default 64 MiB)
 	Jobs      *jobs.Store       // durable plugin job queue (nil = jobs disabled)
+	JobsReady <-chan struct{}   // close after boot wiring, nil for fully wired standalone hosts
 
 	// PurgeExternalLogin removes the plugin's external-login bindings and
 	// pending states on uninstall; it returns the deleted row counts. Wired by
@@ -101,23 +103,29 @@ type goRoute struct {
 }
 
 type instance struct {
-	info         Info
-	rt           *runtime
-	jobRt        *runtime
-	enabled      bool
-	state        string // loaded | disabled | error
-	health       string // ok | degraded | error | disabled
-	lastErr      string
-	loadedAt     time.Time
-	installedAt  time.Time
-	updatedAt    time.Time
-	source       string // market | upload | manual
-	trust        string // verified | unknown-key | unsigned | invalid | ""
-	signer       string // bundle key id
-	checksum     string // zip SHA-256
-	configSchema *ConfigSchema
-	config       *configState
-	jobSem       chan struct{} // one job step at a time per plugin
+	info           Info
+	rt             *runtime
+	jobRt          *runtime
+	enabled        bool
+	state          string // loaded | disabled | error
+	health         string // ok | degraded | error | disabled
+	lastErr        string
+	loadedAt       time.Time
+	installedAt    time.Time
+	updatedAt      time.Time
+	source         string // market | upload | manual
+	trust          string // verified | unknown-key | unsigned | invalid | ""
+	signer         string // bundle key id
+	checksum       string // zip SHA-256
+	treeSHA        string // content at activation, including manual packages
+	script         []byte // verified input shared by the candidate's VMs
+	configSchema   *ConfigSchema
+	config         *configState
+	loadFailed     bool          // no authoritative config snapshot to write back
+	cleanupPending bool          // SQL committed, filesystem receipt still pending
+	jobSem         chan struct{} // one job step at a time per plugin
+
+	guardPolicies map[string]bool // committed scope only, cleared on explicit disable
 }
 
 // Manager scans a plugin directory, owns per-plugin runtimes and dispatches
@@ -125,17 +133,29 @@ type instance struct {
 type Manager struct {
 	cfg RuntimeConfig
 
+	loadMu           sync.Mutex
+	discoveryBlocked atomic.Bool // no authoritative inventory of enabled guards
+
 	mu          sync.RWMutex
 	instances   map[string]*instance
 	order       []string
 	extra       hookSet
 	extraRoutes []goRoute
 
-	events    chan eventItem
-	done      chan struct{}
-	closeOnce sync.Once
-	limits    *routeLimits
-	hostInfo  atomic.Pointer[HostInfo]
+	events        chan eventItem
+	ctx           context.Context
+	cancel        context.CancelFunc
+	workCtx       context.Context // claimed steps and committed changes drain until shutdown grace expires
+	cancelWork    context.CancelFunc
+	workers       sync.WaitGroup
+	changing      map[string]chan struct{}
+	deciding      map[string]*swapIntent // enabled activations between decision write and publication
+	pendingImport map[string]bool        // unconfirmed config writes without a published schema
+	assetReaders  map[string]*sync.WaitGroup
+	reserved      int // first installations awaiting publication
+	closeOnce     sync.Once
+	limits        *routeLimits
+	hostInfo      atomic.Pointer[HostInfo]
 
 	marketMu      sync.Mutex
 	marketCache   *MarketRegistry
@@ -161,17 +181,28 @@ var ErrPluginNotFound = errors.New("plugin: not found")
 // NewHost builds a Manager and starts its event worker.
 func NewHost(cfg RuntimeConfig) *Manager {
 	cfg.withDefaults()
+	ctx, cancel := context.WithCancel(context.Background())
+	workCtx, cancelWork := context.WithCancel(context.Background())
 	m := &Manager{
-		cfg:       cfg,
-		instances: map[string]*instance{},
-		events:    make(chan eventItem, 256),
-		done:      make(chan struct{}),
-		limits:    newRouteLimits(),
+		workCtx:       workCtx,
+		cancelWork:    cancelWork,
+		cfg:           cfg,
+		instances:     map[string]*instance{},
+		events:        make(chan eventItem, 256),
+		ctx:           ctx,
+		cancel:        cancel,
+		changing:      make(map[string]chan struct{}),
+		deciding:      make(map[string]*swapIntent),
+		pendingImport: make(map[string]bool),
+		limits:        newRouteLimits(),
 	}
-	go m.eventWorker()
+	// A SQL-backed replacement has no in-memory record of outstanding
+	// decisions. Keep the guard gate closed until Load reconciles them.
+	m.discoveryBlocked.Store(m.installTxStore() != nil)
+	m.workers.Go(m.eventWorker)
 	if cfg.Jobs != nil {
-		go m.jobWorker("worker-a")
-		go m.jobWorker("worker-b")
+		m.workers.Go(func() { m.jobWorker("worker-a") })
+		m.workers.Go(func() { m.jobWorker("worker-b") })
 	}
 	return m
 }
@@ -242,90 +273,156 @@ func optionKey(name string) string { return "plugin_enabled:" + name }
 // error so fresh deployments boot cleanly. Script execution happens outside
 // Manager.mu so one slow entrypoint cannot block List/Handler.
 func (m *Manager) Load(dir string) error {
-	m.cfg.Dir = dir
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return nil
-		}
+	m.loadMu.Lock()
+	defer m.loadMu.Unlock()
+	// The server can continue serving diagnostics on a failed boot. Never
+	// interpret an incomplete enabled list as an empty guard registry.
+	m.discoveryBlocked.Store(true)
+	m.mu.Lock()
+	if err := m.ctx.Err(); err != nil {
+		m.mu.Unlock()
 		return err
 	}
-	ctx := context.Background()
-	count := 0
-	for _, e := range entries {
-		if !e.IsDir() || strings.HasPrefix(e.Name(), ".") {
-			continue
-		}
-		if count >= maxPlugins {
-			slog.Info("plugin: ignoring plugin (max plugins reached)", "name", e.Name(), "max", maxPlugins)
-			continue
-		}
-		count++
-		m.loadOne(ctx, e.Name())
-	}
-	m.mu.Lock()
-	sort.Strings(m.order)
-	m.refreshHostInfoLocked()
+	m.cfg.Dir = dir
 	m.mu.Unlock()
-	return nil
+	if err := m.cleanupStaging(""); err != nil {
+		slog.Warn("plugin: staging cleanup failed", "error", err)
+	}
+	blocked, syncErr := m.recoverSwaps(m.ctx)
+	if m.cfg.Jobs != nil {
+		if err := m.cfg.Jobs.RecoverExpiredLeases(m.ctx, time.Now()); err != nil {
+			// The worker repeats this sweep. Discovery must still run.
+			slog.Warn("plugin: recover jobs", "error", err)
+		}
+	}
+	// Discover enabled names independently of the filesystem. Visit them
+	// first so stray directories cannot consume their registry slots.
+	var names []string
+	enabledNames := make(map[string]bool)
+	if st := m.platformStore(); st != nil {
+		enabled, err := st.ListEnabledPlugins(m.ctx)
+		if err != nil {
+			return errors.Join(syncErr, fmt.Errorf("list enabled plugins: %w", err))
+		}
+		for _, name := range enabled {
+			if nameRe.MatchString(name) && !enabledNames[name] {
+				enabledNames[name] = true
+				names = append(names, name)
+			}
+		}
+		if len(names) > maxPlugins {
+			return errors.Join(syncErr, fmt.Errorf("enabled plugins exceed limit (%d)", maxPlugins))
+		}
+		sort.Strings(names)
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil && !os.IsNotExist(err) {
+		syncErr = errors.Join(syncErr, err)
+	}
+	for _, e := range entries {
+		if e.IsDir() && !strings.HasPrefix(e.Name(), ".") {
+			names = append(names, e.Name())
+		}
+	}
+	// recoverSwaps logs every failure. A journal alone is not an
+	// installation. checkPending still protects that name from mutation.
+	seen := make(map[string]bool)
+	for _, name := range names {
+		if seen[name] {
+			continue
+		}
+		if len(seen) >= maxPlugins {
+			slog.Info("plugin: ignoring plugin (max plugins reached)", "name", name, "max", maxPlugins)
+			continue
+		}
+		seen[name] = true
+		finish, err := m.beginChange(m.ctx, name)
+		if err != nil {
+			return err
+		}
+		func() {
+			defer finish()
+			release, err := m.reserveInstance(name)
+			if err != nil {
+				syncErr = errors.Join(syncErr, err)
+				return
+			}
+			defer release()
+			enabled := enabledNames[name]
+			delete(enabledNames, name)
+			if recoveryErr := blocked[name]; recoveryErr != nil {
+				m.publishFailure(name, recoveryErr, enabled)
+				return
+			}
+			// A broken plugin is reported in List and does not stop discovery.
+			inst, loadErr := m.loadOne(m.ctx, name, nil)
+			if loadErr == nil {
+				if m.platformStore() == nil {
+					enabled, err = m.readEnabledOption(m.ctx, name)
+				}
+				if err != nil {
+					loadErr = fmt.Errorf("read plugin enablement: %w", err)
+				} else {
+					loadErr = m.activate(m.ctx, inst, activation{start: enabled, audit: true, discovery: true})
+				}
+			}
+			if loadErr != nil {
+				inst.enabled, inst.loadFailed = false, true
+				inst.state, inst.health, inst.lastErr = "error", "error", loadErr.Error()
+				m.audit(m.ctx, "plugin_load_failed", map[string]any{"plugin": name, "version": inst.info.Version, "error": loadErr.Error()})
+				// Resolve against the pre-failure row, before reconciliation
+				// can create a repair form for a first-time discovery.
+				if errors.Is(loadErr, errSwapUncertain) {
+					syncErr = errors.Join(syncErr, loadErr)
+					// Do not expose a candidate's repair form or permit writes
+					// against a generation whose identity is still unknown.
+					m.publishFailure(name, loadErr, true)
+					return
+				}
+				inst.guardPolicies = m.failurePolicies(name, inst.guardPolicies, enabled, false)
+				if err := m.syncInstance(m.ctx, inst); err != nil {
+					syncErr = errors.Join(syncErr, fmt.Errorf("reconcile %s: %w", name, err))
+				}
+			}
+			m.replaceInstance(name, inst)
+		}()
+	}
+	if len(enabledNames) != 0 {
+		return errors.Join(syncErr, errors.New("incomplete discovery of enabled plugins"))
+	}
+	m.discoveryBlocked.Store(false)
+	return syncErr
 }
 
-func (m *Manager) loadOne(ctx context.Context, name string) {
-	dir := filepath.Join(m.cfg.Dir, name)
-	info, err := loadManifest(dir, name)
+func (m *Manager) pluginDir() string {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return m.cfg.Dir
+}
+
+// loadOne builds a candidate inside beginChange. Only startup publishes
+// broken plugins. An unsuccessful upgrade must leave stored config intact.
+func (m *Manager) loadOne(ctx context.Context, name string, origin *bundleOrigin) (*instance, error) {
+	info, err := loadManifest(filepath.Join(m.pluginDir(), name), name)
 	if err != nil {
-		inst := &instance{info: Info{Manifest: Manifest{Name: name}}, state: "error", health: "error", lastErr: err.Error(), jobSem: make(chan struct{}, 1)}
-		m.insertInstance(name, inst)
-		m.audit(ctx, "plugin_load_failed", map[string]any{"plugin": name, "error": err.Error()})
-		m.persistMeta(ctx, inst)
-		return
+		return failedInstance(name, err), err
 	}
-	inst, prepErr := m.prepareInstance(ctx, name, info)
-	if prepErr == nil && m.enabledOption(ctx, name) {
-		if rerr := m.startInstance(ctx, inst); rerr != nil {
-			inst.state = "error"
-			inst.health = "error"
-			inst.lastErr = rerr.Error()
-			m.audit(ctx, "plugin_load_failed", map[string]any{"plugin": name, "version": info.Version, "error": rerr.Error()})
-		} else {
-			m.audit(ctx, "plugin_loaded", map[string]any{"plugin": name, "version": info.Version, "permissions": info.Permissions})
-		}
-	}
-	if prepErr != nil {
-		m.audit(ctx, "plugin_load_failed", map[string]any{"plugin": name, "version": info.Version, "error": prepErr.Error()})
-	}
-	m.insertInstance(name, inst)
-	m.persistMeta(ctx, inst)
+	return m.prepareInstance(ctx, name, info, origin)
 }
 
-func (m *Manager) insertInstance(name string, inst *instance) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if old, ok := m.instances[name]; ok {
-		if inst.installedAt.IsZero() {
-			inst.installedAt = old.installedAt
-		}
-		if old.rt != nil && old.rt != inst.rt {
-			old.rt.close()
-		}
-		m.instances[name] = inst
-		m.refreshHostInfoLocked()
-		return
-	}
-	if inst.installedAt.IsZero() {
-		inst.installedAt = time.Now()
-	}
-	inst.updatedAt = time.Now()
-	m.instances[name] = inst
-	m.order = append(m.order, name)
-	m.refreshHostInfoLocked()
+func failedInstance(name string, err error) *instance {
+	return &instance{info: Info{Manifest: Manifest{Name: name}}, state: "error", health: "error", lastErr: err.Error(), loadFailed: true, jobSem: make(chan struct{}, 1)}
 }
 
-// prepareInstance parses the manifest config (and minServer) without starting
-// a VM. A config/minServer failure still leaves the schema on the instance so
-// the admin can fix config and retry.
-func (m *Manager) prepareInstance(ctx context.Context, name string, info Info) (*instance, error) {
+// Check the package before opening the activation transaction. The initial
+// metadata is a hint for migration, never a source for legacy imports.
+func (m *Manager) prepareInstance(ctx context.Context, name string, info Info, origin *bundleOrigin) (*instance, error) {
 	inst := &instance{info: info, state: "disabled", health: "disabled", config: newConfigState(nil), jobSem: make(chan struct{}, 1)}
+	if origin == nil {
+		if err := m.checkPending(ctx, name); err != nil {
+			return inst, err
+		}
+	}
 	if m.cfg.HostVersion != "" {
 		if err := info.CheckMinServer(m.cfg.HostVersion); err != nil {
 			inst.state = "error"
@@ -334,76 +431,124 @@ func (m *Manager) prepareInstance(ctx context.Context, name string, info Info) (
 			return inst, err
 		}
 	}
+	var historical *PluginMetaRecord
 	if st := m.platformStore(); st != nil {
-		if meta, ok, err := st.GetPluginMeta(ctx, name); err == nil && ok {
-			inst.source, inst.trust, inst.signer, inst.checksum = meta.Source, meta.Trust, meta.Signer, meta.Checksum
+		if meta, ok, err := st.GetPluginMeta(ctx, name); err != nil {
+			return inst, err
+		} else if ok {
+			inst.guardPolicies = committedPolicies(name, meta.Manifest)
+			if origin == nil {
+				historical = &meta
+			}
+			if origin == nil && (meta.Checksum != "" || meta.Trust != "" || meta.Signer != "") {
+				stored, err := m.managedOrigin(name, meta)
+				if err != nil {
+					return inst, err
+				}
+				origin = &stored
+			}
 			if !meta.InstalledAt.IsZero() {
 				inst.installedAt = meta.InstalledAt
 			}
 		}
 	}
-	if info.Config != nil {
-		schema, cfg, err := m.loadConfig(ctx, name, info)
-		inst.configSchema = schema
-		if cfg != nil {
-			inst.config = cfg
-		}
-		if err != nil {
-			inst.state = "error"
-			inst.health = "error"
-			inst.lastErr = err.Error()
+	if origin == nil && m.platformStore() == nil {
+		var stored bundleOrigin
+		if err := readRecord(m.swapPath("origins", name), &stored); err == nil {
+			origin = &stored
+		} else if !os.IsNotExist(err) {
 			return inst, err
 		}
+	}
+	if origin != nil || m.platformStore() != nil {
+		// Oversized development trees can load manually, but never
+		// qualify for automatic restoration without a verified digest.
+		var err error
+		inst.treeSHA, inst.script, err = inspectTree(info.Dir, info.ScriptPath)
+		if err != nil && origin != nil {
+			return inst, err
+		}
+	}
+	if origin != nil {
+		if origin.Blocked || origin.Name != name || origin.Version != info.Version || origin.TreeSHA != inst.treeSHA {
+			return inst, ErrDigestMismatch
+		}
+		inst.source, inst.trust, inst.signer, inst.checksum = origin.Source, origin.Trust, origin.Signer, origin.Checksum
+	}
+	if historical != nil && needsConfigMigration(*historical, info.Config) {
+		if err := m.migrateStoredConfig(ctx, name, info.Config, false); err != nil {
+			return inst, err
+		}
+	}
+	if m.platformStore() == nil {
+		return inst, m.configure(ctx, inst, nil)
 	}
 	return inst, nil
 }
 
+func (m *Manager) configure(ctx context.Context, inst *instance, snapshot []byte) error {
+	schema, cfg, err := m.loadConfig(ctx, inst.info.Name, inst.info, snapshot)
+	inst.configSchema = schema
+	if cfg != nil {
+		inst.config = cfg
+	}
+	return err
+}
+
 func (m *Manager) startInstance(ctx context.Context, inst *instance) error {
+	if inst.script == nil {
+		src, err := os.ReadFile(inst.info.ScriptPath)
+		if err != nil {
+			return fmt.Errorf("read entrypoint: %w", err)
+		}
+		inst.script = src
+	}
+	src := string(inst.script)
 	st := m.platformStore()
 	var storeSvc *storeService
 	if st != nil && (inst.info.hasPermission(PermStoreKV) || inst.info.hasPermission(PermStoreDocs)) {
 		storeSvc = newStoreService(st, inst.info.Name, inst.info.Store, inst.info.hasPermission(PermStoreKV), inst.info.hasPermission(PermStoreDocs))
 	}
-	rt, err := newRuntime(inst.info, m.cfg.timeouts(), m.logSink, inst.config, storeSvc, m.HostInfo, m.accountService, m.cfg.Jobs)
+	rt, err := newRuntime(ctx, inst.info, src, m.cfg.timeouts(), m.logSink, inst.config, storeSvc, m.HostInfo, m.accountService, m.cfg.Jobs)
 	if err != nil {
 		return err
 	}
-	if inst.info.Store != nil && inst.info.Store.SchemaVersion > 0 {
-		if st == nil {
-			rt.close()
-			return ErrPluginNoStore
-		}
-		latest, err := st.PluginMigrationLatest(ctx, inst.info.Name)
+	// A write from a JS route may synchronously call every plugin's guards.
+	// Keep those callbacks out of all VMs that can initiate such a write,
+	// including concurrent cross-plugin calls. A guard has no route identity.
+	if len(rt.hooks.guards) != 0 && (inst.info.hasPermission(PermPlayersWrite) || inst.info.hasPermission(PermEditTextures)) {
+		guards, err := newRuntime(ctx, inst.info, src, m.cfg.timeouts(), m.logSink, inst.config, storeSvc, m.HostInfo, nil, m.cfg.Jobs)
 		if err != nil {
 			rt.close()
-			return err
+			return fmt.Errorf("guard VM: %w", err)
 		}
-		to := inst.info.Store.SchemaVersion
-		if latest > to {
-			rt.close()
-			return fmt.Errorf("plugin schema version %d is newer than manifest %d", latest, to)
-		}
-		if latest < to {
-			if err := rt.runMigrations(ctx, latest, to); err != nil {
+		rt.guardVM = guards
+		// Never silently drop a registration or weaken its failure policy
+		// if an entrypoint registers handlers conditionally.
+		for kind, entries := range rt.hooks.guards {
+			isolated := guards.hooks.guards[kind]
+			if len(isolated) != len(entries) {
 				rt.close()
-				return fmt.Errorf("plugin migration %d->%d: %w", latest, to, err)
+				return fmt.Errorf("inconsistent guard registrations for %s", kind)
 			}
-			if err := st.RecordPluginMigration(ctx, inst.info.Name, to); err != nil {
-				rt.close()
-				return err
+			for i := range entries {
+				if entries[i].failClosed != isolated[i].failClosed || entries[i].timeout != isolated[i].timeout {
+					rt.close()
+					return fmt.Errorf("inconsistent guard policy for %s", kind)
+				}
+				entries[i].fn = isolated[i].fn
 			}
 		}
 	}
-	inst.rt = rt
 	var jobRt *runtime
 	if m.cfg.Jobs != nil && inst.info.hasPermission(PermScheduleJobs) && len(inst.info.Jobs) > 0 {
-		jobRt, err = newRuntime(inst.info, m.cfg.timeouts(), m.logSink, inst.config, storeSvc, m.HostInfo, m.accountService, m.cfg.Jobs)
+		jobRt, err = newRuntime(ctx, inst.info, src, m.cfg.timeouts(), m.logSink, inst.config, storeSvc, m.HostInfo, m.accountService, m.cfg.Jobs)
 		if err != nil {
 			rt.close()
 			return err
 		}
 	}
-	inst.jobRt = jobRt
+	inst.rt, inst.jobRt = rt, jobRt
 	inst.enabled = true
 	inst.state = "loaded"
 	inst.health = "ok"
@@ -413,15 +558,60 @@ func (m *Manager) startInstance(ctx context.Context, inst *instance) error {
 	return nil
 }
 
-func (m *Manager) persistMeta(ctx context.Context, inst *instance) {
+// Only public values may be copied into metadata or rollback receipts.
+// The in-memory configuration contains decrypted values.
+func (inst *instance) publicValues() map[string]any {
+	if inst.config == nil {
+		return nil
+	}
+	values := inst.config.all()
+	if inst.configSchema != nil {
+		inst.configSchema.stripSecrets(values)
+	}
+	return values
+}
+
+func (m *Manager) persistMeta(ctx context.Context, current *instance) error {
+	m.mu.RLock()
+	inst := *current
+	m.mu.RUnlock()
 	st := m.platformStore()
 	if st == nil || inst.info.Name == "" {
-		return
+		return nil
 	}
-	manifest, _ := json.Marshal(inst.info.Manifest)
+	if inst.config != nil && inst.config.uncertain.Load() {
+		return st.UpdatePluginState(ctx, inst.info.Name, inst.state, inst.lastErr)
+	}
+	// Never rebuild a stored row from a failed startup's empty defaults.
+	// On first discovery we still need a row for the config repair form.
+	if inst.loadFailed {
+		// Without a validated manifest there is no repair form. Do not
+		// create a synthetic manifest that could hide an older declaration.
+		if inst.info.Version == "" {
+			return st.UpdatePluginState(ctx, inst.info.Name, inst.state, inst.lastErr)
+		}
+		if _, ok, err := st.GetPluginMeta(ctx, inst.info.Name); err != nil {
+			return err
+		} else if ok {
+			return st.UpdatePluginState(ctx, inst.info.Name, inst.state, inst.lastErr)
+		}
+	}
+	var policies map[string]bool
+	if inst.enabled && inst.rt != nil {
+		policies = inst.rt.guardPolicies()
+	} else if inst.loadFailed {
+		// Only reached for a missing row. Persist the recovered scope so
+		// this repair form cannot make an uncommitted permission list
+		// look authoritative on the next boot.
+		policies = inst.guardPolicies
+	}
+	manifest, err := json.Marshal(storedManifest{Manifest: inst.info.Manifest, GuardPolicies: policies, TreeSHA: inst.treeSHA})
+	if err != nil {
+		return err
+	}
 	var cfg []byte
-	if inst.config != nil {
-		cfg, _ = json.Marshal(inst.config.all())
+	if values := inst.publicValues(); values != nil {
+		cfg, _ = json.Marshal(values)
 	}
 	state := inst.state
 	if inst.enabled {
@@ -431,33 +621,372 @@ func (m *Manager) persistMeta(ctx context.Context, inst *instance) {
 	if source == "" {
 		source = "manual"
 	}
-	if err := st.UpsertPluginMeta(ctx, PluginMetaRecord{
+	return st.UpsertPluginMeta(ctx, PluginMetaRecord{
 		Name: inst.info.Name, Version: inst.info.Version, HookAPI: inst.info.HookAPI,
 		Runtime: inst.info.Runtime, Manifest: manifest, Config: cfg,
 		SchemaVersion: inst.info.configSchemaVersion(), Source: source,
 		Trust: inst.trust, Signer: inst.signer, Checksum: inst.checksum,
 		State: state, LastError: inst.lastErr, InstalledAt: inst.installedAt, UpdatedAt: inst.updatedAt,
-	}); err != nil {
-		slog.Info("plugin: persist meta", "name", inst.info.Name, "error", err)
+	})
+}
+
+// Committed work keeps audit identity but is independent of HTTP cancellation.
+// Shutdown cancels even a newly started recovery once its grace expires.
+func (m *Manager) workContext(parent context.Context, budget time.Duration) (context.Context, context.CancelFunc) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(parent), budget)
+	stop := context.AfterFunc(m.workCtx, cancel)
+	if m.workCtx.Err() != nil {
+		cancel()
+	}
+	return ctx, func() { stop(); cancel() }
+}
+
+// Called under the per-plugin change lock, including startup and retries
+// of an already committed Enable/Disable.
+func (m *Manager) syncInstance(parent context.Context, inst *instance) error {
+	ctx, cancel := m.workContext(parent, 10*time.Second)
+	defer cancel()
+	return m.withActivation(ctx, func(ctx context.Context) error { return m.syncState(ctx, inst, false) })
+}
+
+func (m *Manager) withActivation(ctx context.Context, apply func(context.Context) error) error {
+	if st := m.platformStore(); st != nil {
+		return st.WithPluginActivation(ctx, apply)
+	}
+	return apply(ctx)
+}
+
+func (m *Manager) schemaVersion(ctx context.Context, info Info) (int, error) {
+	st := m.platformStore()
+	if st == nil {
+		return 0, nil
+	}
+	latest, err := st.PluginMigrationLatest(ctx, info.Name)
+	if err != nil {
+		return 0, err
+	}
+	if to := info.configSchemaVersion(); latest > to {
+		return 0, fmt.Errorf("plugin schema version %d is newer than manifest %d", latest, to)
+	}
+	return latest, nil
+}
+
+type activation struct {
+	start         bool
+	discovery     bool
+	snapshot      []byte // public projection for a managed replacement or rollback
+	persistEnable bool
+	audit         bool
+	restore       bool // re-open the previous version without replacing its SQL row
+	swap          *swapIntent
+}
+
+// The change owner is the only writer of runtime pointers. Stop admission
+// on all VMs first, then wait for each independently. In particular, hold
+// neither Manager.mu nor a VM token while waiting for a nested guard.
+func (m *Manager) quiesce(parent context.Context, name string) (func(), error) {
+	m.mu.RLock()
+	old := m.instances[name]
+	m.mu.RUnlock()
+	if old == nil || old.rt == nil {
+		return func() {}, nil
+	}
+	vms := []*runtime{old.rt, old.jobRt, old.rt.guardVM}
+	resume := func() {
+		for _, rt := range vms {
+			if rt != nil {
+				rt.paused.Store(false)
+			}
+		}
+	}
+	ctx, cancel := context.WithTimeout(parent, 30*time.Second)
+	defer cancel()
+	stop := context.AfterFunc(m.ctx, cancel)
+	defer stop()
+	for _, rt := range vms {
+		if rt != nil {
+			rt.paused.Store(true)
+		}
+	}
+	for _, rt := range vms {
+		if rt == nil {
+			continue
+		}
+		select {
+		case rt.busy <- struct{}{}:
+			<-rt.busy
+		case <-ctx.Done():
+		}
+		if err := ctx.Err(); err != nil {
+			resume()
+			return nil, err
+		}
+	}
+	if old.jobRt != nil {
+		select {
+		case old.jobSem <- struct{}{}:
+			<-old.jobSem
+		case <-ctx.Done():
+			resume()
+			return nil, ctx.Err()
+		}
+	}
+	return resume, nil
+}
+
+func (m *Manager) activate(parent context.Context, inst *instance, a activation) error {
+	resume, err := m.quiesce(parent, inst.info.Name)
+	if err != nil {
+		return err
+	}
+	err = m.activateCandidate(parent, inst, a)
+	if err != nil && !errors.Is(err, errSwapUncertain) {
+		resume()
+	}
+	return err
+}
+
+// Lock metadata first, before any consistent read can establish an older
+// InnoDB snapshot. The lock covers validation, all secret reads, possible
+// imports, and the final metadata write. Never rely on a prior host's flags.
+func (m *Manager) prepareActivation(ctx context.Context, inst *instance, a activation) error {
+	st := m.platformStore()
+	if st == nil {
+		return nil
+	}
+	name := inst.info.Name
+	meta, ok, err := st.GetPluginMeta(ctx, name)
+	if err != nil {
+		return err
+	}
+	if a.discovery || a.restore {
+		enabled, err := m.readEnabledOption(ctx, name)
+		if err != nil || enabled != a.start {
+			return errors.Join(errSwapUncertain, errors.New("cannot confirm plugin enablement"), err)
+		}
+	}
+	if a.restore {
+		if !ok {
+			return ErrDigestMismatch
+		}
+		if err := verifyRestore(meta, inst, a.start); err != nil {
+			return err
+		}
+	} else if ok && a.swap == nil {
+		inst.guardPolicies = committedPolicies(name, meta.Manifest)
+		// A prior repair can have changed the declaration and the values.
+		if err := m.flushStoredConfig(ctx, name, meta, inst.info.Config, false); err != nil {
+			return err
+		}
+	}
+	return m.configure(ctx, inst, a.snapshot)
+}
+
+// Build every VM inside the same transaction as migrations, job
+// reconciliation and metadata. A unique decision also covers same-version
+// reloads, where comparing the manifest or migration number is insufficient.
+func (m *Manager) activateCandidate(parent context.Context, inst *instance, a activation) error {
+	ctx, cancel := m.workContext(parent, 30*time.Second)
+	defer cancel()
+	decision, err := m.activationDecision(ctx, inst, a.swap)
+	if err != nil {
+		return err
+	}
+	ready := false
+	err = m.withActivation(ctx, func(ctx context.Context) error {
+		if err := m.prepareActivation(ctx, inst, a); err != nil {
+			return err
+		}
+		latest, err := m.schemaVersion(ctx, inst.info)
+		if err != nil {
+			return err
+		}
+		if a.start {
+			to := inst.info.configSchemaVersion()
+			if to > 0 && m.platformStore() == nil {
+				return ErrPluginNoStore
+			}
+			if a.restore && latest < to {
+				return errors.New("previous plugin requires an unapplied migration")
+			}
+			if err := m.startInstance(ctx, inst); err != nil {
+				return err
+			}
+			if a.restore && m.platformStore() != nil && !maps.Equal(inst.guardPolicies, inst.rt.guardPolicies()) {
+				return errors.New("restored guard registrations differ from the committed policy")
+			}
+			if a.audit {
+				m.audit(ctx, "plugin_loaded", map[string]any{"plugin": inst.info.Name, "version": inst.info.Version, "permissions": inst.info.Permissions})
+			}
+			if latest < to {
+				if err := inst.rt.runMigrations(ctx, latest, to); err != nil {
+					return fmt.Errorf("plugin migration %d->%d: %w", latest, to, err)
+				}
+				if err := m.platformStore().RecordPluginMigration(ctx, inst.info.Name, to); err != nil {
+					return err
+				}
+			}
+		}
+		if !a.restore {
+			if inst.config != nil && len(inst.config.importSecrets) != 0 {
+				if err := m.writeSecrets(ctx, inst.info.Name, inst.config.importSecrets); err != nil {
+					return err
+				}
+			}
+			if err := m.syncState(ctx, inst, a.persistEnable); err != nil {
+				return err
+			}
+		}
+		if err := m.recordDecision(ctx, decision, inst.state); err != nil {
+			return err
+		}
+		if a.start && !a.restore && decision != nil {
+			// COMMIT can take effect before the caller learns its outcome.
+			// Cover the gap even if the last generation registered nothing.
+			m.mu.Lock()
+			m.deciding[inst.info.Name] = decision
+			m.mu.Unlock()
+		}
+		ready = true
+		return nil
+	})
+	// An error after a successful callback can be a lost commit reply.
+	// Never move files back before observing the durable decision.
+	if err != nil && ready && decision != nil {
+		check, done := m.workContext(parent, 5*time.Second)
+		defer done()
+		committed, readErr := m.swapCommitted(check, *decision)
+		if readErr != nil {
+			err = errors.Join(errSwapUncertain, err, readErr)
+		} else if committed {
+			err = nil
+		}
+	}
+	if err == nil && !a.restore && inst.config != nil {
+		inst.config.importSecrets = nil
+	}
+	if err != nil {
+		if ready && !errors.Is(err, errSwapUncertain) {
+			m.mu.Lock()
+			delete(m.deciding, inst.info.Name)
+			m.mu.Unlock()
+		}
+		closeRuntimes(inst.rt, inst.jobRt)
+		inst.rt, inst.jobRt = nil, nil
+		inst.enabled = false
+		if a.swap == nil && decision != nil && decision.Tracked && (!ready || !errors.Is(err, errSwapUncertain)) {
+			check, done := m.workContext(parent, 5*time.Second)
+			defer done()
+			_ = m.installTxStore().UpdateInstallTx(check, decision.ID, "failed", "")
+		}
+	}
+	return err
+}
+
+func (m *Manager) syncState(ctx context.Context, inst *instance, enable bool) error {
+	// Standalone reconciliation takes the same first lock as activation,
+	// configuration saves and purge, before touching the queue.
+	if err := m.persistMeta(ctx, inst); err != nil {
+		return err
+	}
+	if m.cfg.Jobs != nil {
+		if err := m.reconcileJobs(ctx, inst.info.Name, inst); err != nil {
+			return fmt.Errorf("sync plugin jobs %s: %w", inst.info.Name, err)
+		}
+	}
+	if enable {
+		if err := m.setEnabledOption(ctx, inst.info.Name, true); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// Changes to one plugin run in order. The registry lock must stay free
+// during filesystem/SQL calls and VM shutdown, including reentrant reads.
+func (m *Manager) beginChange(ctx context.Context, name string) (func(), error) {
+	for {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		m.mu.Lock()
+		if m.ctx.Err() != nil {
+			m.mu.Unlock()
+			return nil, context.Canceled
+		}
+		pending := m.changing[name]
+		if pending == nil {
+			pending = make(chan struct{})
+			m.changing[name] = pending
+			readers := m.assetReaders[name]
+			delete(m.assetReaders, name)
+			m.mu.Unlock()
+			if readers != nil {
+				readers.Wait()
+			}
+			finish := func() {
+				m.mu.Lock()
+				delete(m.changing, name)
+				close(pending)
+				m.mu.Unlock()
+			}
+			if err := m.settleChange(ctx, name); err != nil {
+				finish()
+				return nil, err
+			}
+			return finish, nil
+		}
+		m.mu.Unlock()
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-m.ctx.Done():
+			return nil, m.ctx.Err()
+		case <-pending:
+		}
 	}
 }
 
-// setProvenance records how the current version arrived (market/upload/manual)
-// and its signature trust level, then mirrors it to plugin_meta.
-func (m *Manager) setProvenance(ctx context.Context, name, source, trust, signer, checksum string) {
-	m.mu.Lock()
-	inst := m.instances[name]
-	if inst != nil {
-		inst.source, inst.trust, inst.signer, inst.checksum = source, trust, signer, checksum
+// The prior owner has exited. Resolve any lost acknowledgement before
+// even the first metadata read of the next change, including discovery.
+func (m *Manager) settleChange(ctx context.Context, name string) error {
+	m.mu.RLock()
+	decision, inst, pending := m.deciding[name], m.instances[name], m.pendingImport[name]
+	m.mu.RUnlock()
+	if decision != nil {
+		if _, err := m.swapCommitted(ctx, *decision); err != nil {
+			return errors.Join(errSwapUncertain, err)
+		}
+		m.mu.Lock()
+		delete(m.deciding, name)
+		m.mu.Unlock()
 	}
-	m.mu.Unlock()
-	if inst != nil {
-		m.persistMeta(ctx, inst)
+	if pending {
+		// No usable schema was published. Wait for the prior writer to
+		// release the row before looking up the historical declaration.
+		if err := m.withActivation(ctx, func(tx context.Context) error {
+			_, _, err := m.platformStore().GetPluginConfig(tx, name)
+			return err
+		}); err != nil {
+			return err
+		}
+		m.mu.Lock()
+		delete(m.pendingImport, name)
+		m.mu.Unlock()
 	}
+	if inst != nil && inst.config != nil && inst.config.uncertain.Load() {
+		return m.refreshConfig(ctx, inst)
+	}
+	return nil
 }
 
 // Enable validates, persists and starts a plugin.
 func (m *Manager) Enable(ctx context.Context, name string) error {
+	finish, err := m.beginChange(ctx, name)
+	if err != nil {
+		return err
+	}
+	defer finish()
 	m.mu.RLock()
 	inst, ok := m.instances[name]
 	if !ok {
@@ -466,178 +995,233 @@ func (m *Manager) Enable(ctx context.Context, name string) error {
 	}
 	if inst.enabled {
 		m.mu.RUnlock()
-		return nil
+		return m.syncInstance(ctx, inst)
 	}
 	m.mu.RUnlock()
-	info, err := loadManifest(filepath.Join(m.cfg.Dir, name), name)
+	info, err := loadManifest(filepath.Join(m.pluginDir(), name), name)
 	if err != nil {
-		m.setInstanceState(name, "error", "error", err.Error())
-		return err
+		return m.changeFailed(ctx, inst, "error", err)
 	}
-	next, prepErr := m.prepareInstance(ctx, name, info)
+	next, prepErr := m.prepareInstance(ctx, name, info, nil)
 	if prepErr != nil {
-		m.setInstanceState(name, "error", "error", prepErr.Error())
-		m.persistMeta(ctx, next)
-		return prepErr
+		return m.changeFailed(ctx, inst, "error", prepErr)
 	}
-	if err := m.startInstance(ctx, next); err != nil {
-		m.setInstanceState(name, "error", "error", err.Error())
-		m.persistMeta(ctx, next)
-		return err
-	}
-	if err := m.setEnabledOption(ctx, name, true); err != nil {
-		next.rt.close()
-		return err
+	if m.platformStore() != nil {
+		if err := m.activate(ctx, next, activation{start: true, persistEnable: true}); err != nil {
+			return m.changeFailed(ctx, inst, "error", err)
+		}
+	} else {
+		// State-only hosts have no atomic option/queue store. Keep a successful
+		// enable visible so a queue failure can be retried in place.
+		if next.info.configSchemaVersion() > 0 {
+			return m.changeFailed(ctx, inst, "error", ErrPluginNoStore)
+		}
+		if err := m.startInstance(ctx, next); err != nil {
+			return m.changeFailed(ctx, inst, "error", err)
+		}
+		if err := m.setEnabledOption(ctx, name, true); err != nil {
+			closeRuntimes(next.rt, next.jobRt)
+			return m.changeFailed(ctx, inst, "error", err)
+		}
+		err = m.syncInstance(ctx, next)
 	}
 	m.replaceInstance(name, next)
-	if m.cfg.Jobs != nil {
-		_ = m.cfg.Jobs.ResumePausedByPlugin(context.Background(), name)
-	}
 	m.audit(ctx, "plugin_enable", map[string]any{"plugin": name, "version": info.Version, "permissions": info.Permissions})
-	m.persistMeta(ctx, next)
-	return nil
+	return err
 }
 
 // Disable removes a plugin from dispatch and closes its VM.
 func (m *Manager) Disable(ctx context.Context, name string) error {
-	m.mu.Lock()
-	inst, ok := m.instances[name]
-	if !ok {
-		m.mu.Unlock()
-		return ErrPluginNotFound
-	}
-	if !inst.enabled {
-		m.mu.Unlock()
-		return nil
-	}
-	if err := m.setEnabledOption(ctx, name, false); err != nil {
-		m.mu.Unlock()
+	finish, err := m.beginChange(ctx, name)
+	if err != nil {
 		return err
 	}
-	rt := inst.rt
-	inst.rt = nil
-	jobRt := inst.jobRt
-	inst.jobRt = nil
-	inst.enabled = false
-	inst.state = "disabled"
-	inst.health = "disabled"
-	inst.updatedAt = time.Now()
-	m.refreshHostInfoLocked()
-	m.mu.Unlock()
-	if jobRt != nil {
-		jobRt.close()
-	}
-	if m.cfg.Jobs != nil {
-		_ = m.cfg.Jobs.PausePlugin(context.Background(), name)
-	}
-	if rt != nil {
-		rt.close()
-	}
-	m.audit(ctx, "plugin_disable", map[string]any{"plugin": name, "version": inst.info.Version})
-	m.persistMeta(ctx, inst)
-	return nil
+	defer finish()
+	return m.disable(ctx, name)
 }
 
-// Reload re-reads a plugin's manifest and restarts its VM in place. The new
-// VM is built before the old one is swapped out; a failed reload keeps the old
-// runtime alive and marks the instance degraded.
+// disable is also used by Uninstall, which already owns the change.
+func (m *Manager) disable(ctx context.Context, name string) error {
+	m.mu.RLock()
+	inst, ok := m.instances[name]
+	if !ok {
+		m.mu.RUnlock()
+		return ErrPluginNotFound
+	}
+	m.mu.RUnlock()
+	if err := m.setEnabledOption(ctx, name, false); err != nil {
+		return err
+	}
+	m.stopRuntime(name, false)
+	err := m.syncInstance(ctx, inst)
+	m.audit(ctx, "plugin_disable", map[string]any{"plugin": name, "version": inst.info.Version})
+	return err
+}
+
+// Reload keeps the old VM paused through activation. Only a confirmed
+// rollback permits it to serve against the old schema again.
 func (m *Manager) Reload(ctx context.Context, name string) error {
+	finish, err := m.beginChange(ctx, name)
+	if err != nil {
+		return err
+	}
+	defer finish()
 	m.mu.RLock()
 	old, ok := m.instances[name]
 	if !ok {
 		m.mu.RUnlock()
 		return ErrPluginNotFound
 	}
-	wasEnabled := old.enabled
 	m.mu.RUnlock()
-	info, err := loadManifest(filepath.Join(m.cfg.Dir, name), name)
+	wasEnabled, err := m.enabledBeforeSwap(ctx, name)
 	if err != nil {
-		m.markDegraded(name, err.Error())
 		return err
 	}
-	next, prepErr := m.prepareInstance(ctx, name, info)
+	info, err := loadManifest(filepath.Join(m.pluginDir(), name), name)
+	if err != nil {
+		return m.changeFailed(ctx, old, "degraded", err)
+	}
+	next, prepErr := m.prepareInstance(ctx, name, info, nil)
 	if prepErr != nil {
-		m.markDegraded(name, prepErr.Error())
-		m.persistMeta(ctx, next)
-		return prepErr
+		return m.changeFailed(ctx, old, "degraded", prepErr)
 	}
-	if wasEnabled {
-		if err := m.startInstance(ctx, next); err != nil {
-			m.markDegraded(name, err.Error())
-			m.persistMeta(ctx, next)
-			return err
-		}
-	}
-	if !wasEnabled {
-		next.state = "disabled"
-		next.health = "disabled"
-		next.enabled = false
+	if err := m.activate(ctx, next, activation{start: wasEnabled}); err != nil {
+		return m.changeFailed(ctx, old, "degraded", err)
 	}
 	m.replaceInstance(name, next)
 	m.audit(ctx, "plugin_reload", map[string]any{"plugin": name, "version": info.Version})
-	m.persistMeta(ctx, next)
 	return nil
 }
 
-func (m *Manager) setInstanceState(name, state, health, lastErr string) {
+// Persist the instance still visible to dispatch, including its original
+// version and configuration. Reload preserves the prior state (including
+// disabled) and degrades health. Enable has no running fallback.
+func (m *Manager) changeFailed(ctx context.Context, inst *instance, health string, err error) error {
+	if errors.Is(err, errSwapUncertain) {
+		// Keep SQL (including enabled state and queue) untouched. Discovery
+		// can reconstruct the committed generation once the store is back.
+		m.publishFailure(inst.info.Name, err, inst.enabled)
+		return err
+	}
+	msg := err.Error()
 	m.mu.Lock()
-	defer m.mu.Unlock()
-	if inst, ok := m.instances[name]; ok {
-		inst.state = state
-		inst.health = health
-		inst.lastErr = lastErr
-		inst.updatedAt = time.Now()
+	if health == "error" {
+		inst.state = "error"
+	}
+	inst.health = health
+	inst.lastErr = msg
+	inst.updatedAt = time.Now()
+	m.mu.Unlock()
+	return errors.Join(err, m.persistMeta(ctx, inst))
+}
+
+func closeRuntimes(rt, jobRt *runtime) {
+	if jobRt != nil {
+		jobRt.close()
+	}
+	if rt != nil {
+		rt.close()
 	}
 }
 
-func (m *Manager) markDegraded(name, lastErr string) {
+// Reserve capacity before any durable change. Once SQL commits, publication
+// under the per-plugin change lock cannot fail.
+func (m *Manager) reserveInstance(name string) (func(), error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if inst, ok := m.instances[name]; ok {
-		inst.health = "degraded"
-		inst.lastErr = lastErr
-		inst.updatedAt = time.Now()
+	if m.instances[name] != nil {
+		return func() {}, nil
 	}
+	if len(m.instances)+m.reserved >= maxPlugins {
+		return nil, ErrInstallBlocked
+	}
+	m.reserved++
+	return func() { m.mu.Lock(); m.reserved--; m.mu.Unlock() }, nil
 }
 
 func (m *Manager) replaceInstance(name string, next *instance) {
+	next.script = nil
+	// Candidate registrations are visible only after the activation
+	// decision (including the persisted manifest) has been confirmed.
+	if next.enabled && next.rt != nil {
+		next.guardPolicies = next.rt.guardPolicies()
+	} else if !next.loadFailed {
+		next.guardPolicies = nil
+	}
 	m.mu.Lock()
 	old := m.instances[name]
 	if old != nil {
 		next.installedAt = old.installedAt
+		// Discovery can publish an error in place of the instance that
+		// owned an interrupted legacy import. Keep its read barrier alive.
+		if old.config != nil && old.config.uncertain.Load() {
+			m.pendingImport[name] = true
+		}
 	} else {
-		next.installedAt = time.Now()
+		if next.installedAt.IsZero() {
+			next.installedAt = time.Now()
+		}
+		m.order = append(m.order, name)
+		sort.Strings(m.order)
 	}
 	next.updatedAt = time.Now()
 	m.instances[name] = next
+	if !next.loadFailed {
+		delete(m.deciding, name)
+	}
 	m.refreshHostInfoLocked()
 	m.mu.Unlock()
-	if old != nil && old.rt != nil && old.rt != next.rt {
-		old.rt.close()
-	}
-	if old != nil && old.jobRt != nil && old.jobRt != next.jobRt {
-		old.jobRt.close()
+	if old != nil {
+		closeRuntimes(old.rt, old.jobRt)
 	}
 }
 
 // Close stops the event worker and releases every VM.
 func (m *Manager) Close() error {
+	return m.Shutdown(context.Background())
+}
+
+// Shutdown stops admission immediately. At grace expiry, cancel outstanding
+// step/activation I/O and interrupt step JS. Always join before closing SQL.
+func (m *Manager) Shutdown(grace context.Context) error {
+	stop := context.AfterFunc(grace, m.cancelWork)
+	defer stop()
 	m.closeOnce.Do(func() {
-		close(m.done)
+		defer m.cancelWork()
+		// Serialize the last hook admission with the start of Wait.
+		m.mu.Lock()
+		m.cancel()
+		m.mu.Unlock()
+		m.workers.Wait()
+		// No new changes are admitted after cancellation. Let current swaps
+		// finish so none can publish a live VM after the final snapshot.
+		m.mu.RLock()
+		pending := make([]chan struct{}, 0, len(m.changing))
+		for _, ch := range m.changing {
+			pending = append(pending, ch)
+		}
+		m.mu.RUnlock()
+		for _, ch := range pending {
+			<-ch
+		}
 		if m.limits != nil {
 			m.limits.close()
 		}
+		var retired []*runtime
 		m.mu.Lock()
-		defer m.mu.Unlock()
 		for _, inst := range m.instances {
 			if inst.rt != nil {
-				inst.rt.close()
+				retired = append(retired, inst.rt)
 				inst.rt = nil
 			}
 			if inst.jobRt != nil {
-				inst.jobRt.close()
+				retired = append(retired, inst.jobRt)
 				inst.jobRt = nil
 			}
+		}
+		m.mu.Unlock()
+		for _, rt := range retired {
+			rt.close()
 		}
 	})
 	return nil
@@ -647,9 +1231,12 @@ func (m *Manager) Close() error {
 func (m *Manager) eventWorker() {
 	for {
 		select {
-		case <-m.done:
+		case <-m.ctx.Done():
 			return
 		case item := <-m.events:
+			if m.ctx.Err() != nil {
+				return
+			}
 			m.dispatchEvent(item)
 		}
 	}
@@ -664,31 +1251,11 @@ func (m *Manager) emit(kind int, payload any) {
 }
 
 func (m *Manager) dispatchEvent(item eventItem) {
-	ctx := context.Background()
+	ctx := m.ctx
 	m.mu.RLock()
-	switch item.kind {
-	case eventUpload:
-		e := item.payload.(TextureUploadedEvent)
-		for _, h := range m.extra.upload {
-			h := h
-			runGuarded(ctx, h.timeout, func(context.Context) error { return h.fn(ctx, e) })
-		}
-	case eventLifecycle:
-		e := item.payload.(UserLifecycleEvent)
-		for _, h := range m.extra.lifecycle {
-			h := h
-			runGuarded(ctx, h.timeout, func(context.Context) error { return h.fn(ctx, e) })
-		}
-	case eventAuth:
-		e := item.payload.(AuthPhaseEvent)
-		for _, h := range m.extra.auth {
-			h := h
-			runGuarded(ctx, h.timeout, func(context.Context) error { return h.fn(ctx, e) })
-		}
-	case eventGeneric:
-		// Generic events are plugin-to-plugin (no host-level Go subscribers yet).
-	}
-
+	// Host hooks are append-only. Capture their slice headers with the VM
+	// targets, then invoke both sets after releasing the registry lock.
+	extra := m.extra
 	type target struct {
 		fn func(context.Context) error
 	}
@@ -727,23 +1294,54 @@ func (m *Manager) dispatchEvent(item eventItem) {
 		}
 	}
 	m.mu.RUnlock()
-
+	switch item.kind {
+	case eventUpload:
+		e := item.payload.(TextureUploadedEvent)
+		for _, h := range extra.upload {
+			m.runGuarded(ctx, h.timeout, func(inner context.Context) error { return h.fn(inner, e) })
+		}
+	case eventLifecycle:
+		e := item.payload.(UserLifecycleEvent)
+		for _, h := range extra.lifecycle {
+			m.runGuarded(ctx, h.timeout, func(inner context.Context) error { return h.fn(inner, e) })
+		}
+	case eventAuth:
+		e := item.payload.(AuthPhaseEvent)
+		for _, h := range extra.auth {
+			m.runGuarded(ctx, h.timeout, func(inner context.Context) error { return h.fn(inner, e) })
+		}
+	}
 	for _, t := range targets {
+		if ctx.Err() != nil {
+			return
+		}
 		_ = t.fn(ctx) // JS hooks self-timeout inside the VM
 	}
 }
 
-// runGuarded bounds a host-level (Go) hook so a misbehaving callback cannot
-// stall the dispatcher.
-func runGuarded(ctx context.Context, d time.Duration, fn func(context.Context) error) {
+// The dispatcher stops waiting at timeout. Shutdown still owns the
+// callback through cancellation and any subsequent resource cleanup.
+func (m *Manager) runGuarded(ctx context.Context, d time.Duration, fn func(context.Context) error) bool {
+	m.mu.Lock()
+	if ctx.Err() != nil || m.ctx.Err() != nil {
+		m.mu.Unlock()
+		return false
+	}
+	ctx, cancel := context.WithTimeout(ctx, d)
+	defer cancel()
+	stop := context.AfterFunc(m.ctx, cancel)
+	defer stop()
 	done := make(chan struct{})
-	go func() {
+	m.workers.Go(func() {
 		defer close(done)
 		_ = fn(ctx)
-	}()
+	})
+	m.mu.Unlock()
 	select {
 	case <-done:
-	case <-time.After(d):
+		return ctx.Err() == nil
+	case <-ctx.Done():
+		return false
 	}
 }
 
@@ -764,7 +1362,12 @@ func (m *Manager) ProfileFilter(ctx context.Context, p *UserProfileFilter) {
 	m.mu.RUnlock()
 
 	for _, h := range extra {
-		runGuarded(ctx, h.timeout, func(context.Context) error { return h.fn(ctx, p) })
+		// A Go hook cannot be forcibly stopped. Only publish completed edits.
+		candidate := *p
+		candidate.TexturesURL = maps.Clone(p.TexturesURL)
+		if m.runGuarded(ctx, h.timeout, func(inner context.Context) error { return h.fn(inner, &candidate) }) {
+			*p = candidate
+		}
 	}
 	for _, fn := range pluginFns {
 		_ = fn(ctx, p)
@@ -788,7 +1391,10 @@ func (m *Manager) TextureURL(ctx context.Context, hash, base, typ string) string
 	m.mu.RUnlock()
 
 	for _, h := range extra {
-		runGuarded(ctx, h.timeout, func(context.Context) error { return h.fn(ctx, &f) })
+		candidate := f
+		if m.runGuarded(ctx, h.timeout, func(inner context.Context) error { return h.fn(inner, &candidate) }) {
+			f = candidate
+		}
 	}
 	for _, fn := range pluginFns {
 		_ = fn(ctx, &f)

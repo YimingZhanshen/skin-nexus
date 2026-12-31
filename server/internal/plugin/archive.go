@@ -91,20 +91,17 @@ func extractZip(zipPath, dest string) error {
 		}
 		out, err := os.OpenFile(target, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
 		if err != nil {
-			rc.Close()
+			return errors.Join(err, rc.Close())
+		}
+		n, copyErr := io.Copy(out, io.LimitReader(rc, maxZipEntryBytes+1))
+		if err := errors.Join(finishFile(out, copyErr), rc.Close()); err != nil {
 			return err
 		}
-		_, copyErr := io.Copy(out, io.LimitReader(rc, maxZipEntryBytes+1))
-		out.Close()
-		rc.Close()
-		if copyErr != nil {
-			return copyErr
-		}
-		if fi, err := os.Stat(target); err != nil || fi.Size() > maxZipEntryBytes {
+		if n > maxZipEntryBytes {
 			return fmt.Errorf("zip entry %q exceeded limits while extracting", name)
 		}
 	}
-	return nil
+	return syncTree(dest)
 }
 
 func validateZipName(name string) error {

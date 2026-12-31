@@ -8,10 +8,15 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"io"
 	"log/slog"
 	"net/http"
 	"regexp"
+	"slices"
 	"time"
+
+	"skin-nexus/server/internal/jobs"
+	"skin-nexus/server/internal/outbound"
 )
 
 // DefaultEndpoint is the protocol's submission host.
@@ -20,12 +25,15 @@ const DefaultEndpoint = "https://api.indexnow.org/indexnow"
 // MaxBatch is the protocol's per-request URL cap.
 const MaxBatch = 10
 
+var defaultClient = &http.Client{Timeout: 10 * time.Second, Transport: outbound.Transport(10*time.Second, nil), CheckRedirect: outbound.NoRedirect}
+
 // KeyShape is the protocol's key format: 8-128 characters of [a-zA-Z0-9-_].
 var KeyShape = regexp.MustCompile(`^[a-zA-Z0-9\-_]{8,128}$`)
 
 // Client is safe for concurrent use. Enabled resolves per call so the
 // settings-panel toggle applies without a restart.
 type Client struct {
+	Tasks    *jobs.Background
 	Enabled  func() bool
 	Key      string
 	Host     string // site hostname, the "host" field per protocol
@@ -34,7 +42,7 @@ type Client struct {
 }
 
 func (c *Client) active() bool {
-	return c.Enabled != nil && c.Enabled() && KeyShape.MatchString(c.Key)
+	return KeyShape.MatchString(c.Key) && c.Enabled != nil && c.Enabled()
 }
 
 // KeyFile reports the validation-file body and whether it should be served:
@@ -78,10 +86,28 @@ func (c *Client) SubmitResults(ctx context.Context, urls []string, batchSize int
 	}
 	httpc := c.HTTP
 	if httpc == nil {
-		httpc = &http.Client{Timeout: 10 * time.Second}
+		httpc = defaultClient
+	} else {
+		clone := *httpc
+		clone.CheckRedirect = outbound.NoRedirect
+		if clone.Timeout <= 0 {
+			clone.Timeout = defaultClient.Timeout
+		}
+		httpc = &clone
 	}
 	results := make([]BatchResult, 0, (len(urls)+batchSize-1)/batchSize)
 	for start := 0; start < len(urls); start += batchSize {
+		if ctx.Err() != nil {
+			// A cancelled caller must not keep walking the remaining chunks:
+			// the fork's bounded runner relies on this early exit. Each
+			// untouched chunk is reported as a failed batch so Submit and the
+			// M7 ledger still account for every URL.
+			remaining := 1 + (len(urls)-start-1)/batchSize
+			for i := 0; i < remaining; i++ {
+				results = append(results, BatchResult{Err: ctx.Err()})
+			}
+			break
+		}
 		end := start + batchSize
 		if end > len(urls) {
 			end = len(urls)
@@ -100,6 +126,8 @@ func (c *Client) SubmitResults(ctx context.Context, urls []string, batchSize int
 			results = append(results, BatchResult{Err: err})
 			continue
 		}
+		// Drain small replies for connection reuse without buffering the peer's body.
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 32<<10))
 		_ = resp.Body.Close()
 		if resp.StatusCode >= 300 {
 			slog.Warn("indexnow: submit", "status", resp.StatusCode)
@@ -139,9 +167,12 @@ func (c *Client) PushAsync(urls []string) {
 	if !c.active() {
 		return
 	}
-	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	urls = slices.Clone(urls)
+	if !c.Tasks.TryGo(func(parent context.Context) {
+		ctx, cancel := context.WithTimeout(parent, 10*time.Second)
 		defer cancel()
 		c.Push(ctx, urls)
-	}()
+	}) {
+		slog.Warn("indexnow: background queue unavailable", "urls", len(urls))
+	}
 }

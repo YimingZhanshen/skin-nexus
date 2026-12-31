@@ -2,12 +2,6 @@ package union
 
 import (
 	"context"
-	"crypto"
-	"crypto/rand"
-	"crypto/rsa"
-	"crypto/sha1"
-	"crypto/sha256"
-	"encoding/base64"
 	"errors"
 	"fmt"
 	mrand "math/rand"
@@ -54,6 +48,12 @@ type UnionSigner struct {
 	hubMode atomic.Bool                // hot toggle: false = ignore hub keys (union_enabled)
 
 	mu          sync.Mutex
+	loops       sync.WaitGroup
+	stopped     bool
+	publishing  chan struct{} // keep installs and persistence ordered without blocking status readers
+	fetchID     atomic.Uint64 // hub version strings are opaque, order by request generation
+	accepted    uint64        // newest accepted fetch or manual publication, guarded by publishing
+	pendingPEM  string        // protected by publishing, only while persistence is outstanding
 	loopRunning bool
 	suspended   bool
 	day         time.Time // UTC day bucket of the change counter
@@ -64,9 +64,7 @@ type UnionSigner struct {
 
 // signingKey is one immutable key state; swaps are atomic.
 type signingKey struct {
-	key     *rsa.PrivateKey
-	pubPEM  string
-	fp      string
+	signer  *ygg.LocalSigner
 	version string
 }
 
@@ -97,11 +95,12 @@ var _ ygg.Signer = (*UnionSigner)(nil)
 // then reports ErrNotConfigured while SetKey keeps working.
 func NewUnionSigner(cfg Config, out *Outbound, fallback ygg.Signer, audit AuditFunc) *UnionSigner {
 	s := &UnionSigner{
-		out:      out,
-		fallback: fallback,
-		audit:    audit,
-		now:      time.Now,
-		enabled:  cfg.Enabled,
+		publishing: make(chan struct{}, 1),
+		out:        out,
+		fallback:   fallback,
+		audit:      audit,
+		now:        time.Now,
+		enabled:    cfg.Enabled,
 	}
 	s.hubMode.Store(true) // hub keys allowed until told otherwise
 	return s
@@ -159,7 +158,7 @@ func (s *UnionSigner) SignValue(value string) (string, error) {
 		return "", ErrDisabled
 	}
 	if k := s.hubKey(); k != nil { // one-way switch: new signatures use the new key
-		return signSHA1(k.key, value)
+		return k.signer.SignValue(value)
 	}
 	if s.fallback != nil {
 		return s.fallback.SignValue(value)
@@ -173,7 +172,7 @@ func (s *UnionSigner) PublicKeyPEM() string {
 		return ""
 	}
 	if k := s.hubKey(); k != nil {
-		return k.pubPEM
+		return k.signer.PublicKeyPEM()
 	}
 	if s.fallback != nil {
 		return s.fallback.PublicKeyPEM()
@@ -188,7 +187,7 @@ func (s *UnionSigner) KeyFingerprint() string {
 		return ""
 	}
 	if k := s.hubKey(); k != nil {
-		return k.fp
+		return k.signer.KeyFingerprint()
 	}
 	if s.fallback != nil {
 		return s.fallback.KeyFingerprint()
@@ -204,11 +203,16 @@ func (s *UnionSigner) KeyFingerprint() string {
 // (restart continuity); a persistence failure is audited and returned while
 // the key stays active.
 func (s *UnionSigner) SetKey(pemStr, version string) error {
+	if !s.Enabled() {
+		return ErrDisabled
+	}
+	s.publishing <- struct{}{}
+	defer func() { <-s.publishing }()
 	sk, err := s.installKey(pemStr, version)
 	if err != nil {
 		return err
 	}
-	s.audit.call("union.signer.key.set", map[string]any{"version": version, "fingerprint": sk.fp})
+	s.audit.call("union.signer.key.set", map[string]any{"version": version, "fingerprint": sk.signer.KeyFingerprint()})
 	return s.persistKey(pemStr, version)
 }
 
@@ -219,11 +223,17 @@ func (s *UnionSigner) SetKey(pemStr, version string) error {
 // never consumes rotation budget; the distinct audit event keeps restarts
 // distinguishable from live key changes.
 func (s *UnionSigner) RestoreKey(pemStr, version string) error {
+	if !s.Enabled() {
+		return ErrDisabled
+	}
+	s.publishing <- struct{}{}
+	defer func() { <-s.publishing }()
 	sk, err := s.installKey(pemStr, version)
 	if err != nil {
 		return err
 	}
-	s.audit.call("union.signer.key.restored", map[string]any{"version": version, "fingerprint": sk.fp})
+	s.pendingPEM = ""
+	s.audit.call("union.signer.key.restored", map[string]any{"version": version, "fingerprint": sk.signer.KeyFingerprint()})
 	return nil
 }
 
@@ -236,11 +246,12 @@ func (s *UnionSigner) installKey(pemStr, version string) (*signingKey, error) {
 	if err != nil {
 		return nil, fmt.Errorf("union: signing key: %w", err)
 	}
-	pub, der, err := publicPEM(&key.PublicKey)
+	signer, err := ygg.NewSignerFromKey(key)
 	if err != nil {
 		return nil, err
 	}
-	sk := &signingKey{key: key, pubPEM: pub, fp: fingerprint(der), version: version}
+	sk := &signingKey{signer: signer, version: version}
+	s.accepted = s.fetchID.Add(1)
 	s.cur.Store(sk)
 	return sk, nil
 }
@@ -249,10 +260,12 @@ func (s *UnionSigner) installKey(pemStr, version string) (*signingKey, error) {
 // failure is audited here so it is never silent even when the caller drops
 // the returned error.
 func (s *UnionSigner) persistKey(pemStr, version string) error {
+	s.pendingPEM = ""
 	if s.OnKeyPersist == nil {
 		return nil
 	}
 	if err := s.OnKeyPersist(pemStr, version); err != nil {
+		s.pendingPEM = pemStr
 		s.audit.call("union.signer.key.persist_failed", map[string]any{"version": version, "error": err.Error()})
 		return fmt.Errorf("union: persist signing key: %w", err)
 	}
@@ -282,12 +295,15 @@ func (s *UnionSigner) StartRotation(ctx context.Context, intervalBase time.Durat
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.stopped || ctx.Err() != nil {
+		return context.Canceled
+	}
 	if s.loopRunning {
 		return errors.New("union: rotation loop already running")
 	}
 	s.rotCtx, s.rotBase = ctx, intervalBase
 	s.loopRunning = true
-	go s.rotationLoop(ctx, intervalBase)
+	s.loops.Go(func() { s.rotationLoop(ctx, intervalBase) })
 	return nil
 }
 
@@ -298,27 +314,50 @@ func (s *UnionSigner) ResumeRotation() error {
 		return ErrDisabled
 	}
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	if !s.suspended {
+		s.mu.Unlock()
 		return nil
 	}
 	s.suspended = false
 	s.changes = 0
+	s.resumeLoopLocked()
+	s.mu.Unlock()
 	s.audit.call("union.signer.rotation.resumed", nil)
-	if s.rotCtx != nil && s.rotCtx.Err() == nil && s.rotBase > 0 && !s.loopRunning {
-		s.loopRunning = true
-		go s.rotationLoop(s.rotCtx, s.rotBase)
-	}
 	return nil
+}
+
+// WaitRotation is called after cancelling the process context.
+func (s *UnionSigner) WaitRotation() {
+	s.mu.Lock()
+	s.stopped = true
+	s.mu.Unlock()
+	s.loops.Wait()
+}
+
+func (s *UnionSigner) resumeLoopLocked() {
+	ctx, base := s.rotCtx, s.rotBase
+	if s.loopRunning || s.stopped || s.suspended || !s.Enabled() || !s.hubMode.Load() || ctx == nil || ctx.Err() != nil || base <= 0 {
+		return
+	}
+	s.loopRunning = true
+	s.loops.Go(func() { s.rotationLoop(ctx, base) })
+}
+
+func (s *UnionSigner) finishRotation(reason error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.loopRunning = false
+	// A hot enable or a resume may have seen the outgoing loop as running.
+	// Recheck intent under the same lock that admits its successor.
+	if errors.Is(reason, ErrDisabled) || errors.Is(reason, ErrRotationSuspended) {
+		s.resumeLoopLocked()
+	}
 }
 
 // rotationLoop polls with jitter until the context ends or rotation suspends.
 func (s *UnionSigner) rotationLoop(ctx context.Context, base time.Duration) {
-	defer func() {
-		s.mu.Lock()
-		s.loopRunning = false
-		s.mu.Unlock()
-	}()
+	var reason error
+	defer func() { s.finishRotation(reason) }()
 	for {
 		wait := base
 		if rotationJitterMax > 0 {
@@ -330,9 +369,9 @@ func (s *UnionSigner) rotationLoop(ctx context.Context, base time.Duration) {
 		case <-time.After(wait):
 		}
 		if _, err := s.rotateOnce(ctx); err != nil {
-			switch {
-			case errors.Is(err, ErrRotationSuspended), errors.Is(err, ErrDisabled), errors.Is(err, ErrNotConfigured):
-				return // halt: needs human action or reconfiguration
+			if errors.Is(err, ErrRotationSuspended) || errors.Is(err, ErrDisabled) || errors.Is(err, ErrNotConfigured) {
+				reason = err
+				return
 			}
 			s.audit.call("union.signer.rotation.error", map[string]any{"error": err.Error()})
 		}
@@ -360,31 +399,85 @@ func (s *UnionSigner) rotateOnce(ctx context.Context) (bool, error) {
 	if s.out == nil {
 		return false, ErrNotConfigured
 	}
-	doc, err := s.out.Privatekey(ctx)
+	update, err := s.fetchKey(ctx, s.out)
 	if err != nil {
 		return false, err
+	}
+	return s.publishFetched(ctx, update, true)
+}
+
+type fetchedKey struct {
+	*PrivateKeyDoc
+	generation uint64
+}
+
+// Inbound refreshes and polls share the same generation counter. Network
+// I/O stays outside the publication lock so a slow response cannot stall a
+// newer update or a manual key change.
+func (s *UnionSigner) fetchKey(ctx context.Context, out *Outbound) (fetchedKey, error) {
+	id := s.fetchID.Add(1)
+	doc, err := out.Privatekey(ctx)
+	return fetchedKey{doc, id}, err
+}
+
+func (s *UnionSigner) publishFetched(ctx context.Context, doc fetchedKey, automatic bool) (bool, error) {
+	if !s.Enabled() {
+		return false, ErrDisabled
 	}
 	key, err := parsePrivateKeyPEM(doc.PrivateKey)
 	if err != nil {
 		return false, fmt.Errorf("union: hub private key rejected: %w", err)
 	}
-	pub, der, err := publicPEM(&key.PublicKey)
+	signer, err := ygg.NewSignerFromKey(key)
 	if err != nil {
 		return false, err
 	}
-	fp := fingerprint(der)
-
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if cur := s.cur.Load(); cur != nil && cur.fp == fp {
+	fp := signer.KeyFingerprint()
+	select {
+	case s.publishing <- struct{}{}:
+		defer func() { <-s.publishing }()
+	case <-ctx.Done():
+		return false, ctx.Err()
+	}
+	if !s.hubMode.Load() {
+		return false, ErrDisabled
+	}
+	if doc.generation <= s.accepted {
+		return false, nil
+	}
+	if !automatic {
+		// Hub notifications, like SetKey, do not consume the polling budget.
+		s.accepted = doc.generation
+		s.cur.Store(&signingKey{signer: signer, version: doc.PrivateKeyVersion})
+		s.audit.call("union.signer.key.set", map[string]any{"version": doc.PrivateKeyVersion, "fingerprint": fp})
+		if err := s.persistKey(doc.PrivateKey, doc.PrivateKeyVersion); err != nil {
+			return true, err
+		}
+		s.audit.call("union.updateprivatekey.updated", map[string]any{"version": doc.PrivateKeyVersion, "fingerprint": fp})
+		return true, nil
+	}
+	if cur := s.cur.Load(); cur != nil && cur.signer.KeyFingerprint() == fp {
+		s.accepted = doc.generation
+		// The active generation, including its original version, is still
+		// authoritative. A retry is not a rotation and costs no change budget.
+		if s.pendingPEM != "" {
+			return false, s.persistKey(s.pendingPEM, cur.version)
+		}
 		return false, nil // switch only on fingerprint difference
 	}
 	now := s.now()
+	s.mu.Lock()
+	if s.suspended {
+		s.mu.Unlock()
+		return false, ErrRotationSuspended
+	}
 	if s.changesTodayLocked(now) >= maxKeyChangesPerDay {
 		s.suspended = true
+		changes := s.changes
+		s.mu.Unlock()
 		s.audit.call("union.signer.rotation.suspended", map[string]any{
 			"reason":   "daily_change_budget_exceeded",
-			"changes":  s.changes,
+			"changes":  changes,
 			"limit":    maxKeyChangesPerDay,
 			"previous": s.KeyFingerprint(),
 			"incoming": fp,
@@ -392,11 +485,14 @@ func (s *UnionSigner) rotateOnce(ctx context.Context) (bool, error) {
 		return false, ErrRotationSuspended
 	}
 	s.changes++
-	s.cur.Store(&signingKey{key: key, pubPEM: pub, fp: fp, version: doc.PrivateKeyVersion})
+	changes := s.changes
+	s.mu.Unlock()
+	s.accepted = doc.generation
+	s.cur.Store(&signingKey{signer: signer, version: doc.PrivateKeyVersion})
 	s.audit.call("union.signer.rotation.switched", map[string]any{
 		"version":     doc.PrivateKeyVersion,
 		"fingerprint": fp,
-		"changes":     s.changes,
+		"changes":     changes,
 	})
 	// Restart continuity: a rotation-landed key must survive a restart just
 	// like a SetKey-landed one. A persist failure keeps the switch (the old
@@ -423,22 +519,4 @@ func (s *UnionSigner) changesTodayLocked(now time.Time) int {
 		s.changes = 0
 	}
 	return s.changes
-}
-
-// signSHA1 is RSA-SHA1 (PKCS#1 v1.5) over the value, Base64 out — identical
-// to ygg.LocalSigner.SignValue.
-func signSHA1(key *rsa.PrivateKey, value string) (string, error) {
-	digest := sha1.Sum([]byte(value))
-	sig, err := rsa.SignPKCS1v15(rand.Reader, key, crypto.SHA1, digest[:])
-	if err != nil {
-		return "", err
-	}
-	return base64.StdEncoding.EncodeToString(sig), nil
-}
-
-// fingerprint is the SHA-256 prefix of the DER public key — byte-compatible
-// with ygg.fingerprint (kept local: unexported there).
-func fingerprint(der []byte) string {
-	h := sha256.Sum256(der)
-	return fmt.Sprintf("SHA256:%x", h[:8])
 }

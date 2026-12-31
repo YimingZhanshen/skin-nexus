@@ -94,10 +94,73 @@ func (s *Store) Save(r *Result) error {
 	if err != nil {
 		return err
 	}
-	if _, err := os.Stat(p); err == nil {
-		return nil // already present; rows sharing it are counted at delete time
+	if st, err := os.Lstat(p); err == nil {
+		if !st.Mode().IsRegular() {
+			return ErrBadPNG
+		}
+		return nil
+	} else if !os.IsNotExist(err) {
+		return err
 	}
-	return os.WriteFile(p, r.Bytes, 0o644)
+	return s.Import(r.Hash, bytes.NewReader(r.Bytes))
+}
+
+// Import verifies the original byte stream without retaining a legacy file in RAM.
+func (s *Store) Import(hash string, src io.Reader) error {
+	file, err := s.Stage(hash, src)
+	if err != nil {
+		return err
+	}
+	defer file.Discard()
+	return file.Publish()
+}
+
+// StagedFile is a verified temporary file on the destination filesystem.
+type StagedFile struct{ temp, final string }
+
+// Stage performs the potentially slow copy before acquiring a hash lock.
+// Always defer Discard, including when publication is rejected by moderation.
+func (s *Store) Stage(hash string, src io.Reader) (*StagedFile, error) {
+	p, err := s.Path(hash)
+	if err != nil {
+		return nil, err
+	}
+	f, err := os.CreateTemp(s.dir, ".texture-*")
+	if err != nil {
+		return nil, err
+	}
+	h := sha256.New()
+	_, err = io.Copy(io.MultiWriter(f, h), src)
+	if err == nil && hex.EncodeToString(h.Sum(nil)) != hash {
+		err = fmt.Errorf("texture: content mismatch for %s", hash)
+	}
+	if err == nil {
+		err = f.Chmod(0644)
+	}
+	if closeErr := f.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		os.Remove(f.Name())
+		return nil, err
+	}
+	return &StagedFile{f.Name(), p}, nil
+}
+
+func (f *StagedFile) Discard() { _ = os.Remove(f.temp) }
+
+// Publish exposes only a complete file under its content address.
+func (f *StagedFile) Publish() error {
+	p := f.final
+	if st, err := os.Lstat(p); err == nil {
+		if !st.Mode().IsRegular() {
+			return ErrBadPNG
+		}
+		return nil
+	} else if !os.IsNotExist(err) {
+		return err
+	}
+	return os.Rename(f.temp, p)
 }
 
 // Open returns a reader for a stored texture (legacy files included, byte-exact).
@@ -106,7 +169,16 @@ func (s *Store) Open(hash string) (*os.File, error) {
 	if err != nil {
 		return nil, err
 	}
-	return os.Open(p)
+	f, err := os.OpenInRoot(s.dir, filepath.Base(p))
+	if err != nil {
+		return nil, err
+	}
+	st, err := f.Stat()
+	if err != nil || !st.Mode().IsRegular() {
+		f.Close()
+		return nil, ErrBadPNG
+	}
+	return f, nil
 }
 
 // ---- pipeline ----
@@ -118,6 +190,11 @@ func Process(r io.Reader, typ Type) (*Result, error) {
 	if err != nil {
 		return nil, err
 	}
+	return ProcessBytes(raw, typ)
+}
+
+// ProcessBytes borrows the caller's bounded upload for the duration of decoding.
+func ProcessBytes(raw []byte, typ Type) (*Result, error) {
 	if len(raw) > MaxUploadBytes {
 		return nil, ErrTooLarge
 	}
@@ -147,7 +224,7 @@ func Process(r io.Reader, typ Type) (*Result, error) {
 		}
 	}
 	var buf bytes.Buffer
-	if err := png.Encode(&buf, out); err != nil {
+	if err := EncodePNG(&buf, out); err != nil {
 		return nil, err
 	}
 	sum := sha256.Sum256(buf.Bytes())

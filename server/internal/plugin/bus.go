@@ -17,35 +17,63 @@ func clampTimeout(requestedMS int, def time.Duration) time.Duration {
 	return def
 }
 
+// Only the entrypoint mutates JS registrations. Manager publishes the
+// completed runtime under its mutex. Go registrations use goBus below.
+var errRegistrationClosed = fmt.Errorf("plugin registration requires the plugin entrypoint")
+
+func (rt *runtime) requireRegistration() {
+	if rt.sealed {
+		rt.throw(errRegistrationClosed)
+	}
+}
+
 // The runtime satisfies HookBus so JS-registered callbacks land in the same
 // typed storage the dispatcher reads. Timeouts are already baked into the
 // wrapped closures, so opts only records intent here.
 func (rt *runtime) OnUserProfileFilter(fn func(context.Context, *UserProfileFilter) error, _ HostOptions) error {
+	if rt.sealed {
+		return errRegistrationClosed
+	}
 	rt.hooks.profile = append(rt.hooks.profile, timed[profileHookFn]{fn: fn})
 	return nil
 }
 
 func (rt *runtime) OnTextureURLFilter(fn func(context.Context, *TextureURLFilter) error, _ HostOptions) error {
+	if rt.sealed {
+		return errRegistrationClosed
+	}
 	rt.hooks.texture = append(rt.hooks.texture, timed[textureHookFn]{fn: fn})
 	return nil
 }
 
 func (rt *runtime) OnTextureUploaded(fn func(context.Context, TextureUploadedEvent) error, _ HostOptions) error {
+	if rt.sealed {
+		return errRegistrationClosed
+	}
 	rt.hooks.upload = append(rt.hooks.upload, timed[uploadHookFn]{fn: fn})
 	return nil
 }
 
 func (rt *runtime) OnUserLifecycle(fn func(context.Context, UserLifecycleEvent) error, _ HostOptions) error {
+	if rt.sealed {
+		return errRegistrationClosed
+	}
 	rt.hooks.lifecycle = append(rt.hooks.lifecycle, timed[lifecycleHookFn]{fn: fn})
 	return nil
 }
 
 func (rt *runtime) OnAuthPhase(fn func(context.Context, AuthPhaseEvent) error, _ HostOptions) error {
+	if rt.sealed {
+		return errRegistrationClosed
+	}
 	rt.hooks.auth = append(rt.hooks.auth, timed[authHookFn]{fn: fn})
 	return nil
 }
 
 func (rt *runtime) OnAvatarFilter(fn func(context.Context, *AvatarFilter) error, _ HostOptions) error {
+	if rt.sealed {
+		return errRegistrationClosed
+	}
 	rt.hooks.avatar = append(rt.hooks.avatar, timed[avatarHookFn]{fn: fn})
 	return nil
 }

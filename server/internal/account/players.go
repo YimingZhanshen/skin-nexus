@@ -6,22 +6,12 @@ import (
 	"os"
 	"strings"
 
+	"skin-nexus/server/internal/i18n"
 	"skin-nexus/server/internal/plugin"
 	"skin-nexus/server/internal/siteurl"
 	"skin-nexus/server/internal/store"
 	"skin-nexus/server/internal/ygg"
 )
-
-func (s *Service) playerLimit(ctx context.Context, uid int64) int {
-	limit := s.MaxChars
-	if limit <= 0 {
-		limit = 3
-	}
-	if n, err := s.Store.UserPlayerLimit(ctx, uid); err == nil && n > 0 {
-		limit = n
-	}
-	return limit
-}
 
 func (s *Service) ownershipError() *Error {
 	return errf(CodeNotFound, "player not found", nil)
@@ -74,10 +64,7 @@ func (s *Service) ListPlayers(ctx context.Context, uid int64) ([]Player, *Error)
 }
 
 func (s *Service) playerRow(ctx context.Context, p ygg.Player) Player {
-	// The tids ride in on the same join that produces the hashes (see
-	// store.playerSelect); querying players a second time per row turned a list of
-	// N players into N+1 round trips, and GetPlayer re-enters ListPlayers, so even
-	// a single-player view paid for it.
+	// The same join supplies texture ids and hashes for list and detail.
 	return Player{
 		ID: p.ID, UID: p.UID, Name: p.Name, UUID: p.UUID,
 		SkinTID: p.SkinTID, CapeTID: p.CapeTID,
@@ -86,16 +73,17 @@ func (s *Service) playerRow(ctx context.Context, p ygg.Player) Player {
 }
 
 func (s *Service) GetPlayer(ctx context.Context, uid, pid int64) (Player, *Error) {
-	list, e := s.ListPlayers(ctx, uid)
-	if e != nil {
+	if e := s.ensure(); e != nil {
 		return Player{}, e
 	}
-	for _, p := range list {
-		if p.ID == pid {
-			return p, nil
-		}
+	p, err := s.Store.PlayerByID(ctx, pid)
+	if errors.Is(err, store.ErrNotFound) || (err == nil && p.UID != uid) {
+		return Player{}, s.ownershipError()
 	}
-	return Player{}, s.ownershipError()
+	if err != nil {
+		return Player{}, errf(CodeInternal, "could not read the player", err)
+	}
+	return s.playerRow(ctx, p), nil
 }
 
 func (s *Service) PlayerView(ctx context.Context, uid, pid int64) (PlayerView, *Error) {
@@ -135,32 +123,30 @@ func (s *Service) CreatePlayer(ctx context.Context, uid int64, name string, meta
 	if err := s.Store.ValidatePlayerName(ctx, name); err != nil {
 		return PlayerView{}, false, errDomain(CodeInvalidName, err)
 	}
-	existing, err := s.Store.PlayersByUID(ctx, uid)
-	if err != nil {
-		return PlayerView{}, false, errf(CodeInternal, "could not read the player", err)
+	write, published := store.OrderProfileCommit(ctx)
+	defer published()
+	pid, uuid, err := s.Store.CreatePlayerWithLimit(write, uid, name, s.MaxChars)
+	if errors.Is(err, store.ErrPlayerLimit) {
+		return PlayerView{}, false, errf(CodeLimit, "player limit reached", err)
 	}
-	if len(existing) >= s.playerLimit(ctx, uid) {
-		return PlayerView{}, false, errf(CodeLimit, "player limit reached", nil)
-	}
-	pid, uuid, err := s.Store.CreatePlayer(ctx, uid, name)
 	if err != nil {
 		if p, qerr := s.Store.PlayerByName(ctx, name); qerr == nil && p.UID == uid {
-			v, e := s.PlayerView(ctx, uid, p.ID)
-			return v, false, e
+			return s.view(s.playerRow(ctx, p)), false, nil
 		}
 		if errors.Is(err, store.ErrDuplicate) {
 			return PlayerView{}, false, errf(CodeNameTaken, "player name already taken", err)
 		}
 		return PlayerView{}, false, errf(CodeInternal, "could not create the player", err)
 	}
+	if s.UnionCreate != nil {
+		s.UnionCreate(ctx, uuid, name)
+	}
+	published()
 	s.audit(ctx, uid, meta, "", "plugin_player_create", map[string]any{"pid": pid, "name": name})
 	if s.EmitEvent != nil {
 		s.EmitEvent(ctx, "player.added", plugin.EventPayload{
 			UserID: uid, PlayerID: pid, PlayerName: name, UUID: uuid, IP: meta.IP,
 		})
-	}
-	if s.UnionCreate != nil {
-		s.UnionCreate(ctx, uuid, name)
 	}
 	v, e := s.PlayerView(ctx, uid, pid)
 	return v, true, e
@@ -179,8 +165,7 @@ func (s *Service) RenamePlayer(ctx context.Context, uid, pid int64, name string,
 		return PlayerView{}, false, e
 	}
 	if p.Name == name {
-		v, e := s.PlayerView(ctx, uid, pid)
-		return v, false, e
+		return s.view(p), false, nil
 	}
 	if ge := s.guard(ctx, "player.rename.check", plugin.EventPayload{
 		UserID: uid, PlayerID: pid, PlayerName: name, IP: meta.IP,
@@ -188,7 +173,13 @@ func (s *Service) RenamePlayer(ctx context.Context, uid, pid int64, name string,
 	}); ge != nil {
 		return PlayerView{}, false, ge
 	}
-	if err := s.Store.AdminRenamePlayer(ctx, pid, name); err != nil {
+	write, published := store.OrderProfileCommit(ctx)
+	defer published()
+	rename, err := s.Store.RenameOwnedPlayerReturningProfile(write, pid, uid, p.Name, name)
+	if err != nil {
+		if errors.Is(err, store.ErrPlayerNameChanged) {
+			return PlayerView{}, false, errf(i18n.MsgConflict, "player name changed, retry the rename", err)
+		}
 		if errors.Is(err, store.ErrDuplicate) {
 			return PlayerView{}, false, errf(CodeNameTaken, "player name already taken", err)
 		}
@@ -197,38 +188,39 @@ func (s *Service) RenamePlayer(ctx context.Context, uid, pid int64, name string,
 		}
 		return PlayerView{}, false, errf(CodeInternal, "could not rename the player", err)
 	}
+	if s.UnionRename != nil && rename.Player.UUID != "" {
+		s.UnionRename(ctx, rename.Player.UUID, rename.Player.Name)
+	}
+	published()
 	s.audit(ctx, uid, meta, "player_rename_self", "plugin_player_rename", map[string]any{
-		"pid": pid, "name": name, "oldName": p.Name,
+		"pid": pid, "name": name, "oldName": rename.PreviousName,
 	})
 	if s.EmitEvent != nil {
 		s.EmitEvent(ctx, "player.renamed", plugin.EventPayload{
 			UserID: uid, PlayerID: pid, PlayerName: name, IP: meta.IP,
-			Data: map[string]any{"oldName": p.Name},
+			Data: map[string]any{"oldName": rename.PreviousName},
 		})
 	}
-	// The hub keyed this profile by its uuid, and that uuid did not move
-	// (iron rule 2), so the rename travels as an update on the same record.
-	if s.UnionRename != nil {
-		s.UnionRename(ctx, p.UUID, name)
-	}
-	v, e := s.PlayerView(ctx, uid, pid)
-	return v, true, e
+	return s.view(s.playerRow(ctx, rename.Player)), true, nil
 }
 
 func (s *Service) DeletePlayer(ctx context.Context, uid, pid int64, meta CallMeta) *Error {
 	if e := s.ensure(); e != nil {
 		return e
 	}
-	if _, e := s.GetPlayer(ctx, uid, pid); e != nil {
-		return e
-	}
-	uuid, name, err := s.Store.AdminDeletePlayer(ctx, pid)
+	write, published := store.OrderProfileCommit(ctx)
+	defer published()
+	uuid, name, err := s.Store.DeleteOwnedPlayer(write, pid, uid)
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			return s.ownershipError()
 		}
 		return errf(CodeInternal, "delete failed", err)
 	}
+	if s.UnionRetire != nil {
+		s.UnionRetire(ctx, uuid, name)
+	}
+	published()
 	s.audit(ctx, uid, meta, "player_delete_self", "plugin_player_delete", map[string]any{
 		"pid": pid, "name": name, "uuid": uuid,
 	})
@@ -236,14 +228,6 @@ func (s *Service) DeletePlayer(ctx context.Context, uid, pid int64, meta CallMet
 		s.EmitEvent(ctx, "player.deleted", plugin.EventPayload{
 			UserID: uid, PlayerID: pid, PlayerName: name, UUID: uuid, IP: meta.IP,
 		})
-	}
-	// Retirement travels too, and from here rather than only from the admin
-	// panel: the reference announces on PlayerWillBeDeleted, which fires for a
-	// player its owner deletes. Nothing reaps the hub's copy later — no
-	// scheduled reconciliation exists on either side — so skipping this leg
-	// leaves a name published under our backend code forever.
-	if s.UnionRetire != nil {
-		s.UnionRetire(ctx, uuid, name)
 	}
 	return nil
 }
@@ -255,37 +239,16 @@ func (s *Service) SetTexture(ctx context.Context, uid, pid int64, kind string, t
 	if kind != "skin" && kind != "cape" {
 		return PlayerView{}, errf(CodeTypeMismatch, "texture type must be skin or cape", nil)
 	}
-	if _, e := s.GetPlayer(ctx, uid, pid); e != nil {
-		return PlayerView{}, e
-	}
-	if tid != 0 {
-		// The closet IS the wearable set — one concept, as in blessing. Own
-		// uploads no longer wear on bare ownership: they get collected at upload
-		// (textures.autoCloset) and history was backfilled by migration 0022, so
-		// the only way an own upload is missing here is that its owner removed
-		// it, which is exactly the state that should refuse the wear.
-		inCloset, cerr := s.Store.InCloset(ctx, uid, tid)
-		if cerr != nil {
-			return PlayerView{}, errf(CodeInternal, "could not check the closet", cerr)
-		}
-		if !inCloset {
+	if err := s.Store.SetPlayerSlotFromCloset(ctx, pid, uid, kind, tid); err != nil {
+		if errors.Is(err, store.ErrForbidden) || errors.Is(err, store.ErrSlotTextureMissing) {
 			return PlayerView{}, errf(CodeNotOwned, "this texture is not in your closet", nil)
 		}
-		typ, err := s.Store.TextureType(ctx, tid)
-		if err != nil || typ != kind {
-			return PlayerView{}, errf(CodeTypeMismatch, "texture type does not match this operation", err)
+		if errors.Is(err, store.ErrSlotTypeMismatch) {
+			return PlayerView{}, errf(CodeTypeMismatch, "texture type does not match this operation", nil)
 		}
-	}
-	skinTID, capeTID, err := s.Store.PlayerTextureIDs(ctx, pid)
-	if err != nil {
-		return PlayerView{}, errf(CodeInternal, "could not read the player", err)
-	}
-	if kind == "skin" {
-		skinTID = tid
-	} else {
-		capeTID = tid
-	}
-	if err := s.Store.SetPlayerTextures(ctx, pid, skinTID, capeTID); err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return PlayerView{}, s.ownershipError()
+		}
 		return PlayerView{}, errf(CodeInternal, "could not update the appearance", err)
 	}
 	s.audit(ctx, uid, meta, "", "plugin_player_texture", map[string]any{
@@ -299,20 +262,17 @@ func (s *Service) Account(ctx context.Context, uid int64) (AccountView, *Error) 
 	if e := s.ensure(); e != nil {
 		return AccountView{}, e
 	}
-	u, err := s.Store.UserByID(ctx, uid)
+	u, err := s.Store.AccountSummary(ctx, uid)
 	if err != nil {
 		return AccountView{}, errf(CodeInternal, "could not read the account", err)
 	}
-	perm, _ := s.Store.UserPermission(ctx, uid)
-	players, _ := s.Store.PlayersByUID(ctx, uid)
-	avatarHash, _ := s.Store.UserAvatarHash(ctx, uid)
-	avatar := s.avatarURL(avatarHash)
+	avatar := s.avatarURL(u.AvatarHash)
 	if avatar == "" {
 		avatar = siteurl.AvatarUser(uid)
 	}
 	return AccountView{
-		ID: u.ID, Nickname: u.Nickname, Permission: perm,
-		PlayerLimit: s.playerLimit(ctx, uid), PlayerCount: len(players),
+		ID: u.ID, Nickname: u.Nickname, Permission: u.Permission,
+		PlayerLimit: store.EffectivePlayerLimit(u.PlayerLimit, s.MaxChars), PlayerCount: u.PlayerCount,
 		AvatarURL: avatar, StorageBytes: s.storageBytes(ctx, uid),
 	}, nil
 }
@@ -327,20 +287,28 @@ func (s *Service) Limits(ctx context.Context) SiteLimits {
 }
 
 func (s *Service) storageBytes(ctx context.Context, uid int64) int64 {
-	rows, err := s.Store.ListTextures(ctx, uid)
-	if err != nil {
+	if s.Textures == nil {
 		return 0
 	}
-	var total int64
-	for _, tx := range rows {
-		if s.Textures == nil {
-			break
+	var total, after int64
+	for {
+		hashes, next, err := s.Store.TextureUsagePage(ctx, uid, after)
+		if err != nil {
+			return 0
 		}
-		if p, err := s.Textures.Path(tx.Hash); err == nil {
-			if fi, err := os.Stat(p); err == nil {
-				total += fi.Size()
+		after = next
+		for _, hash := range hashes {
+			if ctx.Err() != nil {
+				return 0
+			}
+			if p, err := s.Textures.Path(hash); err == nil {
+				if fi, err := os.Stat(p); err == nil {
+					total += fi.Size()
+				}
 			}
 		}
+		if next == 0 {
+			return total
+		}
 	}
-	return total
 }

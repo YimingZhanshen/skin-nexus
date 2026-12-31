@@ -113,11 +113,7 @@ func (b *Backend) resolve(ctx context.Context, name string) (*ygg.Player, string
 	if err != nil {
 		return nil, "", "", "", false
 	}
-	skinHash, model, capeHash, err := b.Store.PlayerTextureHashes(ctx, p.ID)
-	if err != nil {
-		return nil, "", "", "", false
-	}
-	return &p, skinHash, model, capeHash, true
+	return &p, p.SkinHash, p.SkinModel, p.CapeHash, true
 }
 
 func writeJSON(w http.ResponseWriter, status int, v interface{}) {
@@ -143,12 +139,7 @@ func (b *Backend) handleByUUID(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNotFound)
 		return
 	}
-	skinHash, model, capeHash, err := b.Store.PlayerTextureHashes(r.Context(), p.ID)
-	if err != nil {
-		w.WriteHeader(http.StatusNotFound)
-		return
-	}
-	writeJSON(w, http.StatusOK, b.profileJSON(r.Context(), &p, skinHash, model, capeHash))
+	writeJSON(w, http.StatusOK, b.profileJSON(r.Context(), &p, p.SkinHash, p.SkinModel, p.CapeHash))
 }
 
 func (b *Backend) profileJSON(ctx context.Context, p *ygg.Player, skinHash, model, capeHash string) map[string]interface{} {
@@ -275,6 +266,7 @@ func (b *Backend) handleLegacyPNG(kind string) http.HandlerFunc {
 		defer f.Close()
 		w.Header().Set("Content-Type", "image/png")
 		w.Header().Set("Cache-Control", "public, max-age=3600")
+		w.Header().Set("ETag", `"`+hash+`"`)
 		http.ServeContent(w, r, "", time.Time{}, f)
 	}
 }

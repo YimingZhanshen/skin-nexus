@@ -6,8 +6,10 @@
 package mailer
 
 import (
+	"context"
 	"crypto/tls"
 	"fmt"
+	"io"
 	"net"
 	"net/smtp"
 	"strings"
@@ -110,6 +112,13 @@ func (c *Config) Send(to, subject, body string) error {
 // (Budget > 0 means a browser is) and only while time remains. A failure after
 // the server accepted DATA is never retried — that would deliver twice.
 func (c *Config) SendPart(m Message) error {
+	return c.SendPartContext(context.Background(), m)
+}
+
+func (c *Config) SendPartContext(ctx context.Context, m Message) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if !c.Enabled() {
 		return fmt.Errorf("mailer: disabled (smtp_host empty)")
 	}
@@ -127,9 +136,14 @@ func (c *Config) SendPart(m Message) error {
 	addr := net.JoinHostPort(c.Host, fmt.Sprint(port))
 	tlsCfg := &tls.Config{ServerName: c.Host}
 	dialWindow, sessionWindow := c.sessionBudget()
-	deadline := time.Now().Add(sessionWindow)
+	ctx, cancel := context.WithTimeout(ctx, sessionWindow)
+	defer cancel()
+	deadline, _ := ctx.Deadline()
 
-	err, committed := c.attempt(m, header, envFrom, addr, port, tlsCfg, dialWindow, deadline)
+	err, committed := c.attempt(ctx, m, header, envFrom, addr, port, tlsCfg, dialWindow, deadline)
+	if err != nil && !committed && ctx.Err() != nil {
+		return ctx.Err()
+	}
 	if err == nil || committed || c.Budget > 0 || !retryable(err) {
 		return err
 	}
@@ -137,35 +151,55 @@ func (c *Config) SendPart(m Message) error {
 	if time.Now().Add(backoff + 200*time.Millisecond).After(deadline) {
 		return err
 	}
-	time.Sleep(backoff)
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-time.After(backoff):
+	}
 	dial2 := dialWindow
 	if remaining := time.Until(deadline); remaining < dial2 {
 		dial2 = remaining
 	}
-	err2, _ := c.attempt(m, header, envFrom, addr, port, tlsCfg, dial2, deadline)
+	err2, _ := c.attempt(ctx, m, header, envFrom, addr, port, tlsCfg, dial2, deadline)
 	if err2 == nil {
 		return nil
 	}
 	return fmt.Errorf("%w (first attempt: %v)", err2, err)
 }
 
+// Bound aggregate peer replies, including multiline SMTP greetings and TLS.
+type replyConn struct {
+	net.Conn
+	reader io.Reader
+}
+
+func (c *replyConn) Read(p []byte) (int, error) { return c.reader.Read(p) }
+
 // attempt runs one SMTP exchange against the shared absolute deadline. The
 // second return value reports whether the server already queued the message,
 // which forbids any retry regardless of the error that follows.
-func (c *Config) attempt(m Message, header, envFrom, addr string, port int, tlsCfg *tls.Config, dialWindow time.Duration, deadline time.Time) (error, bool) {
-	var conn net.Conn
-	var err error
-	if implicitTLS(port) {
-		conn, err = tls.DialWithDialer(&net.Dialer{Timeout: dialWindow}, "tcp", addr, tlsCfg)
-	} else {
-		conn, err = net.DialTimeout("tcp", addr, dialWindow)
-	}
+func (c *Config) attempt(ctx context.Context, m Message, header, envFrom, addr string, port int, tlsCfg *tls.Config, dialWindow time.Duration, deadline time.Time) (error, bool) {
+	dialCtx, cancel := context.WithTimeout(ctx, dialWindow)
+	defer cancel()
+	raw, err := new(net.Dialer).DialContext(dialCtx, "tcp", addr)
 	if err != nil {
 		return fmt.Errorf("mailer: dial %s: %w", addr, err), false
 	}
-	defer conn.Close()
-	_ = conn.SetDeadline(deadline)
-
+	defer raw.Close()
+	stop := context.AfterFunc(ctx, func() { _ = raw.Close() })
+	defer stop()
+	if err := raw.SetDeadline(deadline); err != nil {
+		return err, false
+	}
+	var conn net.Conn = &replyConn{raw, io.LimitReader(raw, 256<<10)}
+	if implicitTLS(port) {
+		tlsConn := tls.Client(conn, tlsCfg)
+		if err := tlsConn.HandshakeContext(dialCtx); err != nil {
+			return fmt.Errorf("mailer: tls: %w", err), false
+		}
+		conn = tlsConn
+	}
+	cancel()
 	client, err := smtp.NewClient(conn, c.Host)
 	if err != nil {
 		return fmt.Errorf("mailer: greeting: %w", err), false
@@ -174,7 +208,7 @@ func (c *Config) attempt(m Message, header, envFrom, addr string, port int, tlsC
 
 	// STARTTLS on plain ports when the server offers it (opportunistic —
 	// a server that doesn't advertise it still works on a trusted LAN relay).
-	if !implicitTLS(c.Port) {
+	if !implicitTLS(port) {
 		if ok, _ := client.Extension("STARTTLS"); ok {
 			if err := client.StartTLS(tlsCfg); err != nil {
 				return fmt.Errorf("mailer: starttls: %w", err), false

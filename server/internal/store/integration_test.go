@@ -1824,27 +1824,35 @@ func TestIntegrationTextureDelete(t *testing.T) {
 // here.
 func TestIntegrationHashLockMutualExclusion(t *testing.T) {
 	m := openTestStore(t)
-	// dialect.SessionLock reports no advisory lock for SQLite, so there is
-	// nothing to be exclusive about: WithHashLock runs the body directly.
+	// SQLite has no session locks. Separate pools and local lock maps ensure
+	// only a database lock can keep the second callback out.
 	requireEngines(t, m, dialect.MySQL, dialect.Postgres)
+	peer, err := Open("", os.Getenv("SKIN_TEST_DSN"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer peer.Close()
 	ctx := context.Background()
 	hash := strings.Repeat("1", 64)
 
 	inside := make(chan struct{})
-	done := make(chan struct{})
+	done := make(chan error, 1)
 	go func() {
-		defer close(done)
-		_ = m.WithHashLock(ctx, hash, func(context.Context) error {
+		done <- m.WithHashLock(ctx, hash, func(context.Context) error {
 			close(inside)
 			time.Sleep(300 * time.Millisecond)
 			return nil
 		})
 	}()
-	<-inside
+	select {
+	case <-inside:
+	case err := <-done:
+		t.Fatalf("first lock failed before entering: %v", err)
+	}
 
 	start := time.Now()
 	called := false
-	if err := m.WithHashLock(ctx, hash, func(context.Context) error { called = true; return nil }); err != nil {
+	if err := peer.WithHashLock(ctx, hash, func(context.Context) error { called = true; return nil }); err != nil {
 		t.Fatalf("second lock: %v", err)
 	}
 	if !called {
@@ -1853,7 +1861,9 @@ func TestIntegrationHashLockMutualExclusion(t *testing.T) {
 	if elapsed := time.Since(start); elapsed < 200*time.Millisecond {
 		t.Fatalf("second lock entered after %v — the first holder was still inside, so they are not exclusive", elapsed)
 	}
-	<-done
+	if err := <-done; err != nil {
+		t.Fatalf("first lock: %v", err)
+	}
 
 	// Releasing must be real: the same hash locks again immediately.
 	if err := m.WithHashLock(ctx, hash, func(context.Context) error { return nil }); err != nil {
@@ -1864,7 +1874,7 @@ func TestIntegrationHashLockMutualExclusion(t *testing.T) {
 	if err := m.WithHashLock(ctx, hash, func(context.Context) error { return errors.New("boom") }); err == nil {
 		t.Fatal("inner error swallowed")
 	}
-	if err := m.WithHashLock(ctx, hash, func(context.Context) error { return nil }); err != nil {
+	if err := peer.WithHashLock(ctx, hash, func(context.Context) error { return nil }); err != nil {
 		t.Fatalf("lock after inner error: %v", err)
 	}
 }

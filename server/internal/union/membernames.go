@@ -89,6 +89,10 @@ type MemberNames struct {
 	mu      sync.Mutex
 	entries map[string]nameEntry
 	running bool
+	stopped bool
+	sweeps  sync.WaitGroup
+	ctx     context.Context
+	cancel  context.CancelFunc
 }
 
 func NewMemberNames(fetch MemberNameFetcher, enabled func() bool, opt MemberNamesOptions) *MemberNames {
@@ -107,7 +111,10 @@ func NewMemberNames(fetch MemberNameFetcher, enabled func() bool, opt MemberName
 	if opt.Now == nil {
 		opt.Now = time.Now
 	}
+	ctx, cancel := context.WithCancel(context.Background())
 	return &MemberNames{
+		ctx:     ctx,
+		cancel:  cancel,
 		fetch:   fetch,
 		enabled: enabled,
 		ttl:     opt.TTL,
@@ -198,14 +205,25 @@ func (m *MemberNames) schedule(need []target) {
 		return
 	}
 	m.mu.Lock()
-	if m.running {
+	if m.running || m.stopped {
 		m.mu.Unlock()
 		return
 	}
 	m.running = true
+	m.sweeps.Go(func() { m.runSweep(need) })
 	m.mu.Unlock()
+}
 
-	go m.runSweep(need)
+// Stop closes admission before waiting, including when racing with Fill.
+func (m *MemberNames) Stop() {
+	if m == nil {
+		return
+	}
+	m.mu.Lock()
+	m.stopped = true
+	m.mu.Unlock()
+	m.cancel()
+	m.sweeps.Wait()
 }
 
 func (m *MemberNames) runSweep(need []target) {
@@ -215,7 +233,7 @@ func (m *MemberNames) runSweep(need []target) {
 		m.mu.Unlock()
 	}()
 
-	ctx, cancel := context.WithTimeout(context.Background(), m.sweep)
+	ctx, cancel := context.WithTimeout(m.ctx, m.sweep)
 	defer cancel()
 
 	jobs := make(chan target)
@@ -225,6 +243,9 @@ func (m *MemberNames) runSweep(need []target) {
 		go func() {
 			defer wg.Done()
 			for t := range jobs {
+				if ctx.Err() != nil {
+					return
+				}
 				m.readOne(ctx, t)
 			}
 		}()

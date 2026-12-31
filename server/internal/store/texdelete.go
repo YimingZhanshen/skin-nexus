@@ -3,11 +3,12 @@ package store
 import (
 	"context"
 	"database/sql"
-
+	"database/sql/driver"
 	"errors"
 	"fmt"
-	"skin-nexus/server/internal/dbx"
 	"time"
+
+	"skin-nexus/server/internal/dbx"
 )
 
 // ErrTextureInUse: characters, a closet entry or an avatar still points at the
@@ -48,17 +49,57 @@ type DeleteResult struct {
 // must take database row locks only while already holding it — otherwise two
 // orders of acquisition become possible.
 func (m *Mysql) WithHashLock(ctx context.Context, hash string, fn func(context.Context) error) error {
-	acquire, release, supported := m.db.Dialect().SessionLock(5)
+	// One acquisition budget covers the local queue, connection reservation,
+	// pool and advisory lock. The protected work retains the caller's ctx.
+	waitCtx, cancel := context.WithTimeoutCause(ctx, 5*time.Second, ErrBusy)
+	defer cancel()
+	waitError := func(err error) error {
+		if context.Cause(waitCtx) == ErrBusy {
+			return ErrBusy
+		}
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		return err
+	}
+	// SQLite's write lock does not cover the file operations between SQL
+	// statements. Queue contenders here before reserving any DB connection.
+	done := make(chan struct{})
+	for {
+		if err := waitCtx.Err(); err != nil {
+			return waitError(err)
+		}
+		wait, loaded := m.hashLocks.LoadOrStore(hash, done)
+		if !loaded {
+			break
+		}
+		select {
+		case <-waitCtx.Done():
+			return waitError(waitCtx.Err())
+		case <-wait.(chan struct{}):
+		}
+	}
+	defer func() { m.hashLocks.Delete(hash); close(done) }()
+
+	if m.hashSlots != nil {
+		select {
+		case m.hashSlots <- struct{}{}:
+			defer func() { <-m.hashSlots }()
+		case <-waitCtx.Done():
+			return waitError(waitCtx.Err())
+		}
+	}
+	acquire, release, supported := m.db.Dialect().SessionLock(0)
 	if !supported {
-		// SQLite has no cross-process advisory lock. Its writers serialise on
-		// the file, so the guarded upload/delete pair cannot interleave inside
-		// one process. Running the CLI against a live server's file is the case
-		// that loses the guard — stop the server first, as SQLite requires.
+		if err := waitCtx.Err(); err != nil {
+			return waitError(err)
+		}
+		cancel()
 		return fn(ctx)
 	}
-	conn, err := m.db.Conn(ctx)
+	conn, err := m.db.Conn(waitCtx)
 	if err != nil {
-		return fmt.Errorf("hash lock: %w", err)
+		return waitError(fmt.Errorf("hash lock: %w", err))
 	}
 	defer conn.Close()
 
@@ -66,19 +107,16 @@ func (m *Mysql) WithHashLock(ctx context.Context, hash string, fn func(context.C
 	// a content address well beyond any realistic collision set, and a
 	// collision would only cost an extra serialization.
 	name := "tex:" + hash[:min(len(hash), 32)]
-	// MySQL's GET_LOCK waits for its timeout argument and then answers 0;
-	// PostgreSQL has no timed advisory lock at all, only try-and-return-false.
-	// Waiting lives here so both engines give the caller the same contract: run
-	// the body when the lock is free, ErrBusy once the budget is spent.
-	const lockWait = 5 * time.Second
-	deadline := time.Now().Add(lockWait)
+	// Both engines try without blocking. Poll only within the remaining time.
 	for {
 		var got sql.NullInt64
 		// The lock statement runs on a pinned *sql.Conn, which is not the
 		// rewriting wrapper — bind the placeholder here or PostgreSQL never
 		// sees $1.
-		if err := conn.QueryRowContext(ctx, m.db.Bind(acquire), name).Scan(&got); err != nil {
-			return fmt.Errorf("hash lock %s: %w", name, err)
+		if err := conn.QueryRowContext(waitCtx, m.db.Bind(acquire), name).Scan(&got); err != nil {
+			// Cancellation can race a successful acquire on the server.
+			_ = conn.Raw(func(any) error { return driver.ErrBadConn })
+			return waitError(fmt.Errorf("hash lock %s: %w", name, err))
 		}
 		if !got.Valid {
 			return fmt.Errorf("hash lock %s: not granted", name)
@@ -86,12 +124,9 @@ func (m *Mysql) WithHashLock(ctx context.Context, hash string, fn func(context.C
 		if got.Int64 == 1 {
 			break
 		}
-		if time.Now().After(deadline) {
-			return ErrBusy
-		}
 		select {
-		case <-ctx.Done():
-			return fmt.Errorf("hash lock %s: %w", name, ctx.Err())
+		case <-waitCtx.Done():
+			return waitError(waitCtx.Err())
 		case <-time.After(100 * time.Millisecond):
 		}
 	}
@@ -99,10 +134,25 @@ func (m *Mysql) WithHashLock(ctx context.Context, hash string, fn func(context.C
 	// connection to the next caller, so releasing it is not optional. Deferred
 	// in this order: release first, then return the connection.
 	defer func() {
-		releaseCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		// Preserve time for returning a committed result to JS. Do not give
+		// cleanup a fresh execution window after cancellation.
+		budget := 5 * time.Second
+		if deadline, ok := ctx.Deadline(); ok {
+			budget = min(budget, time.Until(deadline)/2)
+		}
+		releaseCtx, cancel := context.WithTimeout(ctx, budget)
 		defer cancel()
-		_, _ = conn.ExecContext(releaseCtx, m.db.Bind(release), name)
+		var released sql.NullInt64
+		err := conn.QueryRowContext(releaseCtx, m.db.Bind(release), name).Scan(&released)
+		if err != nil || !released.Valid || released.Int64 != 1 {
+			// A session with an unreleased advisory lock must never reenter the pool.
+			_ = conn.Raw(func(any) error { return driver.ErrBadConn })
+		}
 	}()
+	if err := waitCtx.Err(); err != nil {
+		return waitError(err)
+	}
+	cancel()
 	return fn(ctx)
 }
 
@@ -133,7 +183,16 @@ func (m *Mysql) DeleteTexture(ctx context.Context, tid, ownerUID, actorUID int64
 		return out, err
 	}
 	defer tx.Rollback()
+	out, err = m.deleteTextureTx(ctx, tx, tid, ownerUID, actorUID, force, reason)
+	if err != nil {
+		return out, err
+	}
+	return out, tx.Commit()
+}
 
+func (m *Mysql) deleteTextureTx(ctx context.Context, tx *dbx.Tx, tid, ownerUID, actorUID int64, force bool, reason string) (DeleteResult, error) {
+	var out DeleteResult
+	var err error
 	var uid int64
 	err = tx.QueryRowContext(ctx,
 		"SELECT uid, hash, type FROM textures WHERE id = ?"+tx.Engine().LockSQL(), tid).
@@ -156,7 +215,7 @@ func (m *Mysql) DeleteTexture(ctx context.Context, tid, ownerUID, actorUID int64
 	if !refs.Empty() && !force {
 		return out, ErrTextureInUse
 	}
-	if err := unbindTexture(ctx, tx, tid); err != nil {
+	if err := unbindTexture(ctx, tx, tid, m.now()); err != nil {
 		return out, err
 	}
 
@@ -182,7 +241,7 @@ func (m *Mysql) DeleteTexture(ctx context.Context, tid, ownerUID, actorUID int64
 		`SELECT COUNT(*) FROM textures WHERE hash = ?`, out.Hash).Scan(&out.ShareLeft); err != nil {
 		return out, fmt.Errorf("texture share count: %w", err)
 	}
-	return out, tx.Commit()
+	return out, nil
 }
 
 func textureRefs(ctx context.Context, tx *dbx.Tx, tid int64) (TextureRefs, error) {
@@ -217,19 +276,56 @@ func textureRefs(ctx context.Context, tx *dbx.Tx, tid int64) (TextureRefs, error
 	return refs, nil
 }
 
-// unbindTexture clears every reference to a texture. Characters fall back to
-// the built-in skin, which is what a NULL tid already means everywhere else.
-func unbindTexture(ctx context.Context, tx *dbx.Tx, tid int64) error {
-	stmts := []string{
-		`UPDATE players SET tid_skin = NULL WHERE tid_skin = ?`,
-		`UPDATE players SET tid_cape = NULL WHERE tid_cape = ?`,
-		`UPDATE users SET avatar_tid = NULL WHERE avatar_tid = ?`,
-		`DELETE FROM user_closet WHERE texture_tid = ?`,
+// The locked parent prevents new references. Read candidate IDs without
+// locking ranges, then write by primary key in ascending order. Recheck the
+// predicate in case a concurrent clear, owner transfer or replacement won.
+// In particular, two forced deletions can share players in opposite slots.
+func visitReferences(ctx context.Context, tx *dbx.Tx, query string, visit func(int64) error, args ...any) error {
+	rows, err := tx.QueryContext(ctx, query+" ORDER BY id", args...)
+	if err != nil {
+		return err
 	}
-	for _, q := range stmts {
-		if _, err := tx.ExecContext(ctx, q, tid); err != nil {
-			return fmt.Errorf("texture unbind: %w", err)
+	defer rows.Close()
+	var ids []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return err
+		}
+		ids = append(ids, id)
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for _, id := range ids {
+		if err := visit(id); err != nil {
+			return err
 		}
 	}
 	return nil
+}
+
+func clearClosetRefs(ctx context.Context, tx *dbx.Tx, column string, value int64) error {
+	return visitReferences(ctx, tx, "SELECT id FROM user_closet WHERE "+column+"=?", func(id int64) error {
+		_, err := tx.ExecContext(ctx, "DELETE FROM user_closet WHERE id=? AND "+column+"=?", id, value)
+		return err
+	}, value)
+}
+
+// unbindTexture holds the texture first, then users, players and closet.
+func unbindTexture(ctx context.Context, tx *dbx.Tx, tid int64, now time.Time) error {
+	if err := visitReferences(ctx, tx, "SELECT id FROM users WHERE avatar_tid=?", func(id int64) error {
+		_, err := tx.ExecContext(ctx, "UPDATE users SET avatar_tid=NULL WHERE id=? AND avatar_tid=?", id, tid)
+		return err
+	}, tid); err != nil {
+		return fmt.Errorf("unbind avatars: %w", err)
+	}
+	if err := visitReferences(ctx, tx, "SELECT id FROM players WHERE tid_skin=? OR tid_cape=?", func(id int64) error {
+		_, err := tx.ExecContext(ctx, `UPDATE players SET tid_skin=NULLIF(tid_skin,?),tid_cape=NULLIF(tid_cape,?),updated_at=?
+ WHERE id=? AND (tid_skin=? OR tid_cape=?)`, tid, tid, now, id, tid, tid)
+		return err
+	}, tid, tid); err != nil {
+		return fmt.Errorf("unbind players: %w", err)
+	}
+	return clearClosetRefs(ctx, tx, "texture_tid", tid)
 }

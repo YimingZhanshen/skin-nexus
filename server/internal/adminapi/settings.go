@@ -153,9 +153,23 @@ func (b *Backend) settingValue(ctx context.Context, key, def string) string {
 
 // GET /api/admin/v1/settings — whitelist values (option wins over env default).
 func (b *Backend) handleSettingsGet(w http.ResponseWriter, r *http.Request) {
-	out := make([]settingMeta, 0, len(settingsWhitelist))
+	keys := make([]string, len(settingsWhitelist))
+	for i, s := range settingsWhitelist {
+		keys[i] = s.key
+	}
+	values, err := b.Store.GetOptions(r.Context(), keys)
+	if err != nil {
+		writeInternal(r, w, err)
+		return
+	}
+	out := make([]settingMeta, 0, len(keys))
 	for _, s := range settingsWhitelist {
-		out = append(out, b.metaFor(r.Context(), s))
+		def := b.SettingsDefaults[s.key]
+		value, ok := values[s.key]
+		if !ok {
+			value = def
+		}
+		out = append(out, projectSpec(s, value, def))
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"settings": out})
 }

@@ -12,6 +12,21 @@ func (m *Manager) EmitEvent(ctx context.Context, kind string, p EventPayload) {
 	m.emit(eventGeneric, p)
 }
 
+// Registration is sealed before publication. Keep only the set of kinds
+// with at least one fail-closed handler, never the JS closures.
+func (rt *runtime) guardPolicies() map[string]bool {
+	deny := make(map[string]bool)
+	for kind, entries := range rt.hooks.guards {
+		for _, g := range entries {
+			if g.failClosed {
+				deny[kind] = true
+				break
+			}
+		}
+	}
+	return deny
+}
+
 // CheckGuard runs synchronous guards in plugin-name order. A deny returns
 // GuardError. A failing fail-closed guard also denies; a fail-open guard is
 // skipped. The super-admin break-glass option disables all guards.
@@ -22,6 +37,9 @@ func (m *Manager) CheckGuard(ctx context.Context, kind string, p EventPayload) e
 	if m.guardsBypassed(ctx) {
 		return nil
 	}
+	if m.discoveryBlocked.Load() {
+		return &GuardError{Message: "guard discovery incomplete", Code: "plugin.guard_unavailable"}
+	}
 	p.Kind = kind
 	type target struct {
 		plugin     string
@@ -30,9 +48,16 @@ func (m *Manager) CheckGuard(ctx context.Context, kind string, p EventPayload) e
 	}
 	var targets []target
 	m.mu.RLock()
+	for name := range m.deciding {
+		m.mu.RUnlock()
+		return &GuardError{Plugin: name, Message: "guard activation unconfirmed", Code: "plugin.guard_unavailable"}
+	}
 	for _, name := range m.order {
 		inst := m.instances[name]
 		if !inst.enabled || inst.rt == nil {
+			if inst.guardPolicies[kind] {
+				targets = append(targets, target{plugin: name, failClosed: true})
+			}
 			continue
 		}
 		for _, g := range inst.rt.hooks.guards[kind] {
@@ -41,6 +66,9 @@ func (m *Manager) CheckGuard(ctx context.Context, kind string, p EventPayload) e
 	}
 	m.mu.RUnlock()
 	for _, t := range targets {
+		if t.fn == nil {
+			return &GuardError{Plugin: t.plugin, Message: "guard unavailable", Code: "plugin.guard_unavailable"}
+		}
 		d, err := t.fn(ctx, p)
 		if err != nil {
 			if t.failClosed {

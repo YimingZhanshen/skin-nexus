@@ -31,14 +31,8 @@ func New(allowed []string, timeout time.Duration, maxBytes int64) *Client {
 	}
 	c := &Client{AllowedHosts: allowed, Timeout: timeout, MaxBytes: maxBytes}
 	c.HTTP = &http.Client{
-		Timeout: timeout,
-		Transport: &http.Transport{
-			Proxy:                 nil,
-			DialContext:           publicDialContext,
-			TLSHandshakeTimeout:   5 * time.Second,
-			ResponseHeaderTimeout: timeout,
-			DisableKeepAlives:     true,
-		},
+		Timeout:   timeout,
+		Transport: downloadTransport,
 		CheckRedirect: func(*http.Request, []*http.Request) error {
 			return errors.New("outbound: redirects are not allowed")
 		},
@@ -113,6 +107,11 @@ func hostAllowed(host string, allow []string) bool {
 // publicDialContext resolves and dials only globally routable addresses,
 // mirroring the ygg fallback guard without touching that frozen package.
 func publicDialContext(ctx context.Context, network, addr string) (net.Conn, error) {
+	return PublicDialContext(ctx, network, addr)
+}
+
+// PublicDialContext resolves once and dials an approved IP literal.
+func PublicDialContext(ctx context.Context, network, addr string) (net.Conn, error) {
 	host, port, err := net.SplitHostPort(addr)
 	if err != nil {
 		return nil, err
@@ -140,26 +139,28 @@ func publicDialContext(ctx context.Context, network, addr string) (net.Conn, err
 	return nil, lastErr
 }
 
-// sixToFour and teredo are the two transition ranges that can carry a private
-// destination through a "global" address: 2002:10.0.0.1:: embeds 10.0.0.1, and
-// Teredo encodes the peer inside the address. Both only deliver if the host has
-// tunnelling enabled, which is exactly the assumption an SSRF check must not
-// make about somebody else's machine.
+// Tunnels and NAT64 gateways may deliver a globally scoped IPv6 address
+// to a private IPv4 destination. Reject the entire translation prefixes.
 var (
-	sixToFour = &net.IPNet{IP: net.ParseIP("2002::"), Mask: net.CIDRMask(16, 128)}
-	teredo    = &net.IPNet{IP: net.ParseIP("2001::"), Mask: net.CIDRMask(32, 128)}
+	sixToFour  = &net.IPNet{IP: net.ParseIP("2002::"), Mask: net.CIDRMask(16, 128)}
+	teredo     = &net.IPNet{IP: net.ParseIP("2001::"), Mask: net.CIDRMask(32, 128)}
+	nat64      = &net.IPNet{IP: net.ParseIP("64:ff9b::"), Mask: net.CIDRMask(96, 128)}   // RFC 6052
+	nat64Local = &net.IPNet{IP: net.ParseIP("64:ff9b:1::"), Mask: net.CIDRMask(48, 128)} // RFC 8215
 )
 
-func isPublicIP(ip net.IP) bool {
+func isPublicIP(ip net.IP) bool { return IsPublicIP(ip) }
+
+// IsPublicIP applies the same address policy to all public-only clients.
+func IsPublicIP(ip net.IP) bool {
 	if ip == nil || ip.IsUnspecified() || ip.IsLoopback() ||
 		ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsPrivate() {
 		return false
 	}
-	if sixToFour.Contains(ip) || teredo.Contains(ip) {
+	if sixToFour.Contains(ip) || teredo.Contains(ip) || nat64.Contains(ip) || nat64Local.Contains(ip) {
 		return false
 	}
 	if ip4 := ip.To4(); ip4 != nil {
-		if ip4[0] == 100 && ip4[1] >= 64 && ip4[1] <= 127 {
+		if ip4[0] == 0 || ip4[0] >= 240 || (ip4[0] == 100 && ip4[1] >= 64 && ip4[1] <= 127) {
 			return false
 		}
 	}

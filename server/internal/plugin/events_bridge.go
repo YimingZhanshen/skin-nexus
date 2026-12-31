@@ -55,12 +55,13 @@ func payloadMap(p EventPayload) map[string]any {
 		m["ip"] = p.IP
 	}
 	if p.Data != nil {
-		m["data"] = p.Data
+		m["data"] = toJSValue(p.Data)
 	}
 	return m
 }
 
 func (rt *runtime) onEvent(call goja.FunctionCall) goja.Value {
+	rt.requireRegistration()
 	if !rt.info.hasPermission(PermEventsSubscribe) {
 		rt.loadErr = errors.New("missing permission events:subscribe")
 		return goja.Undefined()
@@ -86,6 +87,7 @@ func (rt *runtime) onEvent(call goja.FunctionCall) goja.Value {
 }
 
 func (rt *runtime) onGuard(call goja.FunctionCall) goja.Value {
+	rt.requireRegistration()
 	if !rt.info.hasPermission(PermAuthGuards) {
 		rt.loadErr = errors.New("missing permission auth:guards")
 		return goja.Undefined()
@@ -127,7 +129,7 @@ func (rt *runtime) onGuard(call goja.FunctionCall) goja.Value {
 
 func (rt *runtime) wrapEvent(fn goja.Callable, d time.Duration) eventFn {
 	return func(ctx context.Context, p EventPayload) error {
-		_, err := rt.withTimeout(d, func() (goja.Value, error) {
+		err := rt.withContextTimeout(ctx, d, func() (goja.Value, error) {
 			return fn(goja.Undefined(), rt.vm.ToValue(payloadMap(p)))
 		})
 		if err != nil {
@@ -139,26 +141,32 @@ func (rt *runtime) wrapEvent(fn goja.Callable, d time.Duration) eventFn {
 
 func (rt *runtime) wrapGuard(fn goja.Callable, d time.Duration) guardFn {
 	return func(ctx context.Context, p EventPayload) (GuardDecision, error) {
-		val, err := rt.withTimeout(d, func() (goja.Value, error) {
-			return fn(goja.Undefined(), rt.vm.ToValue(payloadMap(p)))
+		var decision GuardDecision
+		err := rt.withContextTimeout(ctx, d, func() (goja.Value, error) {
+			val, err := fn(goja.Undefined(), rt.vm.ToValue(payloadMap(p)))
+			if err != nil {
+				return nil, err
+			}
+			if val == nil || goja.IsUndefined(val) || goja.IsNull(val) {
+				decision.Allow = true
+				return nil, nil
+			}
+			switch result := val.Export().(type) {
+			case bool:
+				decision.Allow = result
+			case map[string]any:
+				decision.Allow, _ = result["allow"].(bool)
+				decision.Message, _ = result["message"].(string)
+				decision.Code, _ = result["code"].(string)
+			default:
+				decision.Message = "guard returned an invalid response"
+			}
+			return nil, nil
 		})
 		if err != nil {
 			rt.record(err)
-			return GuardDecision{Allow: false}, err
+			return GuardDecision{}, err
 		}
-		if val == nil || goja.IsUndefined(val) || goja.IsNull(val) {
-			return GuardDecision{Allow: true}, nil
-		}
-		if b, ok := val.Export().(bool); ok {
-			return GuardDecision{Allow: b}, nil
-		}
-		obj, ok := val.Export().(map[string]any)
-		if !ok {
-			return GuardDecision{Allow: false, Message: "guard returned an invalid response"}, nil
-		}
-		allow, _ := obj["allow"].(bool)
-		msg, _ := obj["message"].(string)
-		code, _ := obj["code"].(string)
-		return GuardDecision{Allow: allow, Message: msg, Code: code}, nil
+		return decision, nil
 	}
 }

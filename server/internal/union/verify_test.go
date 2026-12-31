@@ -235,3 +235,55 @@ func TestVerifierRejectsBadPinnedKey(t *testing.T) {
 		t.Fatal("garbage pinned key must fail construction")
 	}
 }
+
+type unreadBody struct{ t *testing.T }
+
+func (b unreadBody) Read([]byte) (int, error) {
+	b.t.Fatal("rejected request body was read")
+	return 0, io.EOF
+}
+func (unreadBody) Close() error { return nil }
+
+func TestVerifierBodyBoundAndPreflight(t *testing.T) {
+	hub := genRSA(t, 2048)
+	log := &auditLog{}
+	v := newTestVerifier(t, &hub.PublicKey, log.fn())
+	now := time.Now()
+	v.now = func() time.Time { return now }
+	for _, reason := range []string{"missing_header", "timestamp_out_of_window", "invalid_signature", "body_unreadable"} {
+		req := signedRequest(t, hub, http.MethodPost, "/x", "", now, reason)
+		req.Body = unreadBody{t}
+		switch reason {
+		case "missing_header":
+			req.Header.Del(HeaderMessageSignature)
+		case "timestamp_out_of_window":
+			req.Header.Set(HeaderMessageTimestamp, "1")
+		case "invalid_signature":
+			req.Header.Set(HeaderMessageSignature, "!")
+		case "body_unreadable":
+			req.ContentLength = maxSignedBody + 1
+		}
+		rec, called := serve(v, req)
+		assertForbidden(t, rec, called)
+		if log.count("union.verify."+reason) != 1 {
+			t.Fatal("missing audit", reason)
+		}
+	}
+	body := strings.Repeat(" ", maxSignedBody)
+	for i := range 2 {
+		req := signedRequest(t, hub, http.MethodPost, "/x", body, now, "boundary")
+		req.ContentLength = -1
+		if i == 0 {
+			req.Body = io.NopCloser(strings.NewReader(body + " "))
+		}
+		rec, called := serve(v, req)
+		if i == 0 {
+			assertForbidden(t, rec, called)
+			if log.count("union.verify.body_unreadable") != 2 {
+				t.Fatal("chunked body not capped")
+			}
+		} else if rec.Code != 200 || !called {
+			t.Fatal("boundary rejected", rec.Code)
+		}
+	}
+}

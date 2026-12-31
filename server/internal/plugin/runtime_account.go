@@ -18,7 +18,7 @@ func (rt *runtime) accountContext(perm string) (AccountService, *SessionIdentity
 	if id == nil {
 		id = rt.jobUser
 	}
-	if id == nil || id.ID == 0 || rt.routeCtx == nil {
+	if id == nil || id.ID == 0 || rt.executionCtx == nil {
 		rt.throw(errors.New("account.required: authenticated route required"))
 	}
 	var svc AccountService
@@ -28,7 +28,7 @@ func (rt *runtime) accountContext(perm string) (AccountService, *SessionIdentity
 	if svc == nil {
 		rt.throw(errors.New("account.unavailable: account bridge is not configured"))
 	}
-	return svc, id, rt.routeCtx
+	return svc, id, rt.executionCtx
 }
 
 func (rt *runtime) accountMeta(filename string, data map[string]any) AccountCallMeta {

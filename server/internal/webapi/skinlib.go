@@ -46,6 +46,7 @@ func (b *Backend) handleSkinlibList(w http.ResponseWriter, r *http.Request) {
 	page, _ := strconv.Atoi(q.Get("page"))
 	uploader, _ := strconv.ParseInt(q.Get("uploader"), 10, 64)
 	rows, total, err := b.Store.SkinlibList(r.Context(), store.SkinlibOpts{
+		OmitDetail:  true,
 		ViewerUID:   uid,
 		ViewerAdmin: admin,
 		Type:        q.Get("filter"),

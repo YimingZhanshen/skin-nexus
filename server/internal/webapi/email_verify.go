@@ -85,14 +85,16 @@ func (b *Backend) sendVerificationMail(ctx context.Context, uid int64, address s
 	}
 	link := strings.TrimRight(b.BaseURL, "/") + "/email-verify?token=" + token
 	subject, text, html := webi18n.VerifyMail(lang, cfg.SiteName, link, 24*60, b.mailPalette())
-	if err := cfg.SendPart(mailer.Message{To: address, Subject: subject, Text: text, HTML: html, Lang: lang}); err != nil {
+	if err := cfg.SendPartContext(ctx, mailer.Message{To: address, Subject: subject, Text: text, HTML: html, Lang: lang}); err != nil {
 		// The link never left the server, so the credential must not stay
 		// behind: an unread token is still a live one for whoever dumps the DB.
-		if delErr := b.Store.DeleteEmailVerifyToken(ctx, hex.EncodeToString(digest[:])); delErr != nil {
+		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
+		defer cancel()
+		if delErr := b.Store.DeleteEmailVerifyToken(cleanup, hex.EncodeToString(digest[:])); delErr != nil {
 			slog.Info("email-verification token cleanup", "uid", uid, "error", delErr)
 		}
 		slog.Warn("email-verification mail", "to", redact.Email(address), "uid", uid, "error", err)
-		b.Store.InsertAudit(ctx, uid, "email_verify_mail_failed", map[string]any{
+		b.Store.InsertAudit(cleanup, uid, "email_verify_mail_failed", map[string]any{
 			"to": redact.Email(address), "error": err.Error(),
 		})
 		return err
@@ -106,13 +108,18 @@ func (b *Backend) sendVerificationMail(ctx context.Context, uid int64, address s
 // account that was in fact created). The context outlives the request on
 // purpose.
 func (b *Backend) sendVerificationMailDetached(uid int64, address string, lang string) {
-	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), verifyMailTimeout)
+	if !b.MailTasks.TryGo(func(parent context.Context) {
+		ctx, cancel := context.WithTimeout(parent, verifyMailTimeout)
 		defer cancel()
 		if err := b.sendVerificationMail(ctx, uid, address, 0, lang); err != nil {
 			slog.Info("register: verification mail", "uid", uid, "error", err)
 		}
-	}()
+	}) {
+		slog.Warn("register: verification queue unavailable", "uid", uid)
+		audit, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		b.Store.InsertAudit(audit, uid, "email_verify_mail_failed", map[string]any{"to": redact.Email(address), "error": "mail queue unavailable"})
+	}
 }
 
 // handleEmailVerifyRequest: POST /api/v1/email/verify — mail a fresh link to

@@ -3,13 +3,14 @@ package plugin
 import (
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
-	"os"
 	"path"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/dop251/goja"
@@ -74,12 +75,16 @@ type routeEntry struct {
 }
 
 // runtime owns a single plugin's goja VM and its registrations. goja is not
-// goroutine-safe, so every VM interaction happens under mu.
+// goroutine-safe. busy serializes VM access, while mu protects only short
+// status updates. Reporting a failed admission must never wait on JS again.
 type runtime struct {
-	info Info
-	vm   *goja.Runtime
-	mu   sync.Mutex
+	info   Info
+	vm     *goja.Runtime
+	mu     sync.Mutex
+	busy   chan struct{}
+	paused atomic.Bool
 
+	guardVM   *runtime // owned by the request VM, never shared with a route or job
 	hooks     hookSet
 	routes    []routeEntry
 	providers map[string]providerReg
@@ -94,35 +99,36 @@ type runtime struct {
 	// loadErr captures registration-time failures (bad permission, bad route)
 	// so RunString can surface them as a load failure.
 	loadErr error
+	sealed  bool
 
-	defaults    timeouts
-	logSink     func(string)
-	config      *configState
-	store       *storeService
-	netClient   *outbound.Scoped
-	jobStore    *jobs.Store
-	jobHandlers map[string]jobReg
-	jobID       string
-	jobUser     *SessionIdentity
-	hostInfo    func() HostInfo
-	account     func() AccountService
-	routeUser   *SessionIdentity
-	routeCtx    context.Context
-	routeIP     string
-	installFn   goja.Callable
-	upgradeFn   goja.Callable
+	defaults     timeouts
+	logSink      func(string)
+	config       *configState
+	store        *storeService
+	netClient    *outbound.Scoped
+	jobStore     *jobs.Store
+	jobHandlers  map[string]jobReg
+	jobID        string
+	jobUser      *SessionIdentity
+	hostInfo     func() HostInfo
+	account      func() AccountService
+	routeUser    *SessionIdentity
+	executionCtx context.Context
+	routeIP      string
+	installFn    goja.Callable
+	upgradeFn    goja.Callable
 }
 
 type timeouts struct {
 	hook, auth, route, load time.Duration
 }
 
-func newRuntime(info Info, t timeouts, logSink func(string), cfg *configState, store *storeService, hostInfo func() HostInfo, account func() AccountService, jobStore *jobs.Store) (*runtime, error) {
-	src, err := os.ReadFile(info.ScriptPath)
-	if err != nil {
-		return nil, fmt.Errorf("read entrypoint: %w", err)
+func newRuntime(ctx context.Context, info Info, src string, t timeouts, logSink func(string), cfg *configState, store *storeService, hostInfo func() HostInfo, account func() AccountService, jobStore *jobs.Store) (*runtime, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
 	rt := &runtime{info: info, vm: goja.New(), defaults: t, logSink: logSink, config: cfg, store: store, hostInfo: hostInfo, account: account, jobStore: jobStore, jobHandlers: map[string]jobReg{}, providers: map[string]providerReg{}}
+	rt.busy = make(chan struct{}, 1)
 	if info.hasPermission(PermNetHTTP) && info.Net != nil && info.Net.HTTP != nil {
 		h := info.Net.HTTP
 		timeout := time.Duration(h.TimeoutMS) * time.Millisecond
@@ -142,12 +148,27 @@ func newRuntime(info Info, t timeouts, logSink func(string), cfg *configState, s
 	if loadTimeout <= 0 {
 		loadTimeout = 2 * time.Second
 	}
-	timer := time.AfterFunc(loadTimeout, func() { rt.vm.Interrupt(errTimeout) })
-	_, err = rt.vm.RunString(string(src))
-	timer.Stop()
+	interrupted := make(chan struct{})
+	loadCtx, cancel := context.WithTimeout(ctx, loadTimeout)
+	defer cancel()
+	stop := context.AfterFunc(loadCtx, func() {
+		rt.vm.Interrupt(errTimeout)
+		close(interrupted)
+	})
+	rt.executionCtx = loadCtx
+	_, err := safeVMCall(func() (goja.Value, error) { return rt.vm.RunString(src) })
+	rt.executionCtx = nil
+	rt.sealed = true
+	// A fired callback must finish before the VM can be published or closed.
+	if !stop() {
+		<-interrupted
+	}
 	rt.vm.ClearInterrupt()
 	if err != nil {
 		return nil, fmt.Errorf("run entrypoint: %w", err)
+	}
+	if err := loadCtx.Err(); err != nil {
+		return nil, err
 	}
 	if rt.loadErr != nil {
 		return nil, rt.loadErr
@@ -199,6 +220,9 @@ func (rt *runtime) installAPI() {
 				if !rt.info.hasPermission(PermConfig) {
 					rt.throw(errors.New("missing permission config"))
 				}
+				if rt.config != nil && rt.config.uncertain.Load() {
+					rt.throw(errConfigUncertain)
+				}
 				v, ok := rt.config.get(call.Argument(0).String())
 				if !ok {
 					return goja.Undefined()
@@ -208,6 +232,9 @@ func (rt *runtime) installAPI() {
 			"all": func(call goja.FunctionCall) goja.Value {
 				if !rt.info.hasPermission(PermConfig) {
 					rt.throw(errors.New("missing permission config"))
+				}
+				if rt.config != nil && rt.config.uncertain.Load() {
+					rt.throw(errConfigUncertain)
 				}
 				return rt.vm.ToValue(rt.config.all())
 			},
@@ -272,11 +299,7 @@ func (rt *runtime) jsNetGet(call goja.FunctionCall) goja.Value {
 	if rt.netClient == nil {
 		rt.throw(errors.New("net.unavailable: outbound surface is not configured"))
 	}
-	ctx := rt.routeCtx
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	res, err := rt.netClient.Fetch(ctx, call.Argument(0).String())
+	res, err := rt.netClient.Fetch(rt.executionCtx, call.Argument(0).String())
 	if err != nil {
 		var pe *outbound.PolicyError
 		if errors.As(err, &pe) {
@@ -330,7 +353,7 @@ func (rt *runtime) jsNetPost(call goja.FunctionCall) goja.Value {
 			}
 		}
 	}
-	ctx := rt.routeCtx
+	ctx := rt.executionCtx
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -427,6 +450,7 @@ func (rt *runtime) defaultTimeout(kind int) time.Duration {
 // regHook returns the JS-facing registration function for one hook kind.
 func (rt *runtime) regHook(kind int) func(goja.FunctionCall) goja.Value {
 	return func(call goja.FunctionCall) goja.Value {
+		rt.requireRegistration()
 		cb, ok := goja.AssertFunction(call.Argument(0))
 		if !ok {
 			rt.loadErr = errors.New("hook callback must be a function")
@@ -477,39 +501,110 @@ func optTimeoutMS(vm *goja.Runtime, v goja.Value) int {
 	return int(tv.ToInteger())
 }
 
-// withTimeout runs a VM closure under an interrupt deadline.
-func (rt *runtime) withTimeout(d time.Duration, run func() (goja.Value, error)) (goja.Value, error) {
-	rt.mu.Lock()
-	defer rt.mu.Unlock()
-	if rt.vm == nil {
-		return nil, errRuntimeClosed
-	}
-	rt.calls++
-	vm := rt.vm
-	var guard sync.Mutex
-	done := false
-	timer := time.AfterFunc(d, func() {
-		guard.Lock()
-		defer guard.Unlock()
-		if !done {
-			vm.Interrupt(errTimeout)
+// Goja can panic during conversion (for example, an enumerable getter).
+// Even formatting a thrown JS value can invoke its toString. Convert both
+// exceptions and results while the VM is locked and still interruptible.
+func safeVMCall(run func() (goja.Value, error)) (v goja.Value, err error) {
+	defer func() {
+		if p := recover(); p != nil {
+			v = nil
+			if interrupted, ok := p.(*goja.InterruptedError); ok && errors.Is(interrupted, errTimeout) {
+				err = errTimeout
+			} else {
+				err = fmt.Errorf("plugin: JavaScript exception (%T)", p)
+			}
 		}
+	}()
+	v, err = run()
+	if err != nil {
+		if errors.Is(err, errTimeout) {
+			return nil, errTimeout
+		}
+		return nil, errors.New(err.Error())
+	}
+	return v, nil
+}
+
+func (rt *runtime) filter(ctx context.Context, d time.Duration, run func() (goja.Value, error)) (any, error) {
+	var out any
+	err := rt.withContextTimeout(ctx, d, func() (goja.Value, error) {
+		v, err := run()
+		if err == nil && v != nil && !goja.IsUndefined(v) && !goja.IsNull(v) {
+			// Export can return the original Go map. Project just the
+			// immutable strings consumed by the three filter contracts.
+			switch x := v.Export().(type) {
+			case string:
+				out = x
+			case map[string]any:
+				textures := make(map[string]any, 2)
+				for _, slot := range []string{"SKIN", "CAPE"} {
+					if url, ok := x[slot].(string); ok {
+						textures[slot] = url
+					}
+				}
+				out = textures
+			}
+		}
+		return nil, err
+	})
+	return out, err
+}
+
+// A goja.Value must never escape the VM admission window.
+func (rt *runtime) withContextTimeout(ctx context.Context, d time.Duration, run func() (goja.Value, error)) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if rt.paused.Load() {
+		return errRuntimeClosed
+	}
+	exec, cancel := context.WithTimeout(ctx, d)
+	defer cancel()
+	select {
+	case rt.busy <- struct{}{}:
+		defer func() { <-rt.busy }()
+	case <-exec.Done():
+		return errTimeout
+	}
+	// A route may have captured this runtime before retirement began.
+	if rt.paused.Load() || rt.vm == nil {
+		return errRuntimeClosed
+	}
+	if exec.Err() != nil {
+		return errTimeout
+	}
+	rt.mu.Lock()
+	rt.calls++
+	rt.mu.Unlock()
+	vm := rt.vm
+	// All native bridges, including JS getters invoked during conversion,
+	// use the same deadline and transaction values as the interrupt.
+	rt.executionCtx = exec
+	defer func() { rt.executionCtx = nil }()
+	interrupted := make(chan struct{})
+	stop := context.AfterFunc(exec, func() {
+		vm.Interrupt(errTimeout)
+		close(interrupted)
 	})
 	defer func() {
-		guard.Lock()
-		done = true
-		guard.Unlock()
-		timer.Stop()
+		if !stop() {
+			<-interrupted
+		}
 		vm.ClearInterrupt()
 	}()
-	v, err := run()
+	_, err := safeVMCall(run)
+	if exec.Err() != nil {
+		err = errTimeout
+	}
 	if err != nil {
+		rt.mu.Lock()
 		rt.errors++
 		if errors.Is(err, errTimeout) {
 			rt.timeouts++
 		}
+		rt.mu.Unlock()
 	}
-	return v, err
+	return err
 }
 
 func (rt *runtime) record(err error) {
@@ -517,8 +612,12 @@ func (rt *runtime) record(err error) {
 	if len(msg) > 512 {
 		msg = msg[:512]
 	}
+	// withContextTimeout has returned. Publish both fields as one List snapshot
+	// and release the status lock before calling the host logger.
+	rt.mu.Lock()
 	rt.lastErr = msg
 	rt.logs = appendBounded(rt.logs, "[error] "+msg)
+	rt.mu.Unlock()
 	if rt.logSink != nil {
 		rt.logSink(fmt.Sprintf("plugin %s: %s", rt.info.Name, msg))
 	}
@@ -535,7 +634,7 @@ func appendBounded(s []string, v string) []string {
 // wrapProfile converts a JS filter into the contract's profile-filter shape.
 func (rt *runtime) wrapProfile(cb goja.Callable, d time.Duration) profileHookFn {
 	return func(ctx context.Context, p *UserProfileFilter) error {
-		val, err := rt.withTimeout(d, func() (goja.Value, error) {
+		val, err := rt.filter(ctx, d, func() (goja.Value, error) {
 			return cb(goja.Undefined(), rt.vm.ToValue(map[string]interface{}{
 				"playerId":   p.PlayerID,
 				"playerName": p.PlayerName,
@@ -546,15 +645,14 @@ func (rt *runtime) wrapProfile(cb goja.Callable, d time.Duration) profileHookFn 
 				},
 			}))
 		})
-		_ = ctx
 		if err != nil {
 			rt.record(err)
 			return nil // fail-open
 		}
-		if val == nil || goja.IsUndefined(val) || goja.IsNull(val) {
+		if val == nil {
 			return nil
 		}
-		obj, ok := val.Export().(map[string]interface{})
+		obj, ok := val.(map[string]interface{})
 		if !ok {
 			return nil
 		}
@@ -583,20 +681,19 @@ func (rt *runtime) wrapProfile(cb goja.Callable, d time.Duration) profileHookFn 
 // wrapTexture converts a JS URL filter into the contract's texture-filter shape.
 func (rt *runtime) wrapTexture(cb goja.Callable, d time.Duration) textureHookFn {
 	return func(ctx context.Context, t *TextureURLFilter) error {
-		val, err := rt.withTimeout(d, func() (goja.Value, error) {
+		val, err := rt.filter(ctx, d, func() (goja.Value, error) {
 			return cb(goja.Undefined(), rt.vm.ToValue(map[string]interface{}{
 				"hash": t.Hash, "url": t.URL, "type": t.Type,
 			}))
 		})
-		_ = ctx
 		if err != nil {
 			rt.record(err)
 			return nil
 		}
-		if val == nil || goja.IsUndefined(val) || goja.IsNull(val) {
+		if val == nil {
 			return nil
 		}
-		if s, isStr := val.Export().(string); isStr && s != "" {
+		if s, isStr := val.(string); isStr && s != "" {
 			t.URL = s
 		}
 		return nil
@@ -605,12 +702,11 @@ func (rt *runtime) wrapTexture(cb goja.Callable, d time.Duration) textureHookFn 
 
 func (rt *runtime) wrapUpload(cb goja.Callable, d time.Duration) uploadHookFn {
 	return func(ctx context.Context, e TextureUploadedEvent) error {
-		_, err := rt.withTimeout(d, func() (goja.Value, error) {
+		err := rt.withContextTimeout(ctx, d, func() (goja.Value, error) {
 			return cb(goja.Undefined(), rt.vm.ToValue(map[string]interface{}{
 				"userId": e.UserID, "playerId": e.PlayerID, "hash": e.Hash, "type": e.Type,
 			}))
 		})
-		_ = ctx
 		if err != nil {
 			rt.record(err)
 		}
@@ -620,12 +716,11 @@ func (rt *runtime) wrapUpload(cb goja.Callable, d time.Duration) uploadHookFn {
 
 func (rt *runtime) wrapLifecycle(cb goja.Callable, d time.Duration) lifecycleHookFn {
 	return func(ctx context.Context, e UserLifecycleEvent) error {
-		_, err := rt.withTimeout(d, func() (goja.Value, error) {
+		err := rt.withContextTimeout(ctx, d, func() (goja.Value, error) {
 			return cb(goja.Undefined(), rt.vm.ToValue(map[string]interface{}{
 				"kind": e.Kind, "userId": e.UserID,
 			}))
 		})
-		_ = ctx
 		if err != nil {
 			rt.record(err)
 		}
@@ -635,12 +730,11 @@ func (rt *runtime) wrapLifecycle(cb goja.Callable, d time.Duration) lifecycleHoo
 
 func (rt *runtime) wrapAuth(cb goja.Callable, d time.Duration) authHookFn {
 	return func(ctx context.Context, e AuthPhaseEvent) error {
-		_, err := rt.withTimeout(d, func() (goja.Value, error) {
+		err := rt.withContextTimeout(ctx, d, func() (goja.Value, error) {
 			return cb(goja.Undefined(), rt.vm.ToValue(map[string]interface{}{
 				"phase": e.Phase, "uuid": e.UUID, "player": e.Player,
 			}))
 		})
-		_ = ctx
 		if err != nil {
 			rt.record(err)
 		}
@@ -652,20 +746,19 @@ func (rt *runtime) wrapAuth(cb goja.Callable, d time.Duration) authHookFn {
 // non-empty string return counts; everything else leaves the PNG path intact.
 func (rt *runtime) wrapAvatar(cb goja.Callable, d time.Duration) avatarHookFn {
 	return func(ctx context.Context, a *AvatarFilter) error {
-		val, err := rt.withTimeout(d, func() (goja.Value, error) {
+		val, err := rt.filter(ctx, d, func() (goja.Value, error) {
 			return cb(goja.Undefined(), rt.vm.ToValue(map[string]interface{}{
 				"hash": a.Hash, "size": a.Size, "threeD": a.ThreeD,
 			}))
 		})
-		_ = ctx
 		if err != nil {
 			rt.record(err)
 			return nil
 		}
-		if val == nil || goja.IsUndefined(val) || goja.IsNull(val) {
+		if val == nil {
 			return nil
 		}
-		if s, ok := val.Export().(string); ok {
+		if s, ok := val.(string); ok {
 			a.URL = s
 		}
 		return nil
@@ -674,6 +767,7 @@ func (rt *runtime) wrapAvatar(cb goja.Callable, d time.Duration) avatarHookFn {
 
 // regRoute validates and stores a plugin-contributed route.
 func (rt *runtime) regRoute(call goja.FunctionCall) goja.Value {
+	rt.requireRegistration()
 	method := strings.ToUpper(strings.TrimSpace(call.Argument(0).String()))
 	rawPath := call.Argument(1).String()
 	cb, ok := goja.AssertFunction(call.Argument(2))
@@ -763,7 +857,9 @@ func (rt *runtime) jsLog(call goja.FunctionCall) goja.Value {
 		parts = append(parts, a.String())
 	}
 	line := strings.Join(parts, " ")
+	rt.mu.Lock()
 	rt.logs = appendBounded(rt.logs, line)
+	rt.mu.Unlock()
 	if rt.logSink != nil {
 		rt.logSink(fmt.Sprintf("plugin %s: %s", rt.info.Name, line))
 	}
@@ -771,50 +867,61 @@ func (rt *runtime) jsLog(call goja.FunctionCall) goja.Value {
 	return goja.Undefined()
 }
 
-// callRoute executes one stored route and converts the JS return value.
-func (rt *runtime) callRoute(ctx context.Context, e routeEntry, req map[string]interface{}, id *SessionIdentity) (int, interface{}) {
+// Materialize the entire response under admission. Exported Go maps and
+// typed arrays can still be mutated by a later call into this VM.
+func (rt *runtime) callRoute(ctx context.Context, e routeEntry, req map[string]any, id *SessionIdentity) (int, []byte) {
 	rt.mu.Lock()
 	rt.routeCalls++
 	rt.mu.Unlock()
 	ip, _ := req["ip"].(string)
-	val, err := rt.withTimeout(e.timeout, func() (goja.Value, error) {
+	code := 200
+	var raw []byte
+	err := rt.withContextTimeout(ctx, e.timeout, func() (goja.Value, error) {
 		rt.routeUser = id
-		rt.routeCtx = ctx
 		rt.routeIP = ip
 		defer func() {
 			rt.routeUser = nil
-			rt.routeCtx = nil
 			rt.routeIP = ""
 		}()
-		return e.fn(goja.Undefined(), rt.vm.ToValue(req))
+		val, err := e.fn(goja.Undefined(), rt.vm.ToValue(req))
+		if err != nil {
+			return nil, err
+		}
+		var body any = map[string]any{}
+		if val != nil && !goja.IsUndefined(val) {
+			body = val.Export()
+		}
+		if obj, ok := body.(map[string]any); ok {
+			if st, present := obj["status"]; present {
+				switch n := st.(type) {
+				case int64:
+					code = int(n)
+				case float64:
+					code = int(n)
+				}
+				body = obj["body"]
+			}
+		}
+		// A nil body of bytes signals the existing 507 response, including
+		// cyclic objects. JSON null is the non-empty byte sequence "null".
+		raw, _ = json.Marshal(body)
+		return nil, nil
 	})
-	_ = ctx
 	if err != nil {
 		rt.record(err)
-		return 503, map[string]interface{}{"error": "plugin route unavailable"}
+		return 503, []byte(`{"error":"plugin route unavailable"}`)
 	}
-	if val == nil || goja.IsUndefined(val) {
-		return 200, map[string]interface{}{}
-	}
-	exported := val.Export()
-	if obj, ok := exported.(map[string]interface{}); ok {
-		if st, hasStatus := obj["status"]; hasStatus {
-			code := 200
-			switch n := st.(type) {
-			case int64:
-				code = int(n)
-			case float64:
-				code = int(n)
-			}
-			return code, obj["body"]
-		}
-	}
-	return 200, exported
+	return code, raw
 }
 
-// close releases the VM. Callers must ensure no in-flight calls remain.
+// close rejects late admissions and joins the current call without holding
+// the registry or status lock. A route may still be inside its own guard.
 func (rt *runtime) close() {
-	rt.mu.Lock()
-	defer rt.mu.Unlock()
+	rt.paused.Store(true)
+	rt.busy <- struct{}{}
 	rt.vm = nil
+	<-rt.busy
+	if rt.guardVM != nil {
+		rt.guardVM.close()
+	}
 }

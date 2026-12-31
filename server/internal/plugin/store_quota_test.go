@@ -7,16 +7,16 @@ import (
 func TestStoreKVQuotaOverride(t *testing.T) {
 	svc := newStoreService(newMemPlatformStore(), "importer",
 		&StoreSpec{KV: &KVSpec{MaxKeys: 2}}, true, false)
-	if err := svc.kvSet("a", "1", nil); err != nil {
+	if err := svc.kvSet(t.Context(), "a", "1", nil); err != nil {
 		t.Fatal(err)
 	}
-	if err := svc.kvSet("b", "2", nil); err != nil {
+	if err := svc.kvSet(t.Context(), "b", "2", nil); err != nil {
 		t.Fatal(err)
 	}
-	if err := svc.kvSet("c", "3", nil); err == nil {
+	if err := svc.kvSet(t.Context(), "c", "3", nil); err == nil {
 		t.Fatal("third key must exceed the per-plugin quota")
 	}
-	if err := svc.kvSet("a", "updated", nil); err != nil {
+	if err := svc.kvSet(t.Context(), "a", "updated", nil); err != nil {
 		t.Fatalf("updating an existing key must stay allowed: %v", err)
 	}
 }

@@ -124,3 +124,65 @@ func TestPlayerLifecycleWithoutUnionStaysQuiet(t *testing.T) {
 		t.Fatalf("announced %d times with no hub configured", len(*calls))
 	}
 }
+
+func TestDeletePlayerRechecksOwnerAndRetiresCommittedUUID(t *testing.T) {
+	svc, calls := newUnionSyncService(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	user := func(name string) int64 {
+		uid, err := svc.Store.CreateUser(ctx, name+"@example.org", name, "x", 3, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return uid
+	}
+	from, to := user("prior"), user("current")
+	pid, old, err := svc.Store.CreatePlayer(ctx, from, "Transfer")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, e := svc.GetPlayer(ctx, from, pid); e != nil {
+		t.Fatal(e)
+	}
+	// SQLite's immediate transaction holds back the deletion while its
+	// readers still see the prior owner and UUID.
+	compete := func(uid int64, query string, value any) *Error {
+		t.Helper()
+		tx, err := svc.Store.DB().BeginTx(ctx, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer tx.Rollback()
+		if _, err := tx.ExecContext(ctx, query, value, pid); err != nil {
+			t.Fatal(err)
+		}
+		done := make(chan *Error, 1)
+		go func() { done <- svc.DeletePlayer(ctx, uid, pid, CallMeta{}) }()
+		for svc.Store.DB().Stats().InUse < 2 {
+			select {
+			case <-ctx.Done():
+				t.Fatal(ctx.Err())
+			case e := <-done:
+				t.Fatalf("deletion did not wait for commit: %v", e)
+			case <-time.After(time.Millisecond):
+			}
+		}
+		if err := tx.Commit(); err != nil {
+			t.Fatal(err)
+		}
+		return <-done
+	}
+	if e := compete(from, "UPDATE players SET uid=? WHERE id=?", to); e == nil || e.Code != CodeNotFound || len(*calls) != 0 {
+		t.Fatal(e, *calls)
+	}
+	if p, e := svc.GetPlayer(ctx, to, pid); e != nil || p.UUID != old {
+		t.Fatal(p, e)
+	}
+	next := strings.Repeat("b", 32)
+	if e := compete(to, "UPDATE uuid_map SET uuid=? WHERE player_id=?", next); e != nil {
+		t.Fatal(e)
+	}
+	if len(*calls) != 1 || (*calls)[0] != "delete "+next+" Transfer" {
+		t.Fatal("wrong Union retirement", *calls)
+	}
+}

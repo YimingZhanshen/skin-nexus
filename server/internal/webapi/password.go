@@ -130,8 +130,8 @@ func (b *Backend) handlePasswordChange(w http.ResponseWriter, r *http.Request) {
 //   - No state oracle: reset collapses unknown / expired / already-used
 //     into one 400 message.
 //   - Tokens: 32 bytes of crypto/rand, hex-encoded; only the SHA-256 digest
-//     is stored; 30-minute TTL on the DB clock; single-use atomic consume;
-//     a new forgot request invalidates the user's previous tokens.
+//     is stored; 30-minute TTL on the store clock; single-use atomic consume;
+//     only an admitted mail task replaces the user's previous tokens.
 //   - A successful reset mirrors handlePasswordChange revocation exactly:
 //     yggdrasil tokens die, OIDC/launcher grants die (OnPasswordChange),
 //     every web session except the caller's own dies.
@@ -206,10 +206,6 @@ func (b *Backend) handleForgotPassword(w http.ResponseWriter, r *http.Request) {
 	}
 	token := hex.EncodeToString(raw[:])
 	digest := sha256.Sum256([]byte(token))
-	if err := b.Store.CreatePasswordResetToken(r.Context(), uid, hex.EncodeToString(digest[:]), resetTokenTTL); err != nil {
-		writeInternal(r, w, err)
-		return
-	}
 	link := strings.TrimRight(b.BaseURL, "/") + "/reset-password?token=" + url.QueryEscape(token)
 	// Language and palette are resolved on the request, before the goroutine:
 	// reading r inside it would race the handler's return and see a cancelled
@@ -222,15 +218,29 @@ func (b *Backend) handleForgotPassword(w http.ResponseWriter, r *http.Request) {
 	// host, past the SPA's own 15s abort. Fire it off the request, the way
 	// registration already does; the log carries the diagnostic for the
 	// operator, who is the only party that can act on it.
-	go func() {
+	failed := func(parent context.Context, err error) {
+		slog.Warn("password-reset mail", "to", redact.Email(req.Email), "error", err)
+		audit, cancel := context.WithTimeout(parent, 2*time.Second)
+		defer cancel()
+		b.Store.InsertAudit(audit, uid, "password_reset_mail_failed", map[string]any{
+			"to": redact.Email(req.Email), "error": err.Error(),
+		})
+	}
+	accepted, err := b.MailTasks.TryGoPrepared(r.Context(), func(ctx context.Context) error {
+		return b.Store.CreatePasswordResetToken(ctx, uid, hex.EncodeToString(digest[:]), resetTokenTTL)
+	}, func(parent context.Context) {
 		subject, text, html := webi18n.ResetMail(lang, cfg.SiteName, link, 30, palette)
-		if err := cfg.SendPart(mailer.Message{To: req.Email, Subject: subject, Text: text, HTML: html, Lang: lang}); err != nil {
-			slog.Warn("password-reset mail", "to", redact.Email(req.Email), "error", err)
-			b.Store.InsertAudit(context.Background(), uid, "password_reset_mail_failed", map[string]any{
-				"to": redact.Email(req.Email), "error": err.Error(),
-			})
+		if err := cfg.SendPartContext(parent, mailer.Message{To: req.Email, Subject: subject, Text: text, HTML: html, Lang: lang}); err != nil {
+			failed(parent, err)
 		}
-	}()
+	})
+	if err != nil {
+		writeInternal(r, w, err)
+		return
+	}
+	if !accepted {
+		failed(r.Context(), errors.New("mail queue unavailable"))
+	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 

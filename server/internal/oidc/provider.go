@@ -216,6 +216,9 @@ func (p *Provider) Wrap(next http.Handler) http.Handler {
 	mux.Handle("/device_authorization", http.HandlerFunc(op.DeviceAuthorizationHandler(p.live)))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if handler, pattern := mux.Handler(r); pattern != "" {
+			if !limitRequest(w, r) {
+				return
+			}
 			handler.ServeHTTP(w, r)
 			return
 		}
@@ -388,13 +391,29 @@ func (p *Provider) DeviceAPIHandler() http.Handler {
 
 // deviceOriginGate protects only the session-authenticated Device API POSTs.
 // Provider.Wrap and the standard OIDC protocol endpoints remain untouched.
+// Device API is mounted both directly and through Wrap. Keep unrelated
+// SPA and multipart routes outside this protocol-specific limit.
+func limitRequest(w http.ResponseWriter, r *http.Request) bool {
+	const limit = 1 << 20
+	if r.ContentLength > limit {
+		http.Error(w, "request body too large", http.StatusRequestEntityTooLarge)
+		return false
+	}
+	if r.Body != nil {
+		r.Body = http.MaxBytesReader(w, r.Body, limit)
+	}
+	return true
+}
+
 func deviceOriginGate(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodPost && !origingate.SameOrigin(r) {
 			writeErrStatus(w, http.StatusForbidden, "origin check failed", i18n.MsgOriginMismatch)
 			return
 		}
-		next.ServeHTTP(w, r)
+		if limitRequest(w, r) {
+			next.ServeHTTP(w, r)
+		}
 	})
 }
 

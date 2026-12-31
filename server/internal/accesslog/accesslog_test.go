@@ -5,7 +5,34 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 )
+
+func TestLogDeadlineAndShutdown(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	limit, _ := ctx.Deadline()
+	entered, release := make(chan struct{}), make(chan struct{})
+	l := New(func(work context.Context, _ Entry) error {
+		defer close(release)
+		if deadline, ok := work.Deadline(); !ok || deadline.After(limit) {
+			t.Error("lost caller budget", deadline)
+		}
+		close(entered)
+		<-work.Done()
+		return nil
+	})
+	entry := Entry{Kind: UnionOut, Outcome: OutcomeOK}
+	go l.Log(ctx, entry)
+	<-entered
+	l.Shutdown()
+	select {
+	case <-release:
+	default:
+		t.Fatal("shutdown returned with active sink")
+	}
+	l.Log(ctx, entry)
+}
 
 func TestNilLoggerNeverPanics(t *testing.T) {
 	var nilL *Logger

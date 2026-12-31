@@ -126,12 +126,11 @@ func (m *Manager) Handler() http.Handler {
 		}
 
 		req := buildRouteRequest(r, subPath, params, identity, body, entry.spec.BodyEncoding, m.cfg.ClientIP)
-		code, out := rt.callRoute(r.Context(), entry, req, identity)
+		code, raw := rt.callRoute(r.Context(), entry, req, identity)
 		if code < 100 || code > 599 {
 			code = http.StatusInternalServerError
 		}
-		raw, err := json.Marshal(out)
-		if err != nil || len(raw) > maxRouteResponse {
+		if raw == nil || len(raw) > maxRouteResponse {
 			m.writePluginError(w, r, http.StatusInsufficientStorage, "plugin.response_too_large", "plugin response too large", name, string(entry.tier), start)
 			return
 		}
@@ -215,8 +214,7 @@ func (m *Manager) logAccess(r *http.Request, name, method, path string, status i
 }
 
 func lookupRoute(rt *runtime, method, actual string) (routeEntry, map[string]string, bool, bool) {
-	rt.mu.Lock()
-	defer rt.mu.Unlock()
+	// Route registrations are sealed before publication.
 	var (
 		best      routeEntry
 		bestParam map[string]string

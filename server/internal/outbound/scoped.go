@@ -58,8 +58,9 @@ type Scoped struct {
 	policy Policy
 	http   *http.Client
 
-	mu   sync.Mutex
-	hits map[string][]time.Time
+	mu        sync.Mutex
+	hits      map[string][]time.Time
+	nextSweep time.Time
 }
 
 func NewScoped(p Policy) *Scoped {
@@ -74,14 +75,8 @@ func NewScoped(p Policy) *Scoped {
 	}
 	s := &Scoped{policy: p, hits: map[string][]time.Time{}}
 	s.http = &http.Client{
-		Timeout: p.Timeout,
-		Transport: &http.Transport{
-			Proxy:                 nil,
-			DialContext:           s.dialContext,
-			TLSHandshakeTimeout:   5 * time.Second,
-			ResponseHeaderTimeout: p.Timeout,
-			DisableKeepAlives:     true,
-		},
+		Timeout:   p.Timeout,
+		Transport: Transport(p.Timeout, s.dialContext),
 		CheckRedirect: func(*http.Request, []*http.Request) error {
 			return &PolicyError{Code: "net.blocked_redirect", Message: "redirects are not allowed"}
 		},
@@ -259,7 +254,18 @@ func (s *Scoped) allow(host string) bool {
 	cut := now.Add(-time.Second)
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if now.After(s.nextSweep) {
+		for h, records := range s.hits {
+			if len(records) == 0 || !records[len(records)-1].After(cut) {
+				delete(s.hits, h)
+			}
+		}
+		s.nextSweep = now.Add(time.Second)
+	}
 	hits := s.hits[host]
+	if len(hits) == 0 && len(s.hits) >= 4096 {
+		return false
+	}
 	keep := hits[:0]
 	for _, h := range hits {
 		if h.After(cut) {

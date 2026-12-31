@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 
@@ -43,17 +44,26 @@ func ScanTextureTree(dir string) (TextureScan, error) {
 			out.NotHexName = append(out.NotHexName, name)
 			continue
 		}
-		raw, err := os.ReadFile(filepath.Join(dir, name))
+		f, err := os.OpenInRoot(dir, name)
 		if err != nil {
 			out.BadIHDR = append(out.BadIHDR, name)
 			continue
 		}
-		sum := sha256.Sum256(raw)
+		var raw [33]byte
+		h := sha256.New()
+		n, readErr := io.ReadFull(io.TeeReader(f, h), raw[:])
+		_, err = io.Copy(h, f)
+		f.Close()
+		if err != nil || (readErr != nil && readErr != io.EOF && readErr != io.ErrUnexpectedEOF) {
+			out.BadIHDR = append(out.BadIHDR, name)
+			continue
+		}
+		sum := h.Sum(nil)
 		if hex.EncodeToString(sum[:]) != name {
 			out.HashMismatch = append(out.HashMismatch, name)
 			continue
 		}
-		if _, _, err := texture.ScanLegacyIHDR(raw); err != nil {
+		if _, _, err := texture.ScanLegacyIHDR(raw[:n]); err != nil {
 			out.BadIHDR = append(out.BadIHDR, name)
 			continue
 		}
@@ -65,17 +75,13 @@ func ScanTextureTree(dir string) (TextureScan, error) {
 // MigrateFile imports one legacy texture byte-exact (原样搬迁: no re-encode).
 // Returns the hash it is stored under (== filename for well-formed trees).
 func MigrateFile(s *texture.Store, srcPath, name string) (string, error) {
-	raw, err := os.ReadFile(srcPath)
+	f, err := os.OpenInRoot(filepath.Dir(srcPath), filepath.Base(srcPath))
 	if err != nil {
 		return "", err
 	}
-	sum := sha256.Sum256(raw)
-	hash := hex.EncodeToString(sum[:])
-	if hash != name {
-		return "", fmt.Errorf("migrate: %s content != name (%s)", name, hash)
-	}
-	if err := s.Save(&texture.Result{Hash: hash, Bytes: raw}); err != nil {
+	defer f.Close()
+	if err := s.Import(name, f); err != nil {
 		return "", err
 	}
-	return hash, nil
+	return name, nil
 }

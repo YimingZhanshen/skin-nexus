@@ -16,8 +16,11 @@ import (
 	"sync"
 	"time"
 
+	"golang.org/x/sync/singleflight"
+
 	"skin-nexus/server/internal/account"
 	"skin-nexus/server/internal/i18n"
+	"skin-nexus/server/internal/pagecache"
 	"skin-nexus/server/internal/store"
 	"skin-nexus/server/internal/union"
 )
@@ -25,37 +28,69 @@ import (
 // MountUnion registers /api/v1/union/* on the web mux when outbound is live.
 // names is the peer-name resolver (nil = never fill a name, the list shows
 // addresses exactly as before).
-func (b *Backend) MountUnion(out *union.Outbound, names *union.MemberNames) {
-	b.union = out
-	b.unionSrv = &unionServerCache{}
-	b.unionLevel = &unionLevelCache{}
+func (b *Backend) MountUnion(out *union.Outbound, names *union.MemberNames, reads *pagecache.Reads) {
+	b.unionSrv = &unionServerCache{reads: reads}
+	b.unionLevel = &unionLevelCache{reads: reads}
 	b.memberNames = names
+	b.union.Store(out)
 }
 
 // unionServerCache caches the hub server list for 60s (the list changes on
 // hub-side rotation, not per request; the UI shows it on every page open).
 type unionServerCache struct {
+	reads     *pagecache.Reads
+	refresh   singleflight.Group
 	mu        sync.Mutex
 	doc       *union.ServerList
 	fetchedAt time.Time
 }
 
+// Each caller can disconnect independently. The process owns the shared
+// callback through the last outbound log, including on cancellation.
+func unionRead[T any](ctx context.Context, reads *pagecache.Reads, g *singleflight.Group, cached func() (T, error, bool), load func(context.Context) (T, error)) (T, error) {
+	var zero T
+	if err := ctx.Err(); err != nil {
+		return zero, err
+	}
+	if value, err, ok := cached(); ok {
+		return value, err
+	}
+	wait := g.DoChan("load", func() (any, error) {
+		work, finish, err := reads.StartTimeout(ctx, unionLevelFetchTime)
+		if err != nil {
+			return zero, err
+		}
+		defer finish()
+		if value, err, ok := cached(); ok {
+			return value, err
+		}
+		return load(work)
+	})
+	select {
+	case <-ctx.Done():
+		return zero, ctx.Err()
+	case v := <-wait:
+		if v.Err != nil {
+			return zero, v.Err
+		}
+		return v.Val.(T), nil
+	}
+}
+
 func (c *unionServerCache) get(ctx context.Context, out *union.Outbound) (*union.ServerList, error) {
-	c.mu.Lock()
-	if c.doc != nil && time.Since(c.fetchedAt) < time.Minute {
-		doc := c.doc
-		c.mu.Unlock()
-		return doc, nil
-	}
-	c.mu.Unlock()
-	doc, err := out.ServerList(ctx)
-	if err != nil {
-		return nil, err
-	}
-	c.mu.Lock()
-	c.doc, c.fetchedAt = doc, time.Now()
-	c.mu.Unlock()
-	return doc, nil
+	return unionRead(ctx, c.reads, &c.refresh, func() (*union.ServerList, error, bool) {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		return c.doc, nil, c.doc != nil && time.Since(c.fetchedAt) < time.Minute
+	}, func(ctx context.Context) (*union.ServerList, error) {
+		doc, err := out.ServerList(ctx)
+		if err == nil {
+			c.mu.Lock()
+			c.doc, c.fetchedAt = doc, time.Now()
+			c.mu.Unlock()
+		}
+		return doc, err
+	})
 }
 
 // ownedPlayer resolves uuid -> player and enforces uid ownership. Accepts
@@ -100,7 +135,7 @@ func writeUnionUpstreamErr(w http.ResponseWriter, err error) {
 func (b *Backend) unionUser(w http.ResponseWriter, r *http.Request) (int64, bool) {
 	// Hot gate FIRST (2026-10-24 拍板「关闭即全 404」): a disabled module must
 	// be indistinguishable from an absent one even before authentication.
-	if b.union == nil || !b.union.Enabled() {
+	if !b.union.Load().Enabled() {
 		http.NotFound(w, r)
 		return 0, false
 	}
@@ -117,7 +152,7 @@ func (b *Backend) handleUnionServers(w http.ResponseWriter, r *http.Request) {
 	if _, ok := b.unionUser(w, r); !ok {
 		return
 	}
-	doc, err := b.unionSrv.get(r.Context(), b.union)
+	doc, err := b.unionSrv.get(r.Context(), b.union.Load())
 	if err != nil {
 		writeUnionUpstreamErr(w, err)
 		return
@@ -143,11 +178,13 @@ func (b *Backend) handleUnionServers(w http.ResponseWriter, r *http.Request) {
 // turning every page open into a fresh timeout while still picking up a real
 // change inside one session.
 type unionLevelCache struct {
-	mu     sync.Mutex
-	level  int
-	err    error
-	loaded bool
-	at     time.Time
+	reads   *pagecache.Reads
+	refresh singleflight.Group
+	mu      sync.Mutex
+	level   int
+	err     error
+	loaded  bool
+	at      time.Time
 }
 
 const (
@@ -157,31 +194,24 @@ const (
 )
 
 func (c *unionLevelCache) get(ctx context.Context, out *union.Outbound) (int, error) {
-	c.mu.Lock()
-	if c.loaded {
+	return unionRead(ctx, c.reads, &c.refresh, func() (int, error, bool) {
+		c.mu.Lock()
+		defer c.mu.Unlock()
 		ttl := unionLevelTTL
 		if c.err != nil {
 			ttl = unionLevelRetryTTL
 		}
-		if time.Since(c.at) < ttl {
-			level, err := c.level, c.err
-			c.mu.Unlock()
-			return level, err
+		return c.level, c.err, c.loaded && time.Since(c.at) < ttl
+	}, func(ctx context.Context) (int, error) {
+		level, err := out.SecurityLevelNow(ctx)
+		if ctx.Err() != nil {
+			return 0, ctx.Err()
 		}
-	}
-	c.mu.Unlock()
-
-	// Detached from the request: the answer is the same for everyone who asks in
-	// the next ten minutes, and a browser closing its tab must not leave the
-	// cache holding a cancelled-read error that every other player then inherits.
-	fctx, cancel := context.WithTimeout(context.Background(), unionLevelFetchTime)
-	defer cancel()
-	level, err := out.SecurityLevelNow(fctx)
-
-	c.mu.Lock()
-	c.level, c.err, c.loaded, c.at = level, err, true, time.Now()
-	c.mu.Unlock()
-	return level, err
+		c.mu.Lock()
+		c.level, c.err, c.loaded, c.at = level, err, true, time.Now()
+		c.mu.Unlock()
+		return level, err
+	})
 }
 
 // GET /api/v1/union/security-level — the hub's rating of this station (SL3/1/0).
@@ -192,7 +222,7 @@ func (b *Backend) handleUnionSecurityLevel(w http.ResponseWriter, r *http.Reques
 	if _, ok := b.unionUser(w, r); !ok {
 		return
 	}
-	level, err := b.unionLevel.get(r.Context(), b.union)
+	level, err := b.unionLevel.get(r.Context(), b.union.Load())
 	if err != nil {
 		writeUnionUpstreamErr(w, err)
 		return
@@ -211,7 +241,7 @@ func (b *Backend) handleUnionDetail(w http.ResponseWriter, r *http.Request) {
 		b.unionOwnErr(w, err)
 		return
 	}
-	doc, err := b.union.DetailByUUID(r.Context(), canon)
+	doc, err := b.union.Load().DetailByUUID(r.Context(), canon)
 	if err != nil {
 		writeUnionUpstreamErr(w, err)
 		return
@@ -229,7 +259,7 @@ func (b *Backend) handleUnionUnmapped(w http.ResponseWriter, r *http.Request) {
 		writeErrCode(w, http.StatusBadRequest, "missing name", i18n.MsgMissingField)
 		return
 	}
-	list, err := b.union.UnmappedByName(r.Context(), name)
+	list, err := b.union.Load().UnmappedByName(r.Context(), name)
 	if err != nil {
 		writeUnionUpstreamErr(w, err)
 		return
@@ -255,7 +285,7 @@ func (b *Backend) handleUnionBind(w http.ResponseWriter, r *http.Request) {
 		b.unionOwnErr(w, err)
 		return
 	}
-	tok, err := b.union.Bind(r.Context(), canon)
+	tok, err := b.union.Load().Bind(r.Context(), canon)
 	if err != nil {
 		writeUnionUpstreamErr(w, err)
 		return
@@ -282,7 +312,7 @@ func (b *Backend) handleUnionBindTo(w http.ResponseWriter, r *http.Request) {
 		b.unionOwnErr(w, err)
 		return
 	}
-	if err := b.union.BindTo(r.Context(), canon, body.Token); err != nil {
+	if err := b.union.Load().BindTo(r.Context(), canon, body.Token); err != nil {
 		writeUnionUpstreamErr(w, err)
 		return
 	}
@@ -307,7 +337,7 @@ func (b *Backend) handleUnionUnbind(w http.ResponseWriter, r *http.Request) {
 		b.unionOwnErr(w, err)
 		return
 	}
-	if err := b.union.Unbind(r.Context(), canon); err != nil {
+	if err := b.union.Load().Unbind(r.Context(), canon); err != nil {
 		writeUnionUpstreamErr(w, err)
 		return
 	}
@@ -341,7 +371,7 @@ func (b *Backend) handleUnionRemapUUID(w http.ResponseWriter, r *http.Request) {
 		writeErrCode(w, http.StatusBadRequest, "target UUID is not valid", i18n.MsgPlayerUUIDBad)
 		return
 	}
-	if err := b.union.RemapUUID(r.Context(), me, target); err != nil {
+	if err := b.union.Load().RemapUUID(r.Context(), me, target); err != nil {
 		writeUnionUpstreamErr(w, err)
 		return
 	}

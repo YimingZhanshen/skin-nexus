@@ -42,7 +42,7 @@ func (e *Error) Status() int {
 		return http.StatusNotFound
 	case CodeLimit, CodeNotOwned, CodeForbidden, CodeViolationReupload:
 		return http.StatusForbidden
-	case CodeNameTaken, CodeDuplicatePub, CodeInUse, CodeBusy:
+	case CodeNameTaken, CodeDuplicatePub, CodeInUse, CodeBusy, i18n.MsgConflict:
 		return http.StatusConflict
 	case CodeInvalidName, CodeInvalid, CodeTypeMismatch,
 		CodeSourceURLReq, CodeSourceURLBad,

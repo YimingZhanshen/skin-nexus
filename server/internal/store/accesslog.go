@@ -55,10 +55,15 @@ func (m *Mysql) InsertAccessLog(ctx context.Context, e accesslog.Entry) error {
 	} else if e.Capture.OutcomePending {
 		// The recorder logged before the response line existed. Observe hands
 		// the finished status and total duration back here, so the row the
-		// operator reads is not the half-measured one. Same detached context
-		// the insert used; a failure is logged and dropped, never surfaced.
+		// operator reads is not the half-measured one. The insert's context
+		// has expired by response end, so admit this update separately.
 		detailID := id
 		accesslog.OnResponseEnd(ctx, func(status int, durationMS int64) {
+			ctx, finish, err := m.SharedReads().StartTimeout(ctx, 2*time.Second)
+			if err != nil {
+				return
+			}
+			defer finish()
 			if err := m.UpdateAccessDetailOutcome(ctx, detailID, status, durationMS); err != nil {
 				logAccessDetailFailure(detailID, err)
 			}

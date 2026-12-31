@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"skin-nexus/server/internal/dbx"
+	"skin-nexus/server/internal/dialect"
 	"skin-nexus/server/internal/metrics"
 )
 
@@ -151,6 +152,22 @@ func (s *Store) List(ctx context.Context, plugin, state string, page, perPage in
 	return out, total, rows.Err()
 }
 
+// RecoverExpiredLeases settles cancellations abandoned by a dead worker.
+// Running leases remain reclaimable by Claim, which counts each reclaim.
+func (s *Store) RecoverExpiredLeases(ctx context.Context, now time.Time) error {
+	now = now.UTC()
+	res, err := s.db.ExecContext(ctx, `UPDATE host_jobs SET state='cancelled', lease_owner='', lease_until=NULL,
+ finished_at=?, updated_at=? WHERE state='cancelling' AND (lease_until IS NULL OR lease_until<=?)`, now, now, now)
+	if err != nil {
+		return err
+	}
+	n, _ := res.RowsAffected()
+	for range n {
+		metrics.Jobs.Inc("cancelled")
+	}
+	return nil
+}
+
 // Claim leases one queued job, or reclaims a running job whose lease expired.
 func (s *Store) Claim(ctx context.Context, worker string, now time.Time, lease time.Duration) (*Job, error) {
 	now = now.UTC()
@@ -204,8 +221,8 @@ func (s *Store) Claim(ctx context.Context, worker string, now time.Time, lease t
 }
 
 // SaveStep persists the cursor and releases the lease so the next tick can
-// claim the job again. Keeping the lease would stall every step until it
-// expires (30s), which also delays cancel/resume past the one-step budget.
+// claim the job again. Production leases last 90s, while a single handler
+// step has at most 30s. Only abandoned work needs to wait for lease expiry.
 // delay lets a plugin space upstream calls without blocking its VM.
 func (s *Store) SaveStep(ctx context.Context, id, worker string, cursor []byte, progress int, message string, delay time.Duration) (bool, error) {
 	if delay < 0 {
@@ -254,6 +271,20 @@ func (s *Store) MarkCancelled(ctx context.Context, id, worker string) error {
 	return nil
 }
 
+// SettleCancellation closes the race between an operator request and a
+// worker's guarded Finish, Fail, Requeue or SaveStep. An old lease owner
+// cannot affect a resumed or reclaimed job.
+func (s *Store) SettleCancellation(ctx context.Context, id, worker string) error {
+	now := time.Now().UTC()
+	res, err := s.db.ExecContext(ctx, `UPDATE host_jobs SET state='cancelled', lease_owner='', lease_until=NULL,
+ finished_at=?, updated_at=? WHERE id=? AND state='cancelling' AND lease_owner=?`, now, now, id, worker)
+	if err != nil {
+		return err
+	}
+	recordTransition(res, "cancelled")
+	return nil
+}
+
 // recordTransition counts a terminal state change only when the UPDATE
 // actually moved a row: a WHERE clause that matched nothing changed nothing,
 // and a counter that says otherwise draws a completion rate that never
@@ -284,7 +315,7 @@ func (s *Store) Fail(ctx context.Context, id, worker string, cause error, attemp
 	}
 	res, err := s.db.ExecContext(ctx,
 		`UPDATE host_jobs SET state='failed', attempts=?, last_error=?, lease_owner='', lease_until=NULL,
-		 finished_at=?, updated_at=? WHERE id=? AND lease_owner=?`,
+		 finished_at=?, updated_at=? WHERE id=? AND state='running' AND lease_owner=?`,
 		attempts, msg, now, now, id, worker)
 	if err != nil {
 		return err
@@ -328,6 +359,13 @@ func (s *Store) Resume(ctx context.Context, id string) error {
 		return ErrNotFound
 	}
 	return nil
+}
+
+// PurgePlugin supports standalone hosts with a queue but no platform store.
+// The SQL platform deletes these rows with the rest of the plugin's data.
+func (s *Store) PurgePlugin(ctx context.Context, plugin string) error {
+	_, err := s.db.Statements(ctx).ExecContext(ctx, "DELETE FROM host_jobs WHERE plugin=?", plugin)
+	return err
 }
 
 // DeleteFailed removes one dead-letter job. Only state='failed' rows can be
@@ -395,8 +433,42 @@ func (s *Store) DeleteFailedBefore(ctx context.Context, before time.Time) (int64
 
 func (s *Store) PausePlugin(ctx context.Context, plugin string) error {
 	now := time.Now().UTC()
-	_, err := s.db.ExecContext(ctx,
+	_, err := s.db.Statements(ctx).ExecContext(ctx,
 		`UPDATE host_jobs SET state='paused', updated_at=? WHERE plugin=? AND state='queued'`, now, plugin)
+	return err
+}
+
+const HandlerUnavailable = "plugin handler unavailable. Restore a compatible version to resume."
+
+// ParkClaim releases an unavailable handler's lease without reopening the
+// claim window or spending an attempt. Cancellation still wins the race.
+func (s *Store) ParkClaim(ctx context.Context, id, worker string) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE host_jobs SET state='paused', last_error=?, lease_owner='', lease_until=NULL,
+		updated_at=? WHERE id=? AND state='running' AND lease_owner=?`, HandlerUnavailable, time.Now().UTC(), id, worker)
+	return err
+}
+
+// ReconcileHandlers uses the actual installed job VM's registrations.
+// During activation this participates in the same transaction as metadata.
+func (s *Store) ReconcileHandlers(ctx context.Context, plugin string, handlers []string) error {
+	now := time.Now().UTC()
+	stmt := s.db.Statements(ctx)
+	where := " WHERE plugin=? AND state IN ('queued','paused')"
+	args := []any{HandlerUnavailable, now, plugin}
+	if len(handlers) > 0 {
+		where += " AND handler NOT IN " + dialect.Placeholders(len(handlers))
+		for _, name := range handlers {
+			args = append(args, name)
+		}
+	}
+	if _, err := stmt.ExecContext(ctx, `UPDATE host_jobs SET state='paused', last_error=?, updated_at=?`+where, args...); err != nil || len(handlers) == 0 {
+		return err
+	}
+	resume := []any{now.Truncate(time.Millisecond), now, HandlerUnavailable, plugin}
+	resume = append(resume, args[3:]...)
+	_, err := stmt.ExecContext(ctx, `UPDATE host_jobs SET state='queued', run_after=?, updated_at=?,
+		last_error=CASE WHEN last_error=? THEN NULL ELSE last_error END
+		WHERE plugin=? AND state='paused' AND handler IN `+dialect.Placeholders(len(handlers)), resume...)
 	return err
 }
 
@@ -405,7 +477,7 @@ func (s *Store) PausePlugin(ctx context.Context, plugin string) error {
 func (s *Store) ResumePausedByPlugin(ctx context.Context, plugin string) error {
 	now := time.Now().UTC()
 	runAfter := now.Truncate(time.Millisecond)
-	_, err := s.db.ExecContext(ctx,
+	_, err := s.db.Statements(ctx).ExecContext(ctx,
 		`UPDATE host_jobs SET state='queued', run_after=?, updated_at=?
 		 WHERE plugin=? AND state='paused'`, runAfter, now, plugin)
 	return err

@@ -2,38 +2,43 @@ package plugin
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"math"
 	"sort"
+	"strings"
 	"sync"
+	"sync/atomic"
 )
 
 // ConfigSchema is the supported JSON Schema subset. It deliberately supports
 // only what the generated admin form and runtime can validate identically;
 // exotic JSON Schema keywords are rejected by parseConfigSchema.
 type ConfigSchema struct {
-	Raw    json.RawMessage
-	Fields []*ConfigField
-	ByName map[string]*ConfigField
-	Order  []string
+	Raw     json.RawMessage
+	Fields  []*ConfigField
+	ByName  map[string]*ConfigField
+	Order   []string
+	secrets []secretField
 }
 
 type ConfigField struct {
-	Name        string
-	Type        string
-	Title       string
-	Description string
-	UI          string
-	Secret      bool
-	Required    bool
-	Default     any
-	Enum        []any
-	Minimum     *float64
-	Maximum     *float64
-	Items       string
-	Properties  []*ConfigField
-	ByName      map[string]*ConfigField
+	Name           string
+	Type           string
+	Title          string
+	Description    string
+	UI             string
+	Secret         bool
+	Required       bool
+	Default        any
+	Enum           []any
+	Minimum        *float64
+	Maximum        *float64
+	Items          string
+	sensitiveItems bool
+	Properties     []*ConfigField
+	ByName         map[string]*ConfigField
 }
 
 type ConfigError struct {
@@ -84,6 +89,9 @@ func parseConfigSchema(raw json.RawMessage) (*ConfigSchema, error) {
 		s.ByName[name] = f
 		s.Order = append(s.Order, name)
 	}
+	if err := s.indexSecrets(nil, s.Fields); err != nil {
+		return nil, err
+	}
 	return s, nil
 }
 
@@ -118,6 +126,9 @@ func parseConfigField(name string, raw json.RawMessage, required bool) (*ConfigF
 		f.Type = "string"
 	}
 	if def.Format == "secret" || f.UI == "password" {
+		if f.Type != "string" {
+			return nil, fmt.Errorf("config field %q: secret must be a string", name)
+		}
 		f.Secret = true
 	}
 	if f.UI == "" {
@@ -156,13 +167,16 @@ func parseConfigField(name string, raw json.RawMessage, required bool) (*ConfigF
 	}
 	if f.Type == "array" {
 		var items struct {
-			Type string `json:"type"`
+			Type   string `json:"type"`
+			Format string `json:"format"`
+			XUI    string `json:"x-ui"`
 		}
 		if len(def.Items) > 0 {
 			if err := json.Unmarshal(def.Items, &items); err != nil {
 				return nil, fmt.Errorf("config field %q items: %w", name, err)
 			}
 		}
+		f.sensitiveItems = items.Format == "secret" || items.XUI == "password"
 		if items.Type == "" {
 			items.Type = "string"
 		}
@@ -272,6 +286,9 @@ func validateField(f *ConfigField, v any, path string) (any, error) {
 		s, ok := v.(string)
 		if !ok {
 			return nil, &ConfigError{Path: path, Message: "must be a string"}
+		}
+		if f.Secret && f.Required && s == "" {
+			return nil, &ConfigError{Path: path, Message: "required"}
 		}
 		if len(s) > 64<<10 {
 			return nil, &ConfigError{Path: path, Message: "string too long"}
@@ -474,30 +491,115 @@ func defaultsForFields(fields []*ConfigField) map[string]any {
 	return out
 }
 
-// SecretFields returns the top-level keys that must be encrypted at rest.
+// Keep top-level names in the admin API. The SQL store encodes those
+// separately from this reserved namespace. A digest of a JSON array fits the 100
+// character SQL column regardless of depth and distinguishes ["a.b"] from
+// ["a","b"]. Reserve its namespace even across changes of schema.
+const nestedPrefix = "~nested:"
+const secretMask = "********"
+
+type secretField struct {
+	parents   []string
+	name, key string
+}
+
+func secretAt(parents []string, name string) secretField {
+	f := secretField{parents: append([]string(nil), parents...), name: name, key: name}
+	if len(parents) > 0 {
+		encoded, _ := json.Marshal(append(parents, name))
+		f.key = fmt.Sprintf("%s%x", nestedPrefix, sha256.Sum256(encoded))
+	}
+	return f
+}
+
+func (s *ConfigSchema) indexSecrets(parents []string, fields []*ConfigField) error {
+	var siblings []secretField
+	for _, f := range fields {
+		if f.sensitiveItems {
+			return fmt.Errorf("config field %q: array items cannot be secrets", f.Name)
+		}
+		if f.Secret {
+			if len(parents) == 0 && strings.HasPrefix(strings.ToLower(f.Name), nestedPrefix) {
+				return fmt.Errorf("config field %q: reserved secret key", f.Name)
+			}
+			for _, other := range siblings {
+				if strings.EqualFold(other.name, f.Name) {
+					return fmt.Errorf("secret fields %q and %q differ only in case", other.name, f.Name)
+				}
+			}
+			field := secretAt(parents, f.Name)
+			siblings = append(siblings, field)
+			s.secrets = append(s.secrets, field)
+		} else if len(f.Properties) > 0 {
+			before := len(s.secrets)
+			if err := s.indexSecrets(append(parents, f.Name), f.Properties); err != nil {
+				return err
+			}
+			if before != len(s.secrets) && f.Default != nil {
+				return fmt.Errorf("config field %q: groups containing secrets must use individual field defaults", f.Name)
+			}
+		}
+	}
+	return nil
+}
+
+// Create missing parents only to restore an actual stored value. Leave
+// malformed inputs intact for Normalize to reject.
+func (f secretField) parent(values map[string]any, create bool) map[string]any {
+	for _, name := range f.parents {
+		child, ok := values[name].(map[string]any)
+		if !ok {
+			if !create || values[name] != nil {
+				return nil
+			}
+			child = map[string]any{}
+			values[name] = child
+		}
+		values = child
+	}
+	return values
+}
+
+// Drop only empty ancestor objects on the way out. Unrelated settings,
+// including siblings waiting for their own secret import, stay intact.
+func (f secretField) removeEmptyPath(values map[string]any) bool {
+	changed := false
+	for {
+		obj := f.parent(values, false)
+		if _, exists := obj[f.name]; exists {
+			delete(obj, f.name)
+			changed = true
+		}
+		if len(obj) > 0 || len(f.parents) == 0 {
+			return changed
+		}
+		last := len(f.parents) - 1
+		f.name, f.parents = f.parents[last], f.parents[:last]
+	}
+}
+
 func (s *ConfigSchema) SecretFields() map[string]bool {
 	out := map[string]bool{}
-	for _, f := range s.Fields {
-		if f.Secret {
-			out[f.Name] = true
-		}
+	for _, f := range s.secrets {
+		out[f.key] = true
 	}
 	return out
 }
 
+func (s *ConfigSchema) stripSecrets(values map[string]any) {
+	for _, f := range s.secrets {
+		delete(f.parent(values, false), f.name)
+	}
+}
+
 // MaskSecrets returns a copy safe for admin display.
 func (s *ConfigSchema) MaskSecrets(values map[string]any) map[string]any {
-	out := map[string]any{}
-	for k, v := range values {
-		if f := s.ByName[k]; f != nil && f.Secret {
-			if str, ok := v.(string); ok && str != "" {
-				out[k] = "********"
-			} else {
-				out[k] = ""
-			}
-			continue
+	out := cloneJSON(values).(map[string]any)
+	for _, f := range s.secrets {
+		obj := f.parent(out, false)
+		if v, ok := obj[f.name]; ok && v != "" {
+			obj[f.name] = secretMask
 		}
-		out[k] = cloneJSON(v)
 	}
 	return out
 }
@@ -506,8 +608,11 @@ func (s *ConfigSchema) MaskSecrets(values map[string]any) map[string]any {
 // plugin VM. Admin updates replace the map atomically; plugins never see the
 // persisted ciphertext.
 type configState struct {
-	mu     sync.RWMutex
-	values map[string]any
+	mu            sync.RWMutex
+	uncertain     atomic.Bool // refresh from SQL before using this generation again
+	values        map[string]any
+	readErr       error             // incomplete durable snapshot, never a source for writes
+	importSecrets map[string]string // guarded by beginChange until activation or save commits
 }
 
 func newConfigState(values map[string]any) *configState {

@@ -21,10 +21,10 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 	"unicode/utf8"
 
+	"skin-nexus/server/internal/pagecache"
 	"skin-nexus/server/internal/theme"
 )
 
@@ -81,38 +81,23 @@ type Engine struct {
 	opts   OptionStore
 	themes *theme.Registry
 
-	mu       sync.Mutex
-	cached   Settings
-	cachedAt time.Time
+	cache pagecache.Cache[Settings]
 }
 
 func NewEngine(opts OptionStore, themes *theme.Registry) *Engine {
-	return &Engine{opts: opts, themes: themes}
+	return &Engine{opts: opts, themes: themes, cache: pagecache.Cache[Settings]{Reads: pagecache.ReadsFor(opts)}}
 }
 
 // Settings returns the current appearance config (60s cache).
 func (e *Engine) Settings(ctx context.Context) Settings {
-	e.mu.Lock()
-	if !e.cachedAt.IsZero() && time.Since(e.cachedAt) < time.Minute {
-		s := e.cached
-		e.mu.Unlock()
-		return s
-	}
-	e.mu.Unlock()
+	s, _ := e.cache.Get(ctx, time.Minute, e.loadSettings)
+	return s
+}
 
-	var s Settings
-	get := func(k string) string {
-		if v, ok, err := e.opts.GetOption(ctx, k); err == nil && ok {
-			return v
-		}
-		return ""
-	}
-	s.ActiveTheme = get("active_theme")
-	s.CustomCSS = get("custom_css")
-	s.CustomJS = get("custom_js")
-	s.CustomHead = get("custom_head_html")
-	s.FooterText = get("footer_text")
-	if raw := get("footer_links"); raw != "" {
+func (e *Engine) loadSettings(ctx context.Context) (Settings, error) {
+	vals, err := pagecache.Options(ctx, e.opts, []string{"active_theme", "custom_css", "custom_js", "custom_head_html", "footer_text", "footer_links"})
+	s := Settings{ActiveTheme: vals["active_theme"], CustomCSS: vals["custom_css"], CustomJS: vals["custom_js"], CustomHead: vals["custom_head_html"], FooterText: vals["footer_text"]}
+	if raw := vals["footer_links"]; raw != "" {
 		var links []FooterLink
 		if err := json.Unmarshal([]byte(raw), &links); err == nil {
 			s.FooterLinks = sanitizeFooterLinks(links)
@@ -122,10 +107,7 @@ func (e *Engine) Settings(ctx context.Context) Settings {
 		s.FooterLinks = []FooterLink{}
 	}
 
-	e.mu.Lock()
-	e.cached, e.cachedAt = s, time.Now()
-	e.mu.Unlock()
-	return s
+	return s, err
 }
 
 // Save persists the appearance config and busts the cache. An invalid or
@@ -179,9 +161,7 @@ func (e *Engine) Save(ctx context.Context, s Settings) error {
 			return err
 		}
 	}
-	e.mu.Lock()
-	e.cachedAt = time.Time{}
-	e.mu.Unlock()
+	e.cache.Invalidate()
 	return nil
 }
 

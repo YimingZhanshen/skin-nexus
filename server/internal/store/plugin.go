@@ -2,10 +2,14 @@ package store
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"errors"
-	"skin-nexus/server/internal/dialect"
+	"strings"
 	"time"
+
+	"skin-nexus/server/internal/dialect"
 )
 
 // PluginMeta mirrors one plugin_meta row. Manifest/Config are raw JSON so the
@@ -85,10 +89,16 @@ func scanPluginMeta(row interface{ Scan(...any) error }) (*PluginMeta, error) {
 }
 
 func (m *Mysql) GetPluginMeta(ctx context.Context, name string) (*PluginMeta, error) {
-	return scanPluginMeta(m.db.QueryRowContext(ctx,
-		`SELECT name, version, hook_api, runtime, manifest, config, schema_version,
+	stmt := m.db.Statements(ctx)
+	query := `SELECT name, version, hook_api, runtime, manifest, config, schema_version,
 		        source, trust, signer, checksum, state, last_error, installed_at, updated_at
-		   FROM plugin_meta WHERE name = ?`, name))
+		   FROM plugin_meta WHERE name = ?`
+	if stmt != m.db {
+		// Serialize all configuration and lifecycle writes on this row.
+		// File-backed SQLite takes its writer lock at BEGIN IMMEDIATE.
+		query += m.Engine().LockSQL()
+	}
+	return scanPluginMeta(stmt.QueryRowContext(ctx, query, name))
 }
 
 func (m *Mysql) UpsertPluginMeta(ctx context.Context, p PluginMeta) error {
@@ -118,14 +128,39 @@ func (m *Mysql) UpsertPluginMeta(ctx context.Context, p PluginMeta) error {
 	if err != nil {
 		return err
 	}
-	_, err = m.db.ExecContext(ctx, q,
+	_, err = m.db.Statements(ctx).ExecContext(ctx, q,
 		p.Name, p.Version, p.HookAPI, p.Runtime, nullableBytes(p.Manifest), nullableBytes(p.Config),
 		p.SchemaVersion, p.Source, p.Trust, p.Signer, p.Checksum, p.State, nullableStr(p.LastError), installed, now)
 	return err
 }
 
+// ListEnabledPlugins also finds names whose live directory or metadata is
+// missing. The enable option survives a failed load and is authoritative.
+func (m *Mysql) ListEnabledPlugins(ctx context.Context) ([]string, error) {
+	if err := m.settlePluginActivations(ctx); err != nil {
+		return nil, err
+	}
+	rows, err := m.db.Statements(ctx).QueryContext(ctx,
+		`SELECT k FROM options WHERE k LIKE 'plugin!_enabled:%' ESCAPE '!' AND v = '1' ORDER BY k`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var names []string
+	for rows.Next() {
+		var key string
+		if err := rows.Scan(&key); err != nil {
+			return nil, err
+		}
+		if name, ok := strings.CutPrefix(key, "plugin_enabled:"); ok {
+			names = append(names, name)
+		}
+	}
+	return names, rows.Err()
+}
+
 func (m *Mysql) ListPluginMeta(ctx context.Context) ([]PluginMeta, error) {
-	rows, err := m.db.QueryContext(ctx,
+	rows, err := m.db.Statements(ctx).QueryContext(ctx,
 		`SELECT name, version, hook_api, runtime, manifest, config, schema_version,
 		        source, trust, signer, checksum, state, last_error, installed_at, updated_at
 		   FROM plugin_meta ORDER BY name`)
@@ -145,7 +180,7 @@ func (m *Mysql) ListPluginMeta(ctx context.Context) ([]PluginMeta, error) {
 }
 
 func (m *Mysql) UpdatePluginState(ctx context.Context, name, state, lastErr string) error {
-	_, err := m.db.ExecContext(ctx,
+	_, err := m.db.Statements(ctx).ExecContext(ctx,
 		`UPDATE plugin_meta SET state=?, last_error=?, updated_at=? WHERE name=?`,
 		state, nullableStr(lastErr), m.now().UTC(), name)
 	return err
@@ -153,7 +188,14 @@ func (m *Mysql) UpdatePluginState(ctx context.Context, name, state, lastErr stri
 
 func (m *Mysql) GetPluginConfig(ctx context.Context, name string) ([]byte, error) {
 	var cfg sql.NullString
-	err := m.db.QueryRowContext(ctx, `SELECT config FROM plugin_meta WHERE name = ?`, name).Scan(&cfg)
+	stmt := m.db.Statements(ctx)
+	query := "SELECT config FROM plugin_meta WHERE name = ?"
+	if stmt != m.db {
+		// An acknowledgement can be lost while the server is still
+		// committing. Settle that write before reading its secret rows.
+		query += m.Engine().LockSQL()
+	}
+	err := stmt.QueryRowContext(ctx, query, name).Scan(&cfg)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -167,17 +209,60 @@ func (m *Mysql) GetPluginConfig(ctx context.Context, name string) ([]byte, error
 }
 
 func (m *Mysql) SetPluginConfig(ctx context.Context, name string, config []byte) error {
-	_, err := m.db.ExecContext(ctx,
+	stmt := m.db.Statements(ctx)
+	res, err := stmt.ExecContext(ctx,
 		`UPDATE plugin_meta SET config=?, updated_at=? WHERE name=?`,
 		nullableBytes(config), m.now().UTC(), name)
+	if err != nil {
+		return err
+	}
+	n, err := res.RowsAffected()
+	if err != nil || n == 1 {
+		return err
+	}
+	// The primary key permits at most one match. MySQL can report zero
+	// changed rows for an identical write within the same clock tick.
+	if n != 0 {
+		return errors.New("store: unexpected plugin configuration row count")
+	}
+	if m.Engine() != dialect.MySQL {
+		return ErrNotFound
+	}
+	var one int
+	err = stmt.QueryRowContext(ctx, "SELECT 1 FROM plugin_meta WHERE name=?"+m.Engine().LockSQL(), name).Scan(&one)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrNotFound
+	}
 	return err
+}
+
+// Nested paths already use ~nested:<hex>. Use a disjoint part of the
+// reserved namespace for literal top-level names. Only lowercase ASCII
+// digests participate in new upserts, even under a folding SQL collation.
+func secretStorageKey(key string) string {
+	if strings.HasPrefix(key, "~nested:") {
+		return key
+	}
+	sum := sha256.Sum256([]byte(key))
+	return "~nested:top:" + hex.EncodeToString(sum[:])
+}
+
+func (m *Mysql) secretKeyColumn() string {
+	if m.Engine() == dialect.MySQL {
+		// A legacy name must match byte for byte, including trailing spaces.
+		return "BINARY k"
+	}
+	return "k"
 }
 
 func (m *Mysql) GetPluginSecret(ctx context.Context, plugin, key string) (*PluginSecret, error) {
 	var s PluginSecret
-	err := m.db.QueryRowContext(ctx,
-		`SELECT ciphertext, nonce, key_version FROM plugin_secrets WHERE plugin=? AND k=?`,
-		plugin, key).Scan(&s.Ciphertext, &s.Nonce, &s.KeyVersion)
+	stored := secretStorageKey(key)
+	col := m.secretKeyColumn()
+	err := m.db.Statements(ctx).QueryRowContext(ctx,
+		`SELECT ciphertext, nonce, key_version FROM plugin_secrets WHERE plugin=? AND `+col+
+			` IN (?,?) ORDER BY CASE WHEN `+col+`=? THEN 0 ELSE 1 END LIMIT 1`,
+		plugin, stored, key, stored).Scan(&s.Ciphertext, &s.Nonce, &s.KeyVersion)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -198,12 +283,17 @@ func (m *Mysql) SetPluginSecret(ctx context.Context, plugin, key string, s Plugi
 	if err != nil {
 		return err
 	}
-	_, err = m.db.ExecContext(ctx, q, plugin, key, s.Ciphertext, s.Nonce, s.KeyVersion, m.now().UTC())
+	stored := secretStorageKey(key)
+	stmt := m.db.Statements(ctx)
+	_, err = stmt.ExecContext(ctx, q, plugin, stored, s.Ciphertext, s.Nonce, s.KeyVersion, m.now().UTC())
+	if err == nil && stored != key {
+		_, err = stmt.ExecContext(ctx, `DELETE FROM plugin_secrets WHERE plugin=? AND `+m.secretKeyColumn()+`=?`, plugin, key)
+	}
 	return err
 }
 
 func (m *Mysql) DeletePluginSecret(ctx context.Context, plugin, key string) error {
-	_, err := m.db.ExecContext(ctx, `DELETE FROM plugin_secrets WHERE plugin=? AND k=?`, plugin, key)
+	_, err := m.db.Statements(ctx).ExecContext(ctx, `DELETE FROM plugin_secrets WHERE plugin=? AND `+m.secretKeyColumn()+` IN (?,?)`, plugin, secretStorageKey(key), key)
 	return err
 }
 
@@ -212,7 +302,7 @@ func (m *Mysql) GetPluginKV(ctx context.Context, plugin, ns, key string) (string
 		v       string
 		expires sql.NullTime
 	)
-	err := m.db.QueryRowContext(ctx,
+	err := m.db.Statements(ctx).QueryRowContext(ctx,
 		`SELECT v, expires_at FROM plugin_kv
 		  WHERE plugin=? AND ns=? AND k=? AND (expires_at IS NULL OR expires_at > ?)`,
 		plugin, ns, key, m.now().UTC()).Scan(&v, &expires)
@@ -237,12 +327,12 @@ func (m *Mysql) SetPluginKV(ctx context.Context, plugin, ns, key, value string, 
 	if err != nil {
 		return err
 	}
-	_, err = m.db.ExecContext(ctx, q, plugin, ns, key, value, expiresAt, m.now().UTC())
+	_, err = m.db.Statements(ctx).ExecContext(ctx, q, plugin, ns, key, value, expiresAt, m.now().UTC())
 	return err
 }
 
 func (m *Mysql) DeletePluginKV(ctx context.Context, plugin, ns, key string) error {
-	_, err := m.db.ExecContext(ctx, `DELETE FROM plugin_kv WHERE plugin=? AND ns=? AND k=?`, plugin, ns, key)
+	_, err := m.db.Statements(ctx).ExecContext(ctx, `DELETE FROM plugin_kv WHERE plugin=? AND ns=? AND k=?`, plugin, ns, key)
 	return err
 }
 
@@ -267,7 +357,7 @@ func (m *Mysql) ListPluginKV(ctx context.Context, plugin, ns, prefix string, lim
 		limit = 100
 	}
 	pred, prefixArgs := m.prefixMatch("k", prefix)
-	rows, err := m.db.QueryContext(ctx,
+	rows, err := m.db.Statements(ctx).QueryContext(ctx,
 		`SELECT ns, k, v, expires_at, updated_at FROM plugin_kv
 		  WHERE plugin=? AND ns=? AND `+pred+`
 		    AND (expires_at IS NULL OR expires_at > ?)
@@ -297,7 +387,7 @@ func (m *Mysql) ListPluginKV(ctx context.Context, plugin, ns, prefix string, lim
 
 func (m *Mysql) CountPluginKV(ctx context.Context, plugin string) (int, error) {
 	var n int
-	err := m.db.QueryRowContext(ctx,
+	err := m.db.Statements(ctx).QueryRowContext(ctx,
 		`SELECT COUNT(*) FROM plugin_kv WHERE plugin=?
 		  AND (expires_at IS NULL OR expires_at > ?)`, plugin, m.now().UTC()).Scan(&n)
 	return n, err
@@ -307,7 +397,7 @@ func (m *Mysql) SweepPluginKV(ctx context.Context, limit int) (int64, error) {
 	if limit <= 0 {
 		limit = 500
 	}
-	res, err := m.db.ExecContext(ctx,
+	res, err := m.db.Statements(ctx).ExecContext(ctx,
 		// DELETE ... LIMIT is a MySQL extension. The row keys come from a
 		// derived table so MySQL does not see the delete target inside its own
 		// subquery, and PostgreSQL gets the one spelling it accepts.
@@ -327,7 +417,7 @@ func (m *Mysql) GetPluginDoc(ctx context.Context, plugin, coll, id string) (*Plu
 		d   PluginDoc
 		doc string
 	)
-	err := m.db.QueryRowContext(ctx,
+	err := m.db.Statements(ctx).QueryRowContext(ctx,
 		`SELECT coll, id, doc, created_at, updated_at FROM plugin_docs WHERE plugin=? AND coll=? AND id=?`,
 		plugin, coll, id).Scan(&d.Collection, &d.ID, &doc, &d.CreatedAt, &d.UpdatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -348,12 +438,12 @@ func (m *Mysql) PutPluginDoc(ctx context.Context, plugin, coll, id string, doc [
 	if err != nil {
 		return err
 	}
-	_, err = m.db.ExecContext(ctx, q, plugin, coll, id, doc, m.now().UTC())
+	_, err = m.db.Statements(ctx).ExecContext(ctx, q, plugin, coll, id, doc, m.now().UTC())
 	return err
 }
 
 func (m *Mysql) DeletePluginDoc(ctx context.Context, plugin, coll, id string) error {
-	_, err := m.db.ExecContext(ctx, `DELETE FROM plugin_docs WHERE plugin=? AND coll=? AND id=?`, plugin, coll, id)
+	_, err := m.db.Statements(ctx).ExecContext(ctx, `DELETE FROM plugin_docs WHERE plugin=? AND coll=? AND id=?`, plugin, coll, id)
 	return err
 }
 
@@ -362,7 +452,7 @@ func (m *Mysql) ListPluginDocs(ctx context.Context, plugin, coll, prefix string,
 		limit = 100
 	}
 	pred, prefixArgs := m.prefixMatch("id", prefix)
-	rows, err := m.db.QueryContext(ctx,
+	rows, err := m.db.Statements(ctx).QueryContext(ctx,
 		`SELECT coll, id, doc, created_at, updated_at FROM plugin_docs
 		  WHERE plugin=? AND coll=? AND `+pred+`
 		  ORDER BY id LIMIT ?`,
@@ -388,14 +478,14 @@ func (m *Mysql) ListPluginDocs(ctx context.Context, plugin, coll, prefix string,
 
 func (m *Mysql) CountPluginDocs(ctx context.Context, plugin, coll string) (int, error) {
 	var n int
-	err := m.db.QueryRowContext(ctx,
+	err := m.db.Statements(ctx).QueryRowContext(ctx,
 		`SELECT COUNT(*) FROM plugin_docs WHERE plugin=? AND coll=?`, plugin, coll).Scan(&n)
 	return n, err
 }
 
 func (m *Mysql) PluginMigrationApplied(ctx context.Context, plugin string, version int) (bool, error) {
 	var n int
-	err := m.db.QueryRowContext(ctx,
+	err := m.db.Statements(ctx).QueryRowContext(ctx,
 		`SELECT COUNT(*) FROM plugin_migrations WHERE plugin=? AND version=?`, plugin, version).Scan(&n)
 	if err != nil {
 		return false, err
@@ -408,7 +498,7 @@ func (m *Mysql) RecordPluginMigration(ctx context.Context, plugin string, versio
 	if err != nil {
 		return err
 	}
-	_, err = m.db.ExecContext(ctx, q, plugin, version)
+	_, err = m.db.Statements(ctx).ExecContext(ctx, q, plugin, version)
 	return err
 }
 
@@ -418,24 +508,29 @@ func (m *Mysql) DeletePluginData(ctx context.Context, plugin string) error {
 		return err
 	}
 	defer tx.Rollback()
+	// Match the activation/configuration lock order, including job cleanup.
 	for _, q := range []string{
+		`DELETE FROM plugin_meta WHERE name=?`,
+		`DELETE FROM host_jobs WHERE plugin=?`,
 		`DELETE FROM plugin_kv WHERE plugin=?`,
 		`DELETE FROM plugin_docs WHERE plugin=?`,
 		`DELETE FROM plugin_secrets WHERE plugin=?`,
 		`DELETE FROM plugin_migrations WHERE plugin=?`,
 		`DELETE FROM plugin_install_tx WHERE plugin=?`,
-		`DELETE FROM plugin_meta WHERE name=?`,
 	} {
 		if _, err := tx.ExecContext(ctx, q, plugin); err != nil {
 			return err
 		}
+	}
+	if _, err := tx.ExecContext(ctx, "DELETE FROM options WHERE k IN (?,?)", "plugin_enabled:"+plugin, "plugin_activation:"+plugin); err != nil {
+		return err
 	}
 	return tx.Commit()
 }
 
 func (m *Mysql) PluginMigrationLatest(ctx context.Context, plugin string) (int, error) {
 	var v sql.NullInt64
-	err := m.db.QueryRowContext(ctx,
+	err := m.db.Statements(ctx).QueryRowContext(ctx,
 		`SELECT MAX(version) FROM plugin_migrations WHERE plugin=?`, plugin).Scan(&v)
 	if err != nil {
 		return 0, err

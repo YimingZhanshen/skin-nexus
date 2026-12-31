@@ -30,6 +30,8 @@ type PluginMetaRecord struct {
 // host-table access here.
 type PlatformStore interface {
 	StateStore
+	ListEnabledPlugins(ctx context.Context) ([]string, error)
+	WithPluginActivation(context.Context, func(context.Context) error) error
 
 	GetPluginConfig(ctx context.Context, name string) ([]byte, bool, error)
 	SetPluginConfig(ctx context.Context, name string, raw []byte) error
@@ -82,15 +84,20 @@ func (m *Manager) platformStore() PlatformStore {
 }
 
 func (m *Manager) enabledOption(ctx context.Context, name string) bool {
-	if st := m.platformStore(); st != nil {
-		v, ok, err := st.GetOption(ctx, optionKey(name))
-		return err == nil && ok && v == "1"
+	on, _ := m.readEnabledOption(ctx, name)
+	return on
+}
+
+func (m *Manager) readEnabledOption(ctx context.Context, name string) (bool, error) {
+	st := m.cfg.State
+	if m.cfg.Store != nil {
+		st = m.cfg.Store
 	}
-	if m.cfg.State == nil {
-		return false
+	if st == nil {
+		return false, nil
 	}
-	v, ok, err := m.cfg.State.GetOption(ctx, optionKey(name))
-	return err == nil && ok && v == "1"
+	v, ok, err := st.GetOption(ctx, optionKey(name))
+	return ok && v == "1", err
 }
 
 func (m *Manager) setEnabledOption(ctx context.Context, name string, on bool) error {

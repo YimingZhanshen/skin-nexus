@@ -14,6 +14,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"log/slog"
 	"mime"
@@ -26,6 +27,7 @@ import (
 	"runtime/debug"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"time"
@@ -45,6 +47,7 @@ import (
 	"skin-nexus/server/internal/metrics"
 	"skin-nexus/server/internal/migrate"
 	"skin-nexus/server/internal/oidc"
+	"skin-nexus/server/internal/pagecache"
 	"skin-nexus/server/internal/plugin"
 	"skin-nexus/server/internal/publicapi"
 	"skin-nexus/server/internal/ratelimit"
@@ -336,6 +339,7 @@ func main() {
 	slog.Info("theme market", "market", cfg.ThemeMarketURL, "trustKeys", len(themeTrustKeys), "themesDir", cfg.ThemesDir)
 
 	accessLog := accesslog.New(st.InsertAccessLog)
+	defer accessLog.Shutdown()
 	// Diagnostic mode (2026-11-05 拍板): the same switch the panel API writes.
 	// While `access_detail_until` is in the future, each logged request also
 	// gets an access_log_details row (headers/body excerpt/credential, see
@@ -371,6 +375,7 @@ func main() {
 			trustKeys = keys
 		}
 	}
+	jobsReady := make(chan struct{})
 	pluginHost := plugin.NewHost(plugin.RuntimeConfig{
 		Dir:             cfg.PluginsDir,
 		StateDir:        cfg.PluginStateDir,
@@ -378,6 +383,7 @@ func main() {
 		MarketURL:       cfg.PluginMarketURL,
 		UploadMax:       cfg.PluginUploadMax,
 		Jobs:            jobs.New(st.DBX()),
+		JobsReady:       jobsReady,
 		HostVersion:     version,
 		State:           st,
 		Store:           pluginStore{st: st},
@@ -409,7 +415,9 @@ func main() {
 	})
 	slog.Info("plugins", "market", cfg.PluginMarketURL, "trustKeys", len(trustKeys), "stateDir", cfg.PluginStateDir, "uploadMax", cfg.PluginUploadMax)
 	if err := pluginHost.Load(cfg.PluginsDir); err != nil {
-		slog.Info("plugins: load", "plugins_dir", cfg.PluginsDir, "error", err)
+		// CheckGuard keeps protected operations unavailable if Load could
+		// not establish the enabled set. Keep diagnostics accessible.
+		slog.Error("plugins: startup discovery or reconciliation failed", "plugins_dir", cfg.PluginsDir, "error", err)
 	} else if n := len(pluginHost.List()); n > 0 {
 		slog.Info("plugins: scanned from", "n", n, "plugins_dir", cfg.PluginsDir)
 	}
@@ -427,7 +435,7 @@ func main() {
 	// local key live (zero-surface semantics preserved).
 	unionCtx, unionCancel := context.WithCancel(context.Background())
 	defer unionCancel()
-	ustack := newUnionStack(unionCtx, st, cfg, version, signer)
+	ustack := newUnionStack(unionCtx, st, cfg, version, signer, accessLog)
 	// Optional server access is always assembled for the panel hot toggle. The
 	// store reference is inert until the gate opens and a session is presented.
 	sastack := newServerAccessStack(st, st, cfg)
@@ -535,14 +543,10 @@ func main() {
 	// 旁路：nil 安全、写失败吞掉，任何情况下不改变协议响应。保留 90 天，
 	// 每 6h 清一次。
 	yggAPI.SetAccess(accessLog)
-	if unionOut != nil {
-		unionOut.SetAccess(accessLog)
-	}
-	go func() {
-		ticker := time.NewTicker(6 * time.Hour)
-		defer ticker.Stop()
-		for range ticker.C {
-			bg := context.Background()
+	maintenanceCtx, stopMaintenance := context.WithCancel(context.Background())
+	var maintenance sync.WaitGroup
+	maintenance.Go(func() {
+		runMaintenanceLoop(maintenanceCtx, 6*time.Hour, func(bg context.Context) {
 			if n, err := st.PurgeAccessLogs(bg, 90*24*time.Hour); err == nil && n > 0 {
 				slog.Info("access_logs: purged rows older than 90d", "count", n)
 			}
@@ -591,16 +595,22 @@ func main() {
 			} else if n > 0 {
 				slog.Info("indexnow_submissions: purged accepted rows older than 90d", "count", n)
 			}
-		}
-	}()
+		})
+	})
 	backend := webapi.New(st, ts, yggSvc)
+	// Keep a wedged SMTP service independent of hub and indexing capacity.
+	backend.MailTasks = jobs.NewBackground(8, 64)
+	backend.UnionTasks = jobs.NewBackground(8, 128)
 	// IndexNow (2026-11-15 拍板：默认关 + 面板开关): the env seeds the
 	// default, the panel toggle is read per call, and enabling submits site
 	// URLs to Microsoft/Bing. The endpoint is a protocol constant — nothing
 	// here is user-influenced routing.
 	indexNow := &indexnow.Client{
+		Tasks: jobs.NewBackground(4, 64),
 		Enabled: func() bool {
-			if v, ok, err := st.GetOption(context.Background(), "indexnow_enabled"); err == nil && ok {
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			defer cancel()
+			if v, ok, err := st.GetOption(ctx, "indexnow_enabled"); err == nil && ok {
 				return v == "1" || v == "true"
 			}
 			return cfg.IndexNowEnabled
@@ -780,6 +790,7 @@ func main() {
 		}
 	}
 	rateLimiter := ratelimit.New(cfg.RateLimitAuth, 10*time.Minute, cfg.LoginFailLimit, 15*time.Minute)
+	defer rateLimiter.Stop()
 	yggSvc.Limiter = rateLimiter
 	backend.Limiter = rateLimiter
 	// Launcher two-factor (M3.3): an account with TOTP confirmed on the web
@@ -788,7 +799,7 @@ func main() {
 	yggSvc.TOTP = st
 	yggSvc.TotpHint = func(lang string) string { return webi18n.T(lang, "ui.yggTotpHint") }
 	if unionOut != nil {
-		backend.MountUnion(unionOut, ustack.names) // registers /api/v1/union/* (zero surface when disabled)
+		backend.MountUnion(unionOut, ustack.names, &ustack.reads)
 	}
 	pub := publicapi.New(st, ts)
 	pub.TextureURL = pluginHost.TextureURL
@@ -830,7 +841,7 @@ func main() {
 	admin.OnSettingChanged = func(key, value string) {
 		switch key {
 		case "union_enabled":
-			ustack.setEnabled(context.Background(), value == "1")
+			ustack.setEnabled(unionCtx, value == "1")
 			slog.Info("union: hot toggle", "value", value)
 		case "union_api_root":
 			if err := ustack.setAPIRoot(value); err != nil {
@@ -864,22 +875,12 @@ func main() {
 	// Dashboard storage card: sum of texture files on disk (the textures
 	// table has no size column; schema is frozen — walk the dir instead).
 	// Small file counts (hundreds); no cache needed, failures degrade to "—".
-	admin.StorageBytes = func() (int64, error) {
-		var total int64
-		err := filepath.WalkDir(cfg.TexturesDir, func(_ string, d fs.DirEntry, err error) error {
-			if err != nil || d.IsDir() {
-				return err
-			}
-			if info, err := d.Info(); err == nil {
-				total += info.Size()
-			}
-			return nil
+	diskUsage := pagecache.Cache[int64]{Reads: st.SharedReads()}
+	admin.StorageBytes = func(ctx context.Context) (int64, error) {
+		return diskUsage.Get(ctx, 15*time.Second, func(ctx context.Context) (int64, error) {
+			return textureDiskUsage(ctx, cfg.TexturesDir)
 		})
-		return total, err
 	}
-	// Settings panel: env-derived fallbacks; option values win per request.
-	// B4 keys use blessing原名 defaults (config/options.php) so the panel
-	// shows what an un-set option actually behaves as.
 	admin.SettingsDefaults = map[string]string{
 		"site_name":              cfg.SiteName,
 		"server_name":            cfg.ServerName,
@@ -945,48 +946,13 @@ func main() {
 			}
 		}
 	}
-	// Union profile lifecycle on user deletion (2026-10-23 hardening):
-	// announce SyncProfileDelete per player so the hub (and cross-site
-	// clients) retire the profiles — best-effort async, 5s bound per
-	// announcement, never blocks or fails the admin response. Failures are
-	// audited with a FRESH context (the sync ctx is the thing that just
-	// expired) and logged — same shape as webapi's union_sync_create_failed.
-	admin.OnUserDeleted = func(uid int64, players [][2]string) {
-		if unionOut == nil || !unionOut.Enabled() {
-			return
-		}
-		go func() {
-			for _, p := range players {
-				uuid, name := p[0], p[1]
-				ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-				err := unionOut.SyncProfileDelete(ctx, uuid)
-				cancel()
-				if err != nil {
-					st.InsertAudit(context.Background(), 0, "union_sync_delete_failed",
-						map[string]interface{}{"uid": uid, "uuid": uuid, "name": name, "error": err.Error()})
-					slog.Warn("union sync delete failed", "uid", uid, "uuid", uuid, "name", name, "error", err)
-				}
-			}
-		}()
-	}
+	admin.OnUserDeleted = backend.SyncDeletedAccount
 	admin.SetSharedClientID(cfg.SharedClientID) // guards shared launcher client deletion
 	// Admin player deletion (B3): same best-effort union announcement as
 	// user deletion — retire the profile on the hub so cross-site clients
 	// stop seeing it.
 	admin.OnPlayerDeleted = func(uuid, name string) {
-		if unionOut == nil || !unionOut.Enabled() {
-			return
-		}
-		go func() {
-			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-			err := unionOut.SyncProfileDelete(ctx, uuid)
-			cancel()
-			if err != nil {
-				st.InsertAudit(context.Background(), 0, "union_sync_delete_failed",
-					map[string]interface{}{"uuid": uuid, "name": name, "error": err.Error()})
-				slog.Warn("union sync delete failed (admin player)", "uuid", uuid, "name", name, "error", err)
-			}
-		}()
+		backend.SyncProfileDelete(context.Background(), uuid, name)
 	}
 	// Admin player rename: this path writes through the store, so it does not
 	// pass the account service where the other rename announcement lives — the
@@ -1080,16 +1046,8 @@ func main() {
 		root.Handle("/api/v1/oidc/", oidcProvider.DeviceAPIHandler())
 	}
 	if unionAPI != nil {
-		// 1 MiB body cap (MUA review P2): /api/union/* verified its signature
-		// over io.ReadAll — an unbounded body was a memory DoS surface.
-		// ustack.gate = hot union_enabled check (2026-10-24 拍板): routes stay
-		// mounted, switched off = whole subtree 404.
-		root.Handle("/api/union/", ustack.gate(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if r.Body != nil {
-				r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
-			}
-			unionAPI.Handler().ServeHTTP(w, r)
-		})))
+		// Verifier owns the signed body limit, including large UUID batches.
+		root.Handle("/api/union/", ustack.gate(unionAPI.Handler()))
 		root.Handle("GET /api/union/member/oauth2/grant", ustack.gate(unionGrantHandler(unionGrant, unionOut, st)))
 	}
 	root.Handle("/api/v1/", backend.Handler())
@@ -1176,6 +1134,8 @@ func main() {
 	// catch-all below; private textures render only for their owner (noindex).
 	root.HandleFunc("GET /skinlib/{tid}", texturePageHandler(st, seoEng, appearEng, cfg.SiteName, cfg.BaseURL, pluginHost.TextureURL, pluginHost.SlotHTMLContext))
 	// Public landing page data (counts + featured library cards + login state).
+	var landingCache landingStatsCache
+	landingCache.cache.Reads = st.SharedReads()
 	landingFn := func(r *http.Request) landingData {
 		ctx := r.Context()
 		d := landingData{Lang: webi18n.ResolveLang(r), SiteName: cfg.SiteName, SiteURL: cfg.BaseURL}
@@ -1192,16 +1152,11 @@ func main() {
 		stats, _ := landingCache.get(ctx, func(ctx context.Context) (landingStats, error) {
 			var s landingStats
 			var err error
-			if s.Users, err = st.CountUsers(ctx); err != nil {
+			s.Users, s.Players, s.Textures, err = st.HomeCounts(ctx)
+			if err != nil {
 				return s, err
 			}
-			if s.Players, err = st.CountPlayers(ctx); err != nil {
-				return s, err
-			}
-			if s.Textures, err = st.CountTextures(ctx); err != nil {
-				return s, err
-			}
-			rows, _, err := st.SkinlibList(ctx, store.SkinlibOpts{Sort: "likes", Page: 1, PerPage: 8})
+			rows, err := st.FeaturedCards(ctx)
 			if err != nil {
 				return s, err
 			}
@@ -1287,30 +1242,52 @@ func main() {
 		logx.Fatal("serveraccess retention", "error", err)
 	}
 	defer sastack.stopRetention()
+	// The account bridge, Union hooks and all other services are now wired.
+	close(jobsReady)
 	serveErr := make(chan error, 1)
 	go func() { serveErr <- srv.ListenAndServe() }()
 
 	stop := make(chan os.Signal, 1)
 	signal.Notify(stop, os.Interrupt, syscall.SIGTERM)
+	var listenErr error
 	select {
-	case err := <-serveErr:
-		if err != nil && !errors.Is(err, http.ErrServerClosed) {
-			logx.Fatal("server: listen failed", "addr", addr, "error", err)
-		}
+	case listenErr = <-serveErr:
 	case sig := <-stop:
-		// Docker/systemd stop sends SIGTERM: drain in-flight requests instead
-		// of dropping uploads and texture downloads mid-response. 8s stays
-		// inside Docker's default 10s stop timeout before SIGKILL.
 		slog.Info("received signal, shutting down", "sig", sig)
-		unionCancel()
-		indexNowCancel()
-		_ = pluginHost.Close()
-		sastack.stopRetention()
-		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
-		defer cancel()
-		if err := srv.Shutdown(ctx); err != nil {
-			slog.Info("graceful shutdown", "error", err)
-		}
+	}
+	signal.Stop(stop)
+
+	// One 9s grace, up to 8s for HTTP. On expiry the queues, plugin jobs
+	// and activation recovery receive cancellation. This is a drain budget,
+	// not a hard process kill: join in-flight cleanup before closing SQL.
+	grace, finish := context.WithTimeout(context.Background(), 9*time.Second)
+	defer finish()
+	// Stop renderer admission and wake capacity waiters immediately, even
+	// while HTTP is draining. An encoder already running must still finish.
+	var shutdown sync.WaitGroup
+	shutdown.Go(av.renders.work.Shutdown)
+	// HTTP handlers and claimed plugin jobs can both commit a retirement.
+	// Keep Union admission open until both have joined, even on forced drain.
+	if err := backend.UnionTasks.DrainAfter(grace, func() error {
+		return drainAndStop(grace, srv, func() {
+			stopMaintenance()
+			unionCancel()
+			indexNowCancel()
+			for _, queue := range []*jobs.Background{backend.MailTasks, indexNow.Tasks} {
+				shutdown.Go(func() { queue.Shutdown(grace) })
+			}
+			shutdown.Go(st.SharedReads().Shutdown)
+			shutdown.Go(ustack.wait)
+			shutdown.Go(func() { _ = pluginHost.Shutdown(grace) })
+			maintenance.Wait()
+			shutdown.Wait()
+		})
+	}); err != nil {
+		slog.Warn("forced HTTP close", "error", err)
+	}
+	accessLog.Shutdown()
+	if listenErr != nil && !errors.Is(listenErr, http.ErrServerClosed) {
+		logx.Fatal("server: listen failed", "addr", addr, "error", listenErr)
 	}
 }
 
@@ -1383,7 +1360,8 @@ func resolveBaseURL(getOpt func(key string) (string, bool), envDef string) strin
 
 func textureHandler(ts *texture.Store) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		f, err := ts.Open(r.PathValue("hash"))
+		hash := r.PathValue("hash")
+		f, err := ts.Open(hash)
 		if err != nil {
 			w.WriteHeader(http.StatusNotFound)
 			return
@@ -1391,6 +1369,7 @@ func textureHandler(ts *texture.Store) http.HandlerFunc {
 		defer f.Close()
 		// Content-addressed: immutable cache is safe (hash = filename).
 		w.Header().Set("Content-Type", "image/png")
+		w.Header().Set("ETag", `"`+hash+`"`)
 		w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
 		http.ServeContent(w, r, "", zeroTime(), f)
 	}
@@ -1455,9 +1434,42 @@ func isKnownSPAPath(p string, uiPath func(string) bool) bool {
 	return strings.HasPrefix(p, "user/")
 }
 
+// Validate the decoded URL before translating slashes. A single rooted
+// open supplies both the metadata and the bytes, even during a deployment.
+func serveSPAAsset(w http.ResponseWriter, r *http.Request, dir, p string) bool {
+	if p == "index.html" || !fs.ValidPath(p) || strings.ContainsAny(p, "\\:") || staticPathIn(dir, p) == "" {
+		return false
+	}
+	for part := range strings.SplitSeq(p, "/") {
+		if strings.HasPrefix(part, ".") {
+			return false
+		}
+	}
+	f, err := os.OpenInRoot(dir, filepath.FromSlash(p))
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	st, err := f.Stat()
+	if err != nil || !st.Mode().IsRegular() {
+		return false
+	}
+	cache := "no-cache"
+	switch {
+	case strings.HasPrefix(p, "assets/") && hashedAsset(path.Base(p)):
+		cache = "public, max-age=31536000, immutable"
+	case p == "favicon.svg" || p == "favicon.ico" || p == "manifest.webmanifest":
+		cache = "public, max-age=86400"
+	}
+	w.Header().Set("Cache-Control", cache)
+	// A metadata validator is weak and can also validate the gzip variant.
+	w.Header().Set("ETag", fmt.Sprintf(`W/"%x-%x"`, st.ModTime().UnixNano(), st.Size()))
+	http.ServeContent(w, r, path.Base(p), st.ModTime(), f)
+	return true
+}
+
 func spaHandler(dir string, seoEng *seo.Engine, appearEng *appearance.Engine, siteName string, landing func(*http.Request) landingData, loggedIn func(*http.Request) bool, skinlib skinlibLister, uiPath func(string) bool) http.Handler {
 	if st, err := os.Stat(dir); err == nil && st.IsDir() {
-		fs := http.FileServer(http.Dir(dir))
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			persistLang(w, r)
 			p := strings.TrimPrefix(r.URL.Path, "/")
@@ -1467,79 +1479,66 @@ func spaHandler(dir string, seoEng *seo.Engine, appearEng *appearance.Engine, si
 				// The landing hero varies by session (login CTA, unread badge);
 				// a shared cache must not hand one visitor another's state.
 				w.Header().Set("Cache-Control", "private")
-				w.Header().Set("Vary", "Cookie")
+				w.Header().Add("Vary", "Cookie")
+				w.Header().Add("Vary", "Accept-Language")
 				_, _ = w.Write([]byte(html))
 				return
 			}
-			inject := !strings.HasPrefix(p, "api/")
-			if inject {
-				// Read-only probe, but an escaping path would still reveal which
-				// files exist outside dir, so contain it before statting. Join
-				// already cleans ".." segments; the prefix check catches the rest.
-				// dir itself has to be cleaned too: with a relative config like
-				// "web/dist" on Windows, Join produces "web\dist\…" while the
-				// raw prefix is "web/dist/", so no asset ever matched and the
-				// whole SPA 404'd on a Windows-hosted site.
-				if full := staticPathIn(dir, p); full != "" {
-					if fi, err := os.Stat(full); err == nil && !fi.IsDir() && p != "index.html" {
-						inject = false // real asset file
-					}
-				}
+			if strings.HasPrefix(p, "api/") {
+				http.NotFound(w, r)
+				return
+			}
+			if serveSPAAsset(w, r, dir, p) {
+				return
 			}
 			// Unknown SPA paths get a real 404 (2026-10-27 逻辑修复：软 404 —
 			// 任何未知 URL 都曾 200 返回登录卡，爬虫把它们当内容页收进索引).
 			// Known shell routes: auth flows, device verification, the public
 			// skinlib list and the /user/* launcher-deep-link family.
-			if inject && !isKnownSPAPath(p, uiPath) {
+			if !isKnownSPAPath(p, uiPath) {
 				writeTexNotFound(r.Context(), w, siteName, appearEng, webi18n.ResolveLang(r), "notfound.titlePage", "notfound.page")
 				return
 			}
-			if inject {
-				raw, err := os.ReadFile(dir + "/index.html")
-				if err != nil {
-					http.Error(w, "index missing", http.StatusInternalServerError)
-					return
-				}
-				html := string(raw)
-				meta := pageMetaFor(p)
-				meta.Copy = seoCopyFor(webi18n.ResolveLang(r))
-				// The library list is the one SPA route that is public content a
-				// crawler is asked to index, so its first page ships in the HTML:
-				// Bing says critical content must not live behind client-side
-				// rendering, and AI crawlers do not run JavaScript at all.
-				if strings.TrimRight(p, "/") == "skinlib" {
-					// The list is for crawlers and cold anonymous loads. A signed-in
-					// viewer boots the interactive app, so the shell must not also
-					// ship them the crawler list first — that swap is the double
-					// render (index.html's "swap is the first paint" only holds when
-					// JS beats the first paint; under latency it does not).
-					signedIn := loggedIn != nil && loggedIn(r)
-					if !signedIn {
-						if block, pm, ok := prerenderSkinlib(r.Context(), r, skinlib, siteName); ok {
-							html = injectAppContent(html, block)
-							meta = pm
-						}
-					}
-				}
-				html = seoEng.RenderHeadWith(r.Context(), html, meta)
-				html = appearEng.Render(r.Context(), html)
-				w.Header().Set("Content-Type", "text/html; charset=utf-8")
-				w.Header().Set("Cache-Control", "no-cache")
-				_, _ = w.Write([]byte(html))
+			index, err := os.OpenInRoot(dir, "index.html")
+			if err != nil {
+				http.Error(w, "index missing", http.StatusInternalServerError)
 				return
 			}
-			// Vite emits content-hashed chunks; those are safe to cache for a
-			// year. Fixed-name files (viewer.js) must revalidate.
-			if strings.HasPrefix(p, "assets/") {
-				if hashedAsset(path.Base(p)) {
-					w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
-				} else {
-					w.Header().Set("Cache-Control", "no-cache")
-				}
-			} else if p == "favicon.svg" || p == "favicon.ico" || p == "manifest.webmanifest" {
-				w.Header().Set("Cache-Control", "public, max-age=86400")
+			const maxShellBytes = 8 << 20
+			raw, err := io.ReadAll(io.LimitReader(index, maxShellBytes+1))
+			index.Close()
+			if err != nil || len(raw) > maxShellBytes {
+				http.Error(w, "index missing", http.StatusInternalServerError)
+				return
 			}
-			fs.ServeHTTP(w, r)
+			html := string(raw)
+			meta := pageMetaFor(p)
+			meta.Copy = seoCopyFor(webi18n.ResolveLang(r))
+			// The library list is the one SPA route that is public content a
+			// crawler is asked to index, so its first page ships in the HTML:
+			// Bing says critical content must not live behind client-side
+			// rendering, and AI crawlers do not run JavaScript at all.
+			if strings.TrimRight(p, "/") == "skinlib" {
+				// The list is for crawlers and cold anonymous loads. A signed-in
+				// viewer boots the interactive app, so the shell must not also
+				// ship them the crawler list first — that swap is the double
+				// render (index.html's "swap is the first paint" only holds when
+				// JS beats the first paint; under latency it does not).
+				signedIn := loggedIn != nil && loggedIn(r)
+				if !signedIn {
+					if block, pm, ok := prerenderSkinlib(r.Context(), r, skinlib, siteName); ok {
+						html = injectAppContent(html, block)
+						meta = pm
+					}
+				}
+			}
+			html = seoEng.RenderHeadWith(r.Context(), html, meta)
+			html = appearEng.Render(r.Context(), html)
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			w.Header().Set("Cache-Control", "no-cache")
+			w.Header().Add("Vary", "Cookie")
+			w.Header().Add("Vary", "Accept-Language")
+			_, _ = w.Write([]byte(html))
 		})
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

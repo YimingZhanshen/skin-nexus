@@ -180,7 +180,7 @@ func (s *Service) uploadTexture(ctx context.Context, uid int64, typ, model strin
 	}); ge != nil {
 		return TextureView{}, false, ge
 	}
-	res, err := texture.Process(bytes.NewReader(png), texture.Type(typ))
+	res, err := texture.ProcessBytes(png, texture.Type(typ))
 	if err != nil {
 		// One code per reason. A player who sent 100×100 needs to hear the
 		// numbers they typed, not "the file could not be parsed" — that sentence
@@ -216,12 +216,21 @@ func (s *Service) uploadTexture(ctx context.Context, uid int64, typ, model strin
 		reused bool
 		dupped bool
 	}
+	if err := ctx.Err(); err != nil {
+		return TextureView{}, false, errf(CodeInternal, "upload cancelled", err)
+	}
+	staged, err := s.Textures.Stage(res.Hash, bytes.NewReader(res.Bytes))
+	if err != nil {
+		slog.Warn("texture staging failed", "error", err)
+		return TextureView{}, false, errf(CodeInternal, "could not save the texture file", err)
+	}
+	defer staged.Discard()
 	failMsg := ""
 	lockErr := s.Store.WithHashLock(ctx, res.Hash, func(ctx context.Context) error {
 		// The verdict has to outlive the row it was written about. Once a struck
 		// texture is hard-deleted there is nothing left in `textures` to refuse these
 		// bytes, so the tombstone is what says no — and it says no before the file is
-		// written, so a refusal leaves nothing for an orphan sweep to find.
+		// published, so a refusal leaves nothing for an orphan sweep to find.
 		struck, err := s.Store.ViolationTombstoned(ctx, typ, res.Hash)
 		if err != nil {
 			return err
@@ -229,7 +238,7 @@ func (s *Service) uploadTexture(ctx context.Context, uid int64, typ, model strin
 		if struck {
 			return errStruckContent
 		}
-		if err := s.Textures.Save(res); err != nil {
+		if err := staged.Publish(); err != nil {
 			failMsg = "could not save the texture file"
 			return err
 		}

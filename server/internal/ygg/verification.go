@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"time"
 
 	"skin-nexus/server/internal/plugin"
 )
@@ -237,20 +236,5 @@ func parseOfficialIdentity(body []byte) (uuid, name string, ok bool) {
 }
 
 func (s *Service) scopedLiveJoin(ctx context.Context, player Player, serverID, serverIP string) (JoinSession, error) {
-	scanner, ok := s.store.(interface {
-		FindLiveJoins(context.Context, string, time.Time) ([]JoinSession, error)
-	})
-	if !ok {
-		return JoinSession{}, errors.New("live join lookup unsupported")
-	}
-	joins, err := scanner.FindLiveJoins(ctx, player.UUID, s.now())
-	if err != nil {
-		return JoinSession{}, err
-	}
-	for _, join := range joins {
-		if join.ServerID == serverID && (serverIP == "" || join.ServerIP == "" || sameIP(join.ServerIP, serverIP)) {
-			return join, nil
-		}
-	}
-	return JoinSession{}, ErrSessionNotFound
+	return s.matchLiveJoin(ctx, player, serverID, serverIP, errors.New("live join lookup unsupported"))
 }

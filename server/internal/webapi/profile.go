@@ -6,6 +6,7 @@ package webapi
 // with ownership checks, blessing UserController parity.
 
 import (
+	"errors"
 	"net/http"
 	"os"
 	"strconv"
@@ -141,10 +142,15 @@ func (b *Backend) handleAccountDelete(w http.ResponseWriter, r *http.Request) {
 		writeErrCode(w, http.StatusUnauthorized, "wrong account or password", i18n.MsgCredentials)
 		return
 	}
-	if err := b.Store.DeleteUser(r.Context(), uid); err != nil {
+	write, published := store.OrderProfileCommit(r.Context())
+	defer published()
+	retired, err := b.Store.DeleteUserReturningProfiles(write, uid)
+	if err != nil {
 		writeInternal(r, w, err)
 		return
 	}
+	b.SyncDeletedAccount(uid, retired)
+	published()
 	if b.OnUserLifecycle != nil {
 		b.OnUserLifecycle(r.Context(), plugin.UserLifecycleEvent{Kind: "deleted", UserID: uid})
 	}
@@ -178,18 +184,15 @@ func (b *Backend) handleAvatarSet(w http.ResponseWriter, r *http.Request) {
 		writeErrCode(w, http.StatusBadRequest, "textureId is not valid", i18n.MsgTextureBadID)
 		return
 	}
-	owner, err := b.Store.TextureOwner(r.Context(), req.TextureID)
-	if err != nil || owner != uid {
+	err = b.Store.SetUserAvatar(r.Context(), uid, req.TextureID)
+	switch {
+	case errors.Is(err, store.ErrNotFound), errors.Is(err, store.ErrForbidden):
 		writeErrCode(w, http.StatusForbidden, "not yours", i18n.MsgTextureNotOwner)
 		return
-	}
-	// Type gate (legacy TextureController.php:141 parity: 422 unless the
-	// texture is a skin) — a cape must never become an avatar.
-	if typ, err := b.Store.TextureType(r.Context(), req.TextureID); err != nil || typ != "skin" {
+	case errors.Is(err, store.ErrSlotTypeMismatch):
 		writeErrCode(w, http.StatusUnprocessableEntity, "only a skin can be used as the avatar", i18n.MsgTextureAvatarSkin)
 		return
-	}
-	if err := b.Store.SetUserAvatar(r.Context(), uid, req.TextureID); err != nil {
+	case err != nil:
 		writeInternal(r, w, err)
 		return
 	}

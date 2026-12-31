@@ -412,7 +412,9 @@ func TestInboundSelfDescriptionShape(t *testing.T) {
 		cfg.UnionOAuth2 = true
 	}, nil)
 	f.api.SetServerListVersion("9")
-	f.api.SetPrivateKeyVersion("4")
+	if err := f.signer.RestoreKey(privPEM(t, f.hubKey), "4"); err != nil {
+		t.Fatal(err)
+	}
 
 	rec := f.call(t, http.MethodGet, "/api/union/member/", "")
 	if rec.Code != http.StatusOK {

@@ -4,11 +4,13 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"skin-nexus/server/internal/dbx"
-	"skin-nexus/server/internal/dialect"
 	"strconv"
 	"strings"
 	"time"
+
+	"skin-nexus/server/internal/dbx"
+	"skin-nexus/server/internal/dialect"
+	"skin-nexus/server/internal/ygg"
 )
 
 // Admin player management (B3 管理面板对齐, 2026-10-24): list / rename /
@@ -19,6 +21,7 @@ import (
 // q (optional) matches player name, owner nickname, or exact owner uid when
 // numeric. uidFilter > 0 narrows to one owner (texture picker support).
 func (m *Mysql) AdminPlayers(ctx context.Context, q string, uidFilter int64, page, size int) ([]map[string]interface{}, int, error) {
+	size = listSize(size)
 	q = strings.TrimSpace(q)
 	where := ""
 	var args []interface{}
@@ -86,18 +89,70 @@ func (m *Mysql) AdminPlayers(ctx context.Context, q string, uidFilter int64, pag
 // (its PK) follows, keeping the identity stable across renames. A name
 // collision on either table → ErrDuplicate (rolled back as one tx).
 func (m *Mysql) AdminRenamePlayer(ctx context.Context, pid int64, newName string) error {
-	var one int
-	if err := m.db.QueryRowContext(ctx, `SELECT id FROM players WHERE id = ?`, pid).Scan(&one); err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return ErrNotFound
-		}
-		return err
+	_, err := m.renamePlayer(ctx, pid, 0, nil, newName)
+	return err
+}
+
+// RenameOwnedPlayer serializes with account deletion and rechecks the owner
+// seen by the caller before guards or validation ran.
+func (m *Mysql) RenameOwnedPlayer(ctx context.Context, pid, uid int64, newName string) error {
+	if uid <= 0 {
+		return ErrNotFound
 	}
-	tx, err := m.db.BeginTx(ctx, nil)
+	_, err := m.renamePlayer(ctx, pid, uid, nil, newName)
+	return err
+}
+
+var ErrPlayerUUIDDrift = errors.New("store: UUID changed during rename")
+var ErrPlayerNameChanged = errors.New("store: player name changed before rename")
+
+type PlayerRename struct {
+	PreviousName string
+	Player       ygg.Player
+}
+
+// RenameOwnedPlayerReturningProfile returns one committed snapshot for the
+// response, audit and Union. A concurrent remap is allowed. Changing the
+// old name invalidates the approval, even on case-insensitive databases.
+func (m *Mysql) RenameOwnedPlayerReturningProfile(ctx context.Context, pid, uid int64, expectedOldName, newName string) (PlayerRename, error) {
+	if uid <= 0 {
+		return PlayerRename{}, ErrNotFound
+	}
+	return m.renamePlayer(ctx, pid, uid, &expectedOldName, newName)
+}
+
+func (m *Mysql) renamePlayer(ctx context.Context, pid, owner int64, expectedOldName *string, newName string) (PlayerRename, error) {
+	var result PlayerRename
+	err := m.identityTx(ctx, func(tx *dbx.Tx) error {
+		return m.renamePlayerTx(ctx, tx, pid, owner, expectedOldName, newName, &result)
+	})
+	if err != nil {
+		return PlayerRename{}, err
+	}
+	return result, nil
+}
+
+func (m *Mysql) renamePlayerTx(ctx context.Context, tx *dbx.Tx, pid, owner int64, expectedOldName *string, newName string, result *PlayerRename) error {
+	if owner != 0 {
+		if err := lockUser(ctx, tx, owner); err != nil {
+			return err
+		}
+	}
+	var uid int64
+	err := tx.QueryRowContext(ctx, "SELECT uid,name FROM players WHERE id=?"+tx.Engine().LockSQL(), pid).Scan(&uid, &result.PreviousName)
+	if errors.Is(err, sql.ErrNoRows) || err == nil && owner != 0 && uid != owner {
+		return ErrNotFound
+	}
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback()
+	if expectedOldName != nil && result.PreviousName != *expectedOldName {
+		return ErrPlayerNameChanged
+	}
+	mappings, err := lockPlayerMappings(ctx, tx, []int64{pid})
+	if err != nil {
+		return err
+	}
 	// players.updated_at must be written here: only MySQL refreshes it via
 	// ON UPDATE CURRENT_TIMESTAMP, so without an explicit column the panel's
 	// updatedAt goes stale on PG/SQLite (store portability, W0 scan A1).
@@ -132,7 +187,23 @@ func (m *Mysql) AdminRenamePlayer(ctx context.Context, pid int64, newName string
 		now, pid, now, now); err != nil {
 		return err
 	}
-	return tx.Commit()
+	result.Player, err = scanPlayerRow(tx.QueryRowContext(ctx, playerSelect+" WHERE p.id=?", pid))
+	if err != nil {
+		return err
+	}
+	// Check zero drift while the locks are held. A later remap cannot
+	// invalidate an already committed rename or change its notification.
+	var uuid string
+	if len(mappings) > 0 {
+		uuid = mappings[0].uuid
+	}
+	if result.Player.UUID != uuid {
+		return ErrPlayerUUIDDrift
+	}
+	if uuid != "" {
+		m.reserveProfiles(ctx, uuid)
+	}
+	return nil
 }
 
 // AllProfileUUIDs returns every (uuid, name) pair for the union roster push
@@ -156,19 +227,33 @@ func (m *Mysql) AllProfileUUIDs(ctx context.Context) (map[string]string, error) 
 	return out, rows.Err()
 }
 
-// AdminSetPlayerOwner re-homes a character. The caller (adminapi) validates
-// that the target user exists; the caller also revokes the OLD owner's ygg
+// AdminSetPlayerOwner locks the new account before moving the player.
+// The caller (adminapi) also revokes the OLD owner's ygg
 // tokens (hygiene: their launcher profile selection pointed here).
 func (m *Mysql) AdminSetPlayerOwner(ctx context.Context, pid, uid int64) error {
-	var one int
-	if err := m.db.QueryRowContext(ctx, `SELECT id FROM players WHERE id = ?`, pid).Scan(&one); err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return ErrNotFound
-		}
+	tx, err := m.db.BeginTx(ctx, nil)
+	if err != nil {
 		return err
 	}
-	_, err := m.db.ExecContext(ctx,
-		`UPDATE players SET uid = ?, updated_at = ? WHERE id = ?`, uid, m.now(), pid)
+	defer tx.Rollback()
+	if err := lockUser(ctx, tx, uid); err != nil {
+		return err
+	}
+	if err := lockPlayer(ctx, tx, pid); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE players SET uid = ?, updated_at = ? WHERE id = ?`, uid, m.now(), pid); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func lockPlayer(ctx context.Context, tx *dbx.Tx, pid int64) error {
+	var one int
+	err := tx.QueryRowContext(ctx, "SELECT 1 FROM players WHERE id=?"+tx.Engine().LockSQL(), pid).Scan(&one)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrNotFound
+	}
 	return err
 }
 
@@ -179,32 +264,59 @@ func (m *Mysql) AdminSetPlayerOwner(ctx context.Context, pid, uid int64) error {
 // and the client falls back to profile selection. Returns the (uuid, name)
 // pair captured BEFORE deletion for the best-effort union hub announcement.
 func (m *Mysql) AdminDeletePlayer(ctx context.Context, pid int64) (uuid, name string, err error) {
-	if err = m.db.QueryRowContext(ctx,
-		`SELECT COALESCE(u.uuid,''), p.name FROM players p
-		 LEFT JOIN uuid_map u ON u.player_id = p.id WHERE p.id = ?`, pid).
-		Scan(&uuid, &name); err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			err = ErrNotFound
-		}
-		return "", "", err
+	return m.deletePlayer(ctx, pid, 0)
+}
+
+// DeleteOwnedPlayer hides missing and transferred players alike. Only the
+// explicit administrative operation can omit the owner constraint.
+func (m *Mysql) DeleteOwnedPlayer(ctx context.Context, pid, uid int64) (string, string, error) {
+	if uid <= 0 {
+		return "", "", ErrNotFound
 	}
-	tx, err := m.db.BeginTx(ctx, nil)
+	return m.deletePlayer(ctx, pid, uid)
+}
+
+func (m *Mysql) deletePlayer(ctx context.Context, pid, owner int64) (string, string, error) {
+	var uuid, name string
+	err := m.identityTx(ctx, func(tx *dbx.Tx) error {
+		var err error
+		uuid, name, err = deletePlayerTx(ctx, tx, pid, owner)
+		if err == nil && uuid != "" {
+			m.reserveProfiles(ctx, uuid)
+		}
+		return err
+	})
 	if err != nil {
 		return "", "", err
 	}
-	defer tx.Rollback()
-	stmts := []string{
-		`DELETE FROM uuid_map WHERE player_id = ?`,
+	return uuid, name, nil
+}
+
+func deletePlayerTx(ctx context.Context, tx *dbx.Tx, pid, owner int64) (string, string, error) {
+	var uid int64
+	var name string
+	err := tx.QueryRowContext(ctx, "SELECT uid,name FROM players WHERE id=?"+tx.Engine().LockSQL(), pid).Scan(&uid, &name)
+	if errors.Is(err, sql.ErrNoRows) || err == nil && owner != 0 && uid != owner {
+		return "", "", ErrNotFound
+	}
+	if err != nil {
+		return "", "", err
+	}
+	retired, err := deletePlayerMappings(ctx, tx, map[int64]string{pid: name})
+	if err != nil {
+		return "", "", err
+	}
+	for _, q := range []string{
 		`UPDATE ygg_tokens SET selected_pid = NULL WHERE selected_pid = ?`,
 		`DELETE FROM players WHERE id = ?`,
-	}
-	for _, q := range stmts {
+	} {
 		if _, err := tx.ExecContext(ctx, q, pid); err != nil {
 			return "", "", err
 		}
 	}
-	if err := tx.Commit(); err != nil {
-		return "", "", err
+	var uuid string
+	if len(retired) > 0 {
+		uuid = retired[0][0]
 	}
 	return uuid, name, nil
 }

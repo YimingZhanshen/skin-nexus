@@ -58,6 +58,7 @@ func NewServer(cfg Config, client *http.Client) (*http.Server, error) {
 		ReadTimeout:       cfg.ReadTimeout,
 		WriteTimeout:      cfg.WriteTimeout,
 		ReadHeaderTimeout: cfg.HeaderTimeout,
+		IdleTimeout:       60 * time.Second,
 		MaxHeaderBytes:    cfg.MaxHeaderBytes,
 	}, nil
 }

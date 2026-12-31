@@ -78,7 +78,7 @@ func (b *Backend) handleMailTest(w http.ResponseWriter, r *http.Request) {
 		SiteName: cfg.SiteName, Host: cfg.Host, Port: cfg.Port,
 		Sender: cfg.SenderAddress(), Lang: lang, ThemeID: themeID,
 	}, palette)
-	if err := cfg.SendPart(mailer.Message{To: to, Subject: subject, Text: text, HTML: html, Lang: lang}); err != nil {
+	if err := cfg.SendPartContext(r.Context(), mailer.Message{To: to, Subject: subject, Text: text, HTML: html, Lang: lang}); err != nil {
 		// The raw transport error names the operator's own host and reason, so
 		// it goes to the log and the audit row; the player-facing dictionary
 		// entry stays generic.

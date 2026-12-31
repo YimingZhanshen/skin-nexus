@@ -5,21 +5,22 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"skin-nexus/server/internal/ratelimit"
 )
 
 // routeLimits is one bounded sweep loop for every plugin route budget. A
 // per-route ratelimit.Limiter would start one goroutine per route; this keeps
 // the host at O(1) goroutines.
 type routeLimits struct {
-	mu   sync.Mutex
-	hits map[string][]int64
-	stop chan struct{}
-	once sync.Once
-	done chan struct{}
+	windows ratelimit.Windows
+	stop    chan struct{}
+	once    sync.Once
+	done    chan struct{}
 }
 
 func newRouteLimits() *routeLimits {
-	l := &routeLimits{hits: map[string][]int64{}, stop: make(chan struct{}), done: make(chan struct{})}
+	l := &routeLimits{stop: make(chan struct{}), done: make(chan struct{})}
 	go l.sweep()
 	return l
 }
@@ -31,6 +32,8 @@ func (l *routeLimits) close() {
 
 func (l *routeLimits) sweep() {
 	defer close(l.done)
+	// This ticker reclaims idle buckets. Take also reclaims expired routes
+	// at capacity, so a one-second quota need not wait for this tick.
 	t := time.NewTicker(time.Minute)
 	defer t.Stop()
 	for {
@@ -38,47 +41,16 @@ func (l *routeLimits) sweep() {
 		case <-l.stop:
 			return
 		case now := <-t.C:
-			cut := now.Add(-time.Hour).UnixMilli()
-			l.mu.Lock()
-			for k, hits := range l.hits {
-				keep := hits[:0]
-				for _, h := range hits {
-					if h > cut {
-						keep = append(keep, h)
-					}
-				}
-				if len(keep) == 0 {
-					delete(l.hits, k)
-				} else {
-					l.hits[k] = keep
-				}
-			}
-			l.mu.Unlock()
+			l.windows.Sweep(now.UnixMilli())
 		}
 	}
 }
 
 func (l *routeLimits) allow(key string, max int, window time.Duration) bool {
-	if l == nil || max <= 0 || window <= 0 {
+	if l == nil {
 		return true
 	}
-	now := time.Now().UnixMilli()
-	cut := now - window.Milliseconds()
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	hits := l.hits[key]
-	keep := hits[:0]
-	for _, h := range hits {
-		if h > cut {
-			keep = append(keep, h)
-		}
-	}
-	if len(keep) >= max {
-		l.hits[key] = keep
-		return false
-	}
-	l.hits[key] = append(keep, now)
-	return true
+	return l.windows.Take(key, max, window)
 }
 
 // parseRateLimit parses "60/m", "10/s", "100/h" into max + window.

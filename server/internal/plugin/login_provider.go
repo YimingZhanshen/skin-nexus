@@ -116,11 +116,21 @@ func (rt *runtime) callProvider(ctx context.Context, id, phase string, timeout t
 	}
 	callCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	val, err := rt.withTimeout(timeout, func() (goja.Value, error) {
-		prev := rt.routeCtx
-		rt.routeCtx = callCtx
-		defer func() { rt.routeCtx = prev }()
-		return fn(goja.Undefined(), rt.vm.ToValue(input))
+	// The fork's withContextTimeout owns the VM admission window: it sets
+	// rt.executionCtx to the call's deadline (visible to net/login bridges)
+	// and never lets a goja.Value escape that window, so export here.
+	var exported any
+	var hasValue bool
+	err := rt.withContextTimeout(callCtx, timeout, func() (goja.Value, error) {
+		v, err := fn(goja.Undefined(), rt.vm.ToValue(input))
+		if err != nil {
+			return nil, err
+		}
+		if v != nil && !goja.IsUndefined(v) && !goja.IsNull(v) {
+			exported = v.Export()
+			hasValue = true
+		}
+		return nil, nil
 	})
 	if err != nil {
 		rt.record(err)
@@ -132,10 +142,10 @@ func (rt *runtime) callProvider(ctx context.Context, id, phase string, timeout t
 		}
 		return nil, fmt.Errorf("%w: %s: %v", ErrProviderFailed, phase, err)
 	}
-	if val == nil || goja.IsUndefined(val) || goja.IsNull(val) {
+	if !hasValue {
 		return nil, fmt.Errorf("%w: %s returned nothing", ErrProviderFailed, phase)
 	}
-	return val.Export(), nil
+	return exported, nil
 }
 
 func (rt *runtime) callProviderAuthorize(ctx context.Context, id string, input map[string]any) (string, error) {

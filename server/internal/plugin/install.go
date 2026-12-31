@@ -4,11 +4,14 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"time"
+
+	"skin-nexus/server/internal/signedpkg"
 )
 
 var (
@@ -45,12 +48,12 @@ func (m *Manager) stateDir() string {
 	if m.cfg.StateDir != "" {
 		return m.cfg.StateDir
 	}
-	return filepath.Join(m.cfg.Dir, ".state")
+	return filepath.Join(m.pluginDir(), ".state")
 }
 
 func (m *Manager) ensureInstallDirs() error {
 	for _, d := range []string{"staging", "rollback", "quarantine", "cache"} {
-		if err := os.MkdirAll(filepath.Join(m.stateDir(), d), 0o755); err != nil {
+		if err := ensureDir(filepath.Join(m.stateDir(), d), 0o755); err != nil {
 			return err
 		}
 	}
@@ -67,28 +70,17 @@ func txID() string {
 // downloads already verified the transport SHA-256; InspectBundle re-checks
 // the signature here.
 func (m *Manager) InstallBytes(ctx context.Context, data []byte, opts InstallOptions) (*InstallResult, error) {
-	if err := m.ensureInstallDirs(); err != nil {
-		return nil, err
-	}
-	tmp, err := os.CreateTemp(filepath.Join(m.stateDir(), "staging"), "bundle-*.zip")
+	path, release, err := m.stageBytes(data)
 	if err != nil {
 		return nil, err
 	}
-	path := tmp.Name()
-	defer os.Remove(path)
-	if _, err := tmp.Write(data); err != nil {
-		tmp.Close()
-		return nil, err
-	}
-	if err := tmp.Close(); err != nil {
-		return nil, err
-	}
+	defer release()
 	return m.InstallBundle(ctx, path, opts)
 }
 
-// InstallBundle inspects trust, stages the bundle, and atomically swaps it into
-// the live plugin directory. New installs stay disabled; upgrades keep their
-// previous enabled state.
+// InstallBundle inspects trust, stages the bundle and journals the live
+// directory switch. New installs stay disabled. Upgrades keep their previous
+// enabled state.
 func (m *Manager) InstallBundle(ctx context.Context, zipPath string, opts InstallOptions) (result *InstallResult, retErr error) {
 	if err := m.ensureInstallDirs(); err != nil {
 		return nil, err
@@ -103,6 +95,11 @@ func (m *Manager) InstallBundle(ctx context.Context, zipPath string, opts Instal
 	if insp.Status != TrustVerified && !opts.AcceptUnverified {
 		return &InstallResult{Inspection: insp, State: "unverified", Source: opts.Source}, ErrUnverifiedPlugin
 	}
+	finish, err := m.beginChange(ctx, insp.Name)
+	if err != nil {
+		return nil, err
+	}
+	defer finish()
 	source := opts.Source
 	if source == "" {
 		source = "manual"
@@ -113,28 +110,33 @@ func (m *Manager) InstallBundle(ctx context.Context, zipPath string, opts Instal
 		if cur := m.statusOf(insp.Name); cur != nil {
 			kind, from = "upgrade", cur.Version
 		}
-		_ = txStore.CreateInstallTx(ctx, InstallTxRecord{
+		if err := txStore.CreateInstallTx(ctx, InstallTxRecord{
 			ID: txid, Plugin: insp.Name, Kind: kind, FromVersion: from, ToVersion: insp.Version,
 			Source: source, State: "verifying", ActorUID: ActorFromContext(ctx),
-		})
+		}); err != nil {
+			return nil, err
+		}
 		defer func() {
+			// The activation itself records success. Never overwrite its
+			// decision after a lost COMMIT reply or an interrupted cleanup.
+			if retErr == nil || errors.Is(retErr, errSwapUncertain) {
+				return
+			}
 			state := "failed"
 			if result != nil && result.State != "" {
 				state = result.State
 			}
-			msg := ""
-			if retErr != nil {
-				msg = retErr.Error()
-			}
-			_ = txStore.UpdateInstallTx(context.WithoutCancel(ctx), txid, state, msg)
+			commit, cancel := m.workContext(ctx, 5*time.Second)
+			defer cancel()
+			_ = txStore.UpdateInstallTx(commit, txid, state, retErr.Error())
 		}()
 	}
-	tx := txID()
-	stage := filepath.Join(m.stateDir(), "staging", tx)
-	if err := os.MkdirAll(stage, 0o755); err != nil {
+	lease, err := m.newStage(insp.Name)
+	if err != nil {
 		return nil, err
 	}
-	defer os.RemoveAll(stage)
+	defer lease.release()
+	stage := lease.path
 	if err := extractZip(zipPath, stage); err != nil {
 		return nil, err
 	}
@@ -167,40 +169,30 @@ func (m *Manager) InstallBundle(ctx context.Context, zipPath string, opts Instal
 	if len(plan.AddedPermissions) > 0 && !opts.Consent {
 		return &InstallResult{Plan: plan, State: "consent", Source: source, Inspection: insp}, ErrConsentRequired
 	}
-	wasEnabled := m.enabledOption(ctx, info.Name)
-	m.stopRuntime(info.Name)
-	target := filepath.Join(m.cfg.Dir, info.Name)
-	backup := filepath.Join(m.stateDir(), "rollback", info.Name)
-	if _, err := os.Stat(target); err == nil {
-		_ = os.RemoveAll(backup)
-		if err := os.MkdirAll(filepath.Dir(backup), 0o755); err != nil {
-			return nil, err
-		}
-		if err := os.Rename(target, backup); err != nil {
-			return nil, fmt.Errorf("move old plugin aside: %w", err)
-		}
+	wasEnabled, err := m.enabledBeforeSwap(ctx, info.Name)
+	if err != nil {
+		return nil, err
 	}
-	if err := os.Rename(root, target); err != nil {
-		// Best-effort restore of the previous version.
-		if _, statErr := os.Stat(backup); statErr == nil {
-			_ = os.Rename(backup, target)
-		}
-		return nil, fmt.Errorf("activate plugin: %w", err)
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
-	if err := m.Load(m.cfg.Dir); err != nil {
-		_ = m.restoreRollback(info.Name, target, backup)
+	hash, err := signedpkg.SHA256File(zipPath)
+	if err != nil {
+		return nil, err
+	}
+	if hash != insp.ZipSHA {
+		return nil, ErrDigestMismatch
+	}
+	tree, err := treeSHA(root)
+	if err != nil {
+		return nil, err
+	}
+	incoming := bundleOrigin{Name: info.Name, Version: info.Version, Source: source, Trust: insp.Status, Signer: insp.KeyID, Checksum: insp.ZipSHA, TreeSHA: tree}
+	j := swapIntent{Incoming: incoming, ID: txid, Tracked: m.installTxStore() != nil}
+	if err := m.swap(ctx, root, j, wasEnabled, nil); err != nil {
 		return nil, err
 	}
 	st := m.statusOf(info.Name)
-	if st == nil || st.State == "error" || (wasEnabled && st.State != "loaded") {
-		_ = m.restoreRollback(info.Name, target, backup)
-		if st != nil {
-			return nil, fmt.Errorf("plugin activation failed: %s", st.LastError)
-		}
-		return nil, errors.New("plugin activation failed")
-	}
-	m.setProvenance(ctx, info.Name, source, insp.Status, insp.KeyID, insp.ZipSHA)
-	st = m.statusOf(info.Name)
 	action := "plugin_install"
 	if wasEnabled {
 		action = "plugin_upgrade"
@@ -212,45 +204,135 @@ func (m *Manager) InstallBundle(ctx context.Context, zipPath string, opts Instal
 	return &InstallResult{Plan: plan, State: st.State, Source: source, Inspection: insp}, nil
 }
 
-func (m *Manager) statusOf(name string) *Status {
-	for _, st := range m.List() {
-		if st.Name == name {
-			return &st
-		}
+func (m *Manager) enabledBeforeSwap(ctx context.Context, name string) (bool, error) {
+	m.mu.RLock()
+	inst := m.instances[name]
+	running := inst != nil && inst.enabled
+	m.mu.RUnlock()
+	if running {
+		return true, nil
 	}
-	return nil
+	return m.readEnabledOption(ctx, name)
 }
 
-func (m *Manager) restoreRollback(name, target, backup string) error {
-	_ = os.RemoveAll(target)
-	if _, err := os.Stat(backup); err == nil {
-		_ = os.Rename(backup, target)
+func (m *Manager) statusOf(name string) *Status {
+	m.mu.RLock()
+	inst := m.instances[name]
+	if inst == nil {
+		m.mu.RUnlock()
+		return nil
 	}
-	return m.Load(m.cfg.Dir)
+	st, rt := inst.status(), inst.rt
+	m.mu.RUnlock()
+	st.addRuntime(rt)
+	return &st
+}
+
+func (m *Manager) currentOrigin(ctx context.Context, name string) (bundleOrigin, error) {
+	dir := filepath.Join(m.pluginDir(), name)
+	tree, err := treeSHA(dir)
+	if err != nil {
+		// Only a verified replacement may move an unreadable tree aside.
+		// Keep SQL errors separate so they can never authorize a repair.
+		return bundleOrigin{}, errors.Join(ErrDigestMismatch, err)
+	}
+	// A repair may replace an unreadable receipt or modified files. Pin
+	// their bytes for crash recovery without granting permission to run
+	// them as a manual plugin on failed activation or a later rollback.
+	blocked := bundleOrigin{Name: name, TreeSHA: tree, Blocked: true}
+	if st := m.platformStore(); st != nil {
+		meta, ok, err := st.GetPluginMeta(ctx, name)
+		if err != nil {
+			return bundleOrigin{}, err
+		}
+		var snapshot storedManifest
+		if !ok || json.Unmarshal(meta.Manifest, &snapshot) != nil || snapshot.Name != name ||
+			snapshot.Version != meta.Version || snapshot.TreeSHA != tree {
+			return blocked, nil
+		}
+		if meta.Checksum != "" || meta.Trust != "" || meta.Signer != "" {
+			o, err := m.managedOrigin(name, meta)
+			if err != nil || o.TreeSHA != tree {
+				return blocked, nil
+			}
+			return o, nil
+		}
+		if meta.Source != "manual" {
+			return blocked, nil
+		}
+		return bundleOrigin{Name: name, Version: meta.Version, Source: meta.Source, TreeSHA: tree}, nil
+	} else {
+		var o bundleOrigin
+		if err := readRecord(m.swapPath("origins", name), &o); err == nil {
+			if o.TreeSHA != tree {
+				return blocked, nil
+			}
+			return o, nil
+		} else if !os.IsNotExist(err) {
+			return blocked, nil
+		}
+	}
+	info, _ := loadManifest(dir, name)
+	return bundleOrigin{Name: name, Version: info.Version, Source: "manual", TreeSHA: tree}, nil
 }
 
 // Rollback restores the previous version saved by the last upgrade.
 func (m *Manager) Rollback(ctx context.Context, name string) error {
+	if !nameRe.MatchString(name) {
+		return ErrNoRollback
+	}
+	finish, err := m.beginChange(ctx, name)
+	if err != nil {
+		return err
+	}
+	defer finish()
+	if err := m.checkPending(ctx, name); err != nil {
+		return err
+	}
 	backup := filepath.Join(m.stateDir(), "rollback", name)
 	if _, err := os.Stat(backup); err != nil {
 		return ErrNoRollback
 	}
-	target := filepath.Join(m.cfg.Dir, name)
-	m.stopRuntime(name)
-	trash := filepath.Join(m.stateDir(), "quarantine", "trash", txID())
-	if err := os.MkdirAll(filepath.Dir(trash), 0o755); err != nil {
-		return err
-	}
-	if _, err := os.Stat(target); err == nil {
-		if err := os.Rename(target, trash); err != nil {
+	var receipt rollbackReceipt
+	if err := readRecord(backup+".json", &receipt); os.IsNotExist(err) {
+		// Only unmanaged development directories support untracked backups.
+		current, err := m.currentOrigin(ctx, name)
+		if err != nil || current.Blocked || current.Checksum != "" {
+			return ErrDigestMismatch
+		}
+		info, err := loadManifest(backup, name)
+		if err != nil {
 			return err
 		}
-	}
-	if err := os.Rename(backup, target); err != nil {
-		_ = os.Rename(trash, target)
+		tree, err := treeSHA(backup)
+		if err != nil {
+			return err
+		}
+		receipt.bundleOrigin = bundleOrigin{Name: name, Version: info.Version, Source: "manual", TreeSHA: tree}
+	} else if err != nil {
 		return err
 	}
-	if err := m.Load(m.cfg.Dir); err != nil {
+	origin := receipt.bundleOrigin
+	if err := origin.verify(name, origin.Version, backup); err != nil {
+		return err
+	}
+	j := swapIntent{ID: txID(), Incoming: origin, Rollback: true}
+	enabled, err := m.enabledBeforeSwap(ctx, name)
+	if err != nil {
+		return err
+	}
+	if st := m.installTxStore(); st != nil {
+		if err := st.CreateInstallTx(ctx, InstallTxRecord{ID: j.ID, Kind: "rollback", Plugin: name, ToVersion: origin.Version, Source: origin.Source, State: "verifying", ActorUID: ActorFromContext(ctx)}); err != nil {
+			return err
+		}
+		j.Tracked = true
+	}
+	if err := m.swap(ctx, backup, j, enabled, receipt.Public); err != nil {
+		if j.Tracked && !errors.Is(err, errSwapUncertain) {
+			work, cancel := m.workContext(ctx, 5*time.Second)
+			defer cancel()
+			_ = m.installTxStore().UpdateInstallTx(work, j.ID, "failed", err.Error())
+		}
 		return err
 	}
 	m.audit(ctx, "plugin_rollback", map[string]any{"plugin": name})
@@ -259,24 +341,58 @@ func (m *Manager) Rollback(ctx context.Context, name string) error {
 
 // Uninstall removes the live plugin directory. Data is kept unless purge.
 func (m *Manager) Uninstall(ctx context.Context, name string, purge bool) error {
-	m.mu.RLock()
-	_, ok := m.instances[name]
-	m.mu.RUnlock()
-	if !ok {
-		return ErrPluginNotFound
-	}
-	_ = m.Disable(ctx, name)
-	target := filepath.Join(m.cfg.Dir, name)
-	trash := filepath.Join(m.stateDir(), "quarantine", "trash", txID())
-	if err := os.MkdirAll(filepath.Dir(trash), 0o755); err != nil {
+	finish, err := m.beginChange(ctx, name)
+	if err != nil {
 		return err
 	}
-	if _, err := os.Stat(target); err == nil {
-		if err := os.Rename(target, trash); err != nil {
+	defer finish()
+	if err := m.checkPending(ctx, name); err != nil {
+		return err
+	}
+	purger, canPurge := m.platformStore().(DataPurger)
+	if purge && !canPurge && m.platformStore() != nil {
+		return ErrPluginNoStore
+	}
+	if err := m.disable(ctx, name); err != nil {
+		return err
+	}
+	// disable has unpublished and joined all VMs, including routes that
+	// submit jobs. A late claim still has to match its original lease and
+	// the worker's final UPDATE can never recreate a deleted row.
+	if purge {
+		if err := m.cleanupStaging(name); err != nil {
+			return err
+		}
+		for _, path := range []string{
+			filepath.Join(m.stateDir(), "rollback", name),
+			m.swapPath("rollback", name),
+			filepath.Join(m.stateDir(), "pending", name),
+		} {
+			if err := os.RemoveAll(path); err != nil {
+				return err
+			}
+		}
+	} else if m.cfg.Jobs != nil {
+		if err := m.cfg.Jobs.ReconcileHandlers(ctx, name, nil); err != nil {
 			return err
 		}
 	}
-	m.removeInstance(name)
+	target := filepath.Join(m.pluginDir(), name)
+	trash := filepath.Join(m.stateDir(), "quarantine", "trash", txID())
+	if err := ensureDir(filepath.Dir(trash), 0o755); err != nil {
+		return err
+	}
+	moved := false
+	if _, err := os.Lstat(target); err == nil {
+		if err := moveDurably(target, trash); err != nil {
+			return err
+		}
+		moved = true
+	} else if !os.IsNotExist(err) {
+		return err
+	}
+	// Never leave a managed live tree without its SQL trust record, even
+	// if Windows refuses the rename. Keep the disabled instance retryable.
 	var identCount, stateCount int64
 	if m.cfg.PurgeExternalLogin != nil {
 		var err error
@@ -286,12 +402,25 @@ func (m *Manager) Uninstall(ctx context.Context, name string, purge bool) error 
 		}
 	}
 	if purge {
-		if p, ok := m.platformStore().(DataPurger); ok {
-			if err := p.DeletePluginData(ctx, name); err != nil {
+		if moved {
+			if err := os.RemoveAll(trash); err != nil {
+				return err
+			}
+		}
+		if canPurge {
+			if err := purger.DeletePluginData(ctx, name); err != nil {
+				return err
+			}
+		} else if m.cfg.Jobs != nil {
+			if err := m.cfg.Jobs.PurgePlugin(ctx, name); err != nil {
 				return err
 			}
 		}
 	}
+	if err := os.Remove(m.swapPath("origins", name)); err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	m.removeInstance(name)
 	m.audit(ctx, "plugin_uninstall", map[string]any{
 		"plugin": name, "purge": purge,
 		"external_identities_deleted": identCount, "external_states_deleted": stateCount,
@@ -299,31 +428,38 @@ func (m *Manager) Uninstall(ctx context.Context, name string, purge bool) error 
 	return nil
 }
 
-func (m *Manager) stopRuntime(name string) {
+func (m *Manager) stopRuntime(name string, replacing bool) {
 	m.mu.Lock()
 	inst, ok := m.instances[name]
 	if !ok {
 		m.mu.Unlock()
 		return
 	}
-	rt := inst.rt
-	inst.rt = nil
+	rt, jobRt := inst.rt, inst.jobRt
+	if !replacing {
+		inst.guardPolicies = nil
+	}
+	inst.rt, inst.jobRt = nil, nil
 	inst.enabled = false
 	inst.state = "disabled"
 	inst.health = "disabled"
+	inst.updatedAt = time.Now()
+	m.refreshHostInfoLocked()
 	m.mu.Unlock()
-	if rt != nil {
-		rt.close()
+	closeRuntimes(rt, jobRt)
+	if jobRt != nil {
+		// No old step may publish a cursor after migration or purge.
+		inst.jobSem <- struct{}{}
+		<-inst.jobSem
 	}
 }
 
 func (m *Manager) removeInstance(name string) {
 	m.mu.Lock()
-	defer m.mu.Unlock()
+	var rt, jobRt *runtime
 	if inst, ok := m.instances[name]; ok {
-		if inst.rt != nil {
-			inst.rt.close()
-		}
+		rt, jobRt = inst.rt, inst.jobRt
+		inst.rt, inst.jobRt = nil, nil
 		delete(m.instances, name)
 	}
 	out := m.order[:0]
@@ -334,6 +470,8 @@ func (m *Manager) removeInstance(name string) {
 	}
 	m.order = out
 	m.refreshHostInfoLocked()
+	m.mu.Unlock()
+	closeRuntimes(rt, jobRt)
 }
 
 // CleanupOldState prunes rollback copies older than the retention window.
@@ -345,9 +483,23 @@ func (m *Manager) CleanupOldState(maxAge time.Duration) {
 	}
 	cut := time.Now().Add(-maxAge)
 	for _, e := range entries {
-		info, err := e.Info()
-		if err == nil && info.ModTime().Before(cut) {
-			_ = os.RemoveAll(filepath.Join(root, e.Name()))
+		if !e.IsDir() || !nameRe.MatchString(e.Name()) {
+			continue
 		}
+		name := e.Name()
+		finish, err := m.beginChange(m.ctx, name)
+		if err != nil {
+			return
+		}
+		// Expire a pair by the receipt's publication time. An old file
+		// mtime in a freshly upgraded tree must not evict its rollback.
+		receipt := m.swapPath("rollback", name)
+		_, pendingErr := os.Lstat(m.swapPath("pending", name))
+		if info, err := os.Lstat(receipt); os.IsNotExist(pendingErr) && err == nil && info.ModTime().Before(cut) {
+			if os.RemoveAll(filepath.Join(root, name)) == nil {
+				_ = os.Remove(receipt)
+			}
+		}
+		finish()
 	}
 }

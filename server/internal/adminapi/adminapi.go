@@ -67,9 +67,8 @@ type Backend struct {
 	// grant revocation — same semantics as the self-service change).
 	OnUserCredentialChange func(uid int64)
 	// OnUserDeleted fires after a successful user deletion with the (uuid,
-	// name) pairs of the account's players, read BEFORE the transactional
-	// delete (players/uuid_map rows are gone afterwards). main wires the
-	// best-effort union hub announcement (webapi create-sync precedent).
+	// name) pairs locked and captured inside the deletion transaction.
+	// Main wires the best-effort Union hub announcement.
 	OnUserDeleted func(uid int64, players [][2]string)
 	// OnUserLifecycle mirrors admin-driven deletions into the plugin host's
 	// lifecycle event stream (nil = no plugins).
@@ -104,7 +103,7 @@ type Backend struct {
 	// StorageBytes sums the texture files on disk (main injects a walk of
 	// the textures dir — the textures table has no size column and the
 	// schema is frozen; nil = storage card shows "—").
-	StorageBytes func() (int64, error)
+	StorageBytes func(context.Context) (int64, error)
 	// Diagnostics feeds the deployment self-check (GET /diagnostics): the
 	// paths and probes only the boot knows. Zero values report `skip`.
 	Diagnostics DiagnosticsDeps
@@ -375,14 +374,12 @@ func writeJSON(w http.ResponseWriter, status int, v interface{}) {
 func (b *Backend) handleOverview(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	weak, _ := b.Store.WeakHashCount(ctx)
-	users, _ := b.Store.CountUsers(ctx)
-	players, _ := b.Store.CountPlayers(ctx)
-	textures, _ := b.Store.CountTextures(ctx)
+	users, players, textures, _ := b.Store.HomeCounts(ctx)
 	// Storage usage (B1): textures dir walk injected by main; a failure
 	// degrades to null (UI shows "—") and never blocks the counters.
 	var storageBytes interface{}
 	if b.StorageBytes != nil {
-		if n, err := b.StorageBytes(); err == nil {
+		if n, err := b.StorageBytes(ctx); err == nil {
 			storageBytes = n
 		}
 	}

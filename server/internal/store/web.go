@@ -156,9 +156,8 @@ func (m *Mysql) UserPasswordAlgo(ctx context.Context, uid int64) (string, error)
 	return algo, err
 }
 
-// UserPlayerLimit returns the per-user character limit. Enforced on create:
-// internal/account CreatePlayer compares the current count against this value
-// and answers player.limit when it would be exceeded.
+// UserPlayerLimit returns the per-user character limit for display. Creation
+// checks the current limit again under the user lock.
 func (m *Mysql) UserPlayerLimit(ctx context.Context, uid int64) (int, error) {
 	var n int
 	err := m.db.QueryRowContext(ctx,
@@ -400,6 +399,56 @@ func (m *Mysql) TextureByHash(ctx context.Context, hash string) (id, uid int64, 
 	return
 }
 
+// AccountSnapshot projects the account panel in one round trip. In
+// particular, counting players does not require their texture joins.
+type AccountSnapshot struct {
+	ID                                   int64
+	Nickname, AvatarHash                 string
+	Permission, PlayerLimit, PlayerCount int
+}
+
+func (m *Mysql) AccountSummary(ctx context.Context, uid int64) (AccountSnapshot, error) {
+	var a AccountSnapshot
+	err := m.db.QueryRowContext(ctx, `SELECT u.id,COALESCE(u.nickname,''),u.permission,u.player_limit,COALESCE(t.hash,''),
+ (SELECT COUNT(*) FROM players p WHERE p.uid=u.id)
+ FROM users u LEFT JOIN textures t ON t.id=u.avatar_tid WHERE u.id=?`, uid).Scan(&a.ID, &a.Nickname, &a.Permission, &a.PlayerLimit, &a.AvatarHash, &a.PlayerCount)
+	if errors.Is(err, sql.ErrNoRows) {
+		err = ErrNotFound
+	}
+	return a, err
+}
+
+// TextureUsagePage reads only the columns needed to sum disk usage.
+// Release the connection before the caller stats any files. A zero
+// cursor ends a short page without a second empty query.
+func (m *Mysql) TextureUsagePage(ctx context.Context, uid, after int64) ([]string, int64, error) {
+	const size = 200
+	rows, err := m.db.QueryContext(ctx, "SELECT id, hash FROM textures WHERE uid=? AND id>? ORDER BY id LIMIT ?", uid, after, size)
+	if err != nil {
+		return nil, after, err
+	}
+	defer rows.Close()
+	var hashes []string
+	for rows.Next() {
+		var hash string
+		if err := rows.Scan(&after, &hash); err != nil {
+			return nil, after, err
+		}
+		hashes = append(hashes, hash)
+	}
+	if len(hashes) < size {
+		after = 0
+	}
+	return hashes, after, rows.Err()
+}
+
+func listSize(n int) int {
+	if n <= 0 {
+		return 50
+	}
+	return min(n, 200)
+}
+
 // ListTextures returns a user's textures.
 func (m *Mysql) ListTextures(ctx context.Context, uid int64) ([]TextureRow, error) {
 	return m.queryTextures(ctx,
@@ -418,6 +467,7 @@ func (m *Mysql) ListTextures(ctx context.Context, uid int64) ([]TextureRow, erro
 // else (including "") means "no type filter" — the caller validates, this stays
 // total: the filter cannot turn into an unbounded scan.
 func (m *Mysql) ListTexturesPage(ctx context.Context, uid int64, q, typ string, limit, offset int) ([]TextureRow, int64, error) {
+	limit, offset = listSize(limit), max(offset, 0)
 	where := "WHERE t.uid = ?"
 	args := []any{uid}
 	if typ == "skin" || typ == "cape" {
@@ -581,25 +631,6 @@ func (m *Mysql) PlayerTextureIDs(ctx context.Context, pid int64) (skin, cape int
 	return s.Int64, c.Int64, err
 }
 
-// PlayerTextureHashes returns the raw texture hashes for legacy-compat
-// endpoints (CustomSkinAPI / USM / legacy-api need hashes, not URLs).
-func (m *Mysql) PlayerTextureHashes(ctx context.Context, pid int64) (skinHash, skinModel, capeHash string, err error) {
-	row := m.db.QueryRowContext(ctx,
-		`SELECT COALESCE(ts.hash,''), COALESCE(ts.model,'default'), COALESCE(tc.hash,'')
-		 FROM players p
-		 LEFT JOIN textures ts ON ts.id = p.tid_skin
-		 LEFT JOIN textures tc ON tc.id = p.tid_cape
-		 WHERE p.id = ?`, pid)
-	err = row.Scan(&skinHash, &skinModel, &capeHash)
-	if errors.Is(err, sql.ErrNoRows) {
-		err = ErrNotFound
-	}
-	return
-}
-
-// ---- admin queries ----
-
-// Counters for the admin overview.
 func (m *Mysql) CountUsers(ctx context.Context) (int, error) {
 	var n int
 	err := m.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM users`).Scan(&n)
@@ -623,6 +654,7 @@ func (m *Mysql) CountTextures(ctx context.Context) (int, error) {
 // general_ci column collations fold case the same way). Rows carry
 // permission + email_verified for the admin table (B2).
 func (m *Mysql) AdminUsers(ctx context.Context, q string, page, size int) ([]map[string]interface{}, int, error) {
+	size = listSize(size)
 	q = strings.TrimSpace(q)
 	where := ""
 	var args []interface{}
@@ -676,6 +708,7 @@ func (m *Mysql) AdminUsers(ctx context.Context, q string, page, size int) ([]map
 // verdict, 公开/私密 is the listing, and a struck texture always sits at
 // public=0, so the three choices stay mutually meaningful.
 func (m *Mysql) AdminTextures(ctx context.Context, q, typ, state string, page, size int) ([]map[string]interface{}, int, error) {
+	size = listSize(size)
 	d := m.db.Dialect()
 	var cond []string
 	var args []interface{}
@@ -819,26 +852,62 @@ func (m *Mysql) AuditActions(ctx context.Context) ([]string, error) {
 
 // ---- players ----
 
-// CreatePlayer adds a character. Generates a UUID per the legacy v3 rule
+var ErrPlayerLimit = errors.New("store: player limit reached")
+
+// EffectivePlayerLimit is shared by account projections and admission.
+func EffectivePlayerLimit(user, site int) int {
+	if user > 0 {
+		return user
+	}
+	if site > 0 {
+		return site
+	}
+	return 3
+}
+
+// CreatePlayer uses the default site limit for accounts without an override.
+func (m *Mysql) CreatePlayer(ctx context.Context, uid int64, name string) (int64, string, error) {
+	return m.CreatePlayerWithLimit(ctx, uid, name, 0)
+}
+
+// CreatePlayerWithLimit adds a character. Generates a UUID per the legacy v3 rule
 // (hex2bin(md5("OfflinePlayer:"+name)), byte6 |= 0x30, byte8 |= 0x80) and
 // records it in uuid_map so renames never recompute it.
-func (m *Mysql) CreatePlayer(ctx context.Context, uid int64, name string) (int64, string, error) {
+func (m *Mysql) CreatePlayerWithLimit(ctx context.Context, uid int64, name string, fallback int) (int64, string, error) {
 	uuid := OfflineUUID(name)
-	tx, err := m.db.BeginTx(ctx, nil)
+	var pid int64
+	err := m.identityTx(ctx, func(tx *dbx.Tx) error {
+		// Count in a separate statement after the user lock has been
+		// acquired. A subquery in the locking SELECT can see an older
+		// snapshot taken before waiting for the previous creator.
+		var limit, count int
+		err := tx.QueryRowContext(ctx, "SELECT player_limit FROM users WHERE id=?"+tx.Engine().LockSQL(), uid).Scan(&limit)
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrNotFound
+		}
+		if err != nil {
+			return err
+		}
+		if err := tx.QueryRowContext(ctx, "SELECT COUNT(*) FROM players WHERE uid=?", uid).Scan(&count); err != nil {
+			return err
+		}
+		if count >= EffectivePlayerLimit(limit, fallback) {
+			return ErrPlayerLimit
+		}
+		pid, err = tx.InsertReturningID(ctx, `INSERT INTO players (uid, name) VALUES (?,?)`, uid, name)
+		if err != nil {
+			return wrapPlayerCollision(err)
+		}
+		_, err = tx.ExecContext(ctx, `INSERT INTO uuid_map (name, uuid, player_id) VALUES (?,?,?)`, name, uuid, pid)
+		if err == nil {
+			m.reserveProfiles(ctx, uuid)
+		}
+		return wrapPlayerCollision(err)
+	})
 	if err != nil {
 		return 0, "", err
 	}
-	defer tx.Rollback()
-
-	pid, err := tx.InsertReturningID(ctx, `INSERT INTO players (uid, name) VALUES (?,?)`, uid, name)
-	if err != nil {
-		return 0, "", wrapPlayerCollision(err)
-	}
-	if _, err := tx.ExecContext(ctx,
-		`INSERT INTO uuid_map (name, uuid, player_id) VALUES (?,?,?)`, name, uuid, pid); err != nil {
-		return 0, "", wrapPlayerCollision(err)
-	}
-	return pid, uuid, tx.Commit()
+	return pid, uuid, nil
 }
 
 // wrapPlayerCollision maps a players.name OR uuid_map unique-key collision onto
@@ -855,6 +924,118 @@ func wrapPlayerCollision(err error) error {
 	return fmt.Errorf("%w: %v", ErrDuplicate, err)
 }
 
+var (
+	ErrSlotTextureMissing = errors.New("store: slot texture not found")
+	ErrSlotTypeMismatch   = errors.New("store: texture does not match slot")
+)
+
+// SetPlayerSlot updates only the requested slot so concurrent skin and cape
+// changes cannot overwrite each other. Owner zero is the admin path.
+// Direct store callers can bind their own uploads. Account handlers use
+// SetPlayerSlotFromCloset so removing an upload from the closet takes effect.
+func (m *Mysql) SetPlayerSlot(ctx context.Context, pid, owner int64, kind string, tid int64) error {
+	return m.setPlayerSlot(ctx, pid, owner, kind, tid, false)
+}
+
+// SetPlayerSlotFromCloset is the account path. Even the uploader must still
+// have the item collected. An explicit removal ends wearability.
+func (m *Mysql) SetPlayerSlotFromCloset(ctx context.Context, pid, owner int64, kind string, tid int64) error {
+	if owner <= 0 {
+		return ErrNotFound
+	}
+	return m.setPlayerSlot(ctx, pid, owner, kind, tid, true)
+}
+
+func (m *Mysql) setPlayerSlot(ctx context.Context, pid, owner int64, kind string, tid int64, requireCloset bool) error {
+	tx, err := m.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err := m.setSlotTx(ctx, tx, pid, owner, kind, tid, requireCloset); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// Writers acquire textures (ascending id), then users, players and finally
+// closet rows. A clear skips the texture lock because it adds no reference.
+// SQLite serializes the same transactions with BEGIN IMMEDIATE.
+func lockUser(ctx context.Context, tx *dbx.Tx, uid int64) error {
+	var one int
+	err := tx.QueryRowContext(ctx, "SELECT 1 FROM users WHERE id=?"+tx.Engine().LockSQL(), uid).Scan(&one)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrNotFound
+	}
+	return err
+}
+
+func lockTexture(ctx context.Context, tx *dbx.Tx, tid int64) (uid int64, public bool, kind string, err error) {
+	err = tx.QueryRowContext(ctx, "SELECT uid, public, type FROM textures WHERE id=?"+tx.Engine().LockSQL(), tid).Scan(&uid, &public, &kind)
+	if errors.Is(err, sql.ErrNoRows) {
+		err = ErrNotFound
+	}
+	return
+}
+
+func (m *Mysql) setSlotTx(ctx context.Context, tx *dbx.Tx, pid, owner int64, kind string, tid int64, requireCloset bool) error {
+	var col string
+	switch kind {
+	case "skin":
+		col = "tid_skin"
+	case "cape":
+		col = "tid_cape"
+	default:
+		return errors.New("store: invalid texture slot")
+	}
+	lock := tx.Engine().LockSQL()
+	var uploader int64
+	var public bool
+	var typ string
+	var err error
+	if tid != 0 {
+		uploader, public, typ, err = lockTexture(ctx, tx, tid)
+		if errors.Is(err, ErrNotFound) {
+			return ErrSlotTextureMissing
+		}
+		if err != nil {
+			return err
+		}
+	}
+	var uid int64
+	err = tx.QueryRowContext(ctx, "SELECT uid FROM players WHERE id=?"+lock, pid).Scan(&uid)
+	if errors.Is(err, sql.ErrNoRows) || err == nil && owner != 0 && uid != owner {
+		return ErrNotFound
+	}
+	if err != nil {
+		return err
+	}
+	if tid != 0 {
+		if owner != 0 && (requireCloset || owner != uploader) {
+			if !public && owner != uploader {
+				return ErrForbidden
+			}
+			var one int
+			err := tx.QueryRowContext(ctx, "SELECT 1 FROM user_closet WHERE user_uid=? AND texture_tid=? LIMIT 1"+lock, owner, tid).Scan(&one)
+			if errors.Is(err, sql.ErrNoRows) {
+				return ErrForbidden
+			}
+			if err != nil {
+				return err
+			}
+		}
+		if typ != kind {
+			return ErrSlotTypeMismatch
+		}
+	}
+	// The locked row establishes existence and ownership even for a MySQL
+	// no-op (RowsAffected == 0). Explicit time also covers PostgreSQL/SQLite.
+	if _, err := tx.ExecContext(ctx, "UPDATE players SET "+col+"=?, updated_at=? WHERE id=?", nullableTID(tid), m.now(), pid); err != nil {
+		return err
+	}
+	return nil
+}
+
 // SetPlayerTextures points a player at texture ids (0 = clear).
 //
 // The zero means NULL, and it is decided here rather than with
@@ -864,10 +1045,30 @@ func wrapPlayerCollision(err error) error {
 // parameter". Binding the value the caller already knows is also one fewer
 // thing for the reader to unwrap.
 func (m *Mysql) SetPlayerTextures(ctx context.Context, pid, skinTid, capeTid int64) error {
-	_, err := m.db.ExecContext(ctx,
-		`UPDATE players SET tid_skin = ?, tid_cape = ? WHERE id = ?`,
-		nullableTID(skinTid), nullableTID(capeTid), pid)
-	return err
+	tx, err := m.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	for _, tid := range []int64{min(skinTid, capeTid), max(skinTid, capeTid)} {
+		if tid == 0 {
+			continue
+		}
+		_, _, kind, err := lockTexture(ctx, tx, tid)
+		if errors.Is(err, ErrNotFound) {
+			return ErrSlotTextureMissing
+		}
+		if err != nil {
+			return err
+		}
+		if (tid == skinTid && kind != "skin") || (tid == capeTid && kind != "cape") {
+			return ErrSlotTypeMismatch
+		}
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE players SET tid_skin=?,tid_cape=?,updated_at=? WHERE id=?`, nullableTID(skinTid), nullableTID(capeTid), m.now(), pid); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // nullableTID maps a legacy "0 means unset" texture id onto a NULL column.
@@ -878,13 +1079,37 @@ func nullableTID(tid int64) any {
 	return tid
 }
 
-// SetUserAvatar points users.avatar_tid at a texture the user owns
-// (tid=0 clears — blessing 更改头像/重置头像 semantics; legacy column
-// users.avatar carried the same tid meaning). Ownership is the CALLER's
-// job (webapi checks TextureOwner first); this method only writes.
+// SetUserAvatar validates ownership and type under the same lock as
+// DeleteTexture. A zero tid resets the avatar.
 func (m *Mysql) SetUserAvatar(ctx context.Context, uid, tid int64) error {
-	_, err := m.db.ExecContext(ctx,
-		`UPDATE users SET avatar_tid = ? WHERE id = ?`, nullableTID(tid), uid)
+	tx, err := m.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err := setAvatarTx(ctx, tx, uid, tid); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func setAvatarTx(ctx context.Context, tx *dbx.Tx, uid, tid int64) error {
+	if tid != 0 {
+		owner, _, kind, err := lockTexture(ctx, tx, tid)
+		if err != nil {
+			return err
+		}
+		if owner != uid {
+			return ErrForbidden
+		}
+		if kind != "skin" {
+			return ErrSlotTypeMismatch
+		}
+	}
+	if err := lockUser(ctx, tx, uid); err != nil {
+		return err
+	}
+	_, err := tx.ExecContext(ctx, `UPDATE users SET avatar_tid=? WHERE id=?`, nullableTID(tid), uid)
 	return err
 }
 

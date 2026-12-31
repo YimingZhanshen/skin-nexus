@@ -15,6 +15,8 @@ import (
 	"encoding/pem"
 	"fmt"
 	"os"
+
+	"golang.org/x/sync/singleflight"
 )
 
 // Signer produces textures-property signatures and exposes the verification
@@ -33,7 +35,9 @@ type Signer interface {
 
 // LocalSigner holds a locally generated RSA key pair (phase 1).
 type LocalSigner struct {
+	pending   singleflight.Group
 	key       *rsa.PrivateKey
+	sign      func(string) (string, error)
 	publicPEM string
 	fp        string
 }
@@ -58,7 +62,7 @@ func NewLocalSigner(path string) (*LocalSigner, error) {
 		if err := os.WriteFile(path, pemBytes, 0o600); err != nil {
 			return nil, err
 		}
-		return newLocalSigner(key)
+		return NewSignerFromKey(key)
 	}
 	block, _ := pem.Decode(pemBytes)
 	if block == nil {
@@ -72,10 +76,15 @@ func NewLocalSigner(path string) (*LocalSigner, error) {
 	if !ok {
 		return nil, fmt.Errorf("ygg: %s: not an RSA key", path)
 	}
-	return newLocalSigner(key)
+	return NewSignerFromKey(key)
 }
 
-func newLocalSigner(key *rsa.PrivateKey) (*LocalSigner, error) {
+// NewSignerFromKey uses the same wire format for on-disk and Union keys.
+// The key is immutable for the lifetime of this signer.
+func NewSignerFromKey(key *rsa.PrivateKey) (*LocalSigner, error) {
+	if key == nil {
+		return nil, fmt.Errorf("ygg: missing signing key")
+	}
 	der, err := x509.MarshalPKIXPublicKey(&key.PublicKey)
 	if err != nil {
 		return nil, err
@@ -83,14 +92,25 @@ func newLocalSigner(key *rsa.PrivateKey) (*LocalSigner, error) {
 	pubPEM := pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: der})
 	return &LocalSigner{
 		key:       key,
+		sign:      func(value string) (string, error) { return signValue(key, value) },
 		publicPEM: string(pubPEM),
 		fp:        fingerprint(der),
 	}, nil
 }
 
 func (s *LocalSigner) SignValue(value string) (string, error) {
+	// The complete post-filter value includes the millisecond timestamp.
+	// Share only identical work in progress, never a profile or a prior key.
+	sig, err, _ := s.pending.Do(value, func() (any, error) { return s.sign(value) })
+	if err != nil {
+		return "", err
+	}
+	return sig.(string), nil
+}
+
+func signValue(key *rsa.PrivateKey, value string) (string, error) {
 	digest := sha1.Sum([]byte(value))
-	sig, err := rsa.SignPKCS1v15(rand.Reader, s.key, crypto.SHA1, digest[:])
+	sig, err := rsa.SignPKCS1v15(rand.Reader, key, crypto.SHA1, digest[:])
 	if err != nil {
 		return "", err
 	}

@@ -7,6 +7,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"strings"
 	"time"
 
 	"skin-nexus/server/internal/dbx"
@@ -20,7 +21,7 @@ func (m *Mysql) InsertAudit(ctx context.Context, actorUID int64, action string, 
 	if action == "" {
 		return
 	}
-	_, _ = m.db.ExecContext(ctx,
+	_, _ = m.db.Statements(ctx).ExecContext(ctx,
 		`INSERT INTO audit_log (actor_uid, action, detail, created_at) VALUES (?,?,?,?)`,
 		auditActor(actorUID), action, auditPayload(detail), m.now().UTC())
 }
@@ -109,11 +110,45 @@ func (m *Mysql) EmailByPlayerName(ctx context.Context, name string) (string, boo
 	return email.String, email.Valid && email.String != "", nil
 }
 
-// GetOption / SetOption persist small runtime state in the options k/v table
-// (union member key rotation, cached server list, etc.).
+// GetOptions reads only the caller's requested keys, including explicit empty values.
+func (m *Mysql) GetOptions(ctx context.Context, keys []string) (map[string]string, error) {
+	out := make(map[string]string, len(keys))
+	if len(keys) == 0 {
+		return out, nil
+	}
+	args := make([]any, len(keys))
+	for i, k := range keys {
+		args[i] = k
+	}
+	marks := strings.Repeat("?,", len(keys)-1) + "?"
+	rows, err := m.db.QueryContext(ctx, "SELECT k,v FROM options WHERE k IN ("+marks+")", args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var k string
+		var v sql.NullString
+		if err := rows.Scan(&k, &v); err != nil {
+			return nil, err
+		}
+		out[k] = v.String
+	}
+	return out, rows.Err()
+}
+
+// GetOption reads one runtime setting, preserving explicit empty values.
 func (m *Mysql) GetOption(ctx context.Context, k string) (string, bool, error) {
 	var v sql.NullString
-	err := m.db.QueryRowContext(ctx, `SELECT v FROM options WHERE k = ?`, k).Scan(&v)
+	var stmt dbx.Statements = m.db
+	query := "SELECT v FROM options WHERE k = ?"
+	if strings.HasPrefix(k, "plugin_enabled:") {
+		stmt = m.db.Statements(ctx)
+		if stmt != m.db {
+			query += m.Engine().LockSQL()
+		}
+	}
+	err := stmt.QueryRowContext(ctx, query, k).Scan(&v)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", false, nil
 	}
@@ -128,7 +163,7 @@ func (m *Mysql) SetOption(ctx context.Context, k, v string) error {
 	if err != nil {
 		return err
 	}
-	_, err = m.db.ExecContext(ctx, q, k, v)
+	_, err = m.db.Statements(ctx).ExecContext(ctx, q, k, v)
 	return err
 }
 
@@ -153,4 +188,37 @@ func (m *Mysql) SetUnionKV(ctx context.Context, k, v string) error {
 	}
 	_, err = m.db.ExecContext(ctx, q, k, v)
 	return err
+}
+
+// SaveUnionSigningKey keeps the deployed KV names. Either both rows move
+// to the new generation or readers continue to see the previous pair.
+func (m *Mysql) SaveUnionSigningKey(ctx context.Context, material, version string) error {
+	q, err := m.db.Dialect().Upsert("union_kv", []string{"k", "v"}, []string{"k"}, []string{"v"})
+	if err != nil {
+		return err
+	}
+	tx, err := m.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx, q, "union_private_key", material); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, q, "union_private_key_version", version); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// A single statement also prevents mixing two committed generations at boot.
+// Legacy installations may have only a key and no version row.
+func (m *Mysql) UnionSigningKey(ctx context.Context) (string, string, error) {
+	var material, version sql.NullString
+	err := m.db.QueryRowContext(ctx, `SELECT k.v, v.v FROM union_kv k
+		LEFT JOIN union_kv v ON v.k = ? WHERE k.k = ?`, "union_private_key_version", "union_private_key").Scan(&material, &version)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", "", nil
+	}
+	return material.String, version.String, err
 }

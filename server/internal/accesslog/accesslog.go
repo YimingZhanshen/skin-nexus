@@ -12,7 +12,10 @@ package accesslog
 import (
 	"context"
 	"log/slog"
+	"time"
 	"unicode/utf8"
+
+	"skin-nexus/server/internal/pagecache"
 )
 
 // Kinds (column: kind VARCHAR(24)).
@@ -70,13 +73,17 @@ type Sink func(ctx context.Context, e Entry) error
 // Logger records entries through an optional sink. Nil-safe: both the
 // receiver and the sink may be absent.
 type Logger struct {
-	sink Sink
+	sink   Sink
+	writes pagecache.Reads
 	// diag is the diagnostic-mode switch (nil = window permanently closed).
 	diag *Diagnostic
 }
 
 // New builds a logger over a sink (nil sink = disabled logger).
 func New(sink Sink) *Logger { return &Logger{sink: sink} }
+
+// Shutdown closes admission and joins even a sink draining a cancelled call.
+func (l *Logger) Shutdown() { l.writes.Shutdown() }
 
 // SetDiagnostic installs the detail-mode switch (boot wiring). Without it no
 // detail row is ever written, whatever a recorder attached to an entry.
@@ -97,6 +104,15 @@ func (l *Logger) Log(ctx context.Context, e Entry) {
 	if e.Kind == "" || e.Outcome == "" {
 		return
 	}
+	deadline := time.Now().Add(2 * time.Second)
+	if parent, ok := ctx.Deadline(); ok && parent.Before(deadline) {
+		deadline = parent
+	}
+	ctx, finish, err := l.writes.StartDeadline(ctx, deadline)
+	if err != nil {
+		return
+	}
+	defer finish()
 	e.Who = cut(e.Who, 64)
 	e.IP = cut(e.IP, 45)
 	e.UA = cut(e.UA, 255)
@@ -112,7 +128,7 @@ func (l *Logger) Log(ctx context.Context, e Entry) {
 			e.Capture = nil
 		}
 	}
-	if err := l.sink(context.WithoutCancel(ctx), e); err != nil {
+	if err := l.sink(ctx, e); err != nil {
 		// Best effort, never a retry: the response is already on its way and a
 		// logging failure must not turn into a request failure.
 		slog.Warn("accesslog: record failed", "kind", e.Kind, "outcome", e.Outcome, "error", err)

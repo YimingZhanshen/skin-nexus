@@ -127,7 +127,7 @@ func (m *Manager) MarketCatalog(ctx context.Context, force bool) ([]MarketEntry,
 
 // MarketInstall downloads a signed artifact from the trusted registry, checks
 // transport SHA-256, then hands it to the bundle installer for signature,
-// staging and atomic swap.
+// staging and a journaled directory switch.
 func (m *Manager) MarketInstall(ctx context.Context, name string, consent bool) (*InstallResult, error) {
 	reg, err := m.fetchRegistry(ctx, false)
 	if err != nil {

@@ -535,6 +535,40 @@ func TestScanToleratesNullOptionalColumns(t *testing.T) {
 	}
 }
 
+func TestExpiredCancellationRecovery(t *testing.T) {
+	s := rig(t)
+	seedRunningJob(t, s, "expire")
+	ctx := t.Context()
+	if err := s.RequestCancel(ctx, "expire"); err != nil {
+		t.Fatal(err)
+	}
+	j, err := s.Get(ctx, "expire")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SettleCancellation(ctx, j.ID, "other"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Fail(ctx, j.ID, j.LeaseOwner, context.Canceled, 1, 1); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		at   time.Time
+		want string
+	}{{j.LeaseUntil.Add(-time.Second), "cancelling"}, {j.LeaseUntil.Add(time.Second), "cancelled"}} {
+		if err := s.RecoverExpiredLeases(ctx, tc.at); err != nil {
+			t.Fatal(err)
+		}
+		got, err := s.Get(ctx, j.ID)
+		if err != nil || got.State != tc.want {
+			t.Fatalf("%+v %v", got, err)
+		}
+		if got.State == "cancelled" && (got.LeaseOwner != "" || !got.LeaseUntil.IsZero() || got.FinishedAt.IsZero()) {
+			t.Fatalf("lease not released: %+v", got)
+		}
+	}
+}
+
 func TestDeleteFailedOnlyRemovesFailedRows(t *testing.T) {
 	st := rig(t)
 	ctx := context.Background()

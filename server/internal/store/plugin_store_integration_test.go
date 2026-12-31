@@ -6,9 +6,74 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
+	"strings"
 	"testing"
 	"time"
+
+	"skin-nexus/server/internal/jobs"
 )
+
+func TestIntegrationActivationReceiptAndJobs(t *testing.T) {
+	s := openTestStore(t)
+	q := jobs.New(s.DBX())
+	ctx := t.Context()
+	id := strings.Repeat("1", 32)
+	if err := s.CreateInstallTx(ctx, InstallTxRecord{ID: id, Plugin: "sample", Kind: "upgrade", Source: "upload", State: "verifying"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, h := range []string{"keep", "removed"} {
+		if err := q.Create(ctx, jobs.Job{ID: h, Plugin: "sample", Handler: h, State: "paused", MaxAttempts: 1, Payload: []byte("{}")}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rejected := errors.New("reject activation")
+	for _, commit := range []bool{false, true} {
+		err := s.DBX().InTransaction(ctx, func(ctx context.Context) error {
+			if err := q.ReconcileHandlers(ctx, "sample", []string{"keep"}); err != nil {
+				return err
+			}
+			if err := s.UpdateInstallTx(ctx, id, "loaded", ""); err != nil {
+				return err
+			}
+			if !commit {
+				return rejected
+			}
+			return nil
+		})
+		if !commit && !errors.Is(err, rejected) || commit && err != nil {
+			t.Fatal(err)
+		}
+		state, available, reason := "verifying", "paused", ""
+		if commit {
+			state, available, reason = "loaded", "queued", jobs.HandlerUnavailable
+		}
+		if got, err := s.InstallTxState(ctx, id); err != nil || got != state {
+			t.Fatal(got, err)
+		}
+		if got, err := q.Get(ctx, "keep"); err != nil || got.State != available {
+			t.Fatal(got, err)
+		}
+		if got, err := q.Get(ctx, "removed"); err != nil || got.State != "paused" || got.LastError != reason {
+			t.Fatal(got, err)
+		}
+	}
+	j, err := q.Claim(ctx, "worker", time.Now(), time.Minute)
+	if err != nil || j == nil || j.Handler != "keep" {
+		t.Fatal(j, err)
+	}
+	if err := q.ParkClaim(ctx, j.ID, "worker"); err != nil {
+		t.Fatal(err)
+	}
+	if err := q.ReconcileHandlers(ctx, "sample", []string{"keep", "removed"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, h := range []string{"keep", "removed"} {
+		if j, err := q.Get(ctx, h); err != nil || j.State != "queued" || j.Attempts != 0 || j.LastError != "" || j.LeaseOwner != "" {
+			t.Fatal(j, err)
+		}
+	}
+}
 
 func TestPluginStoreRoundTrip(t *testing.T) {
 	m := openTestStore(t)
@@ -188,4 +253,8 @@ func TestPluginKVAndDocsAreCaseSensitive(t *testing.T) {
 	if err != nil || len(docs) != 1 || docs[0].ID != "Doc" {
 		t.Fatalf("prefix Do -> %+v err=%v, want only Doc", docs, err)
 	}
+}
+
+func TestIntegrationSecretKeyCaseAndLegacy(t *testing.T) {
+	testSecretKeyCaseAndLegacy(t, openTestStore(t))
 }

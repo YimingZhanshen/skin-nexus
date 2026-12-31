@@ -14,11 +14,15 @@ import (
 	"errors"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
+
+	"golang.org/x/sync/singleflight"
 
 	"skin-nexus/server/internal/auth"
 	"skin-nexus/server/internal/dbx"
 	"skin-nexus/server/internal/dialect"
+	"skin-nexus/server/internal/pagecache"
 	"skin-nexus/server/internal/siteurl"
 	"skin-nexus/server/internal/ygg"
 )
@@ -40,9 +44,14 @@ var ErrModerationBan = errors.New("store: texture banned from republication")
 var ErrForbidden = errors.New("store: forbidden")
 
 type Mysql struct {
-	db     *dbx.DB
-	legacy *auth.LegacyVerifier // nil = legacy logins rejected
-	now    func() time.Time
+	publications profileOrder
+	publicCards  singleflight.Group
+	reads        pagecache.Reads
+	db           *dbx.DB
+	legacy       *auth.LegacyVerifier // nil = legacy logins rejected
+	now          func() time.Time
+	hashLocks    sync.Map      // active content address -> completion channel
+	hashSlots    chan struct{} // limits dedicated advisory-lock connections
 	// accountSecrets encrypts TOTP secrets at rest (AES-256-GCM via
 	// plugin.SecretBox). Nil = TOTP setup/verification refuses to run.
 	accountSecrets SecretCodec
@@ -64,14 +73,24 @@ func Open(engine, dsn string, legacy *auth.LegacyVerifier) (*Mysql, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Mysql{db: db, legacy: legacy, now: time.Now}, nil
+	m := &Mysql{db: db, legacy: legacy, now: time.Now}
+	if db.Engine() != dialect.SQLite {
+		// Each advisory lock pins one session, and the work needs a second one.
+		m.hashSlots = make(chan struct{}, max(1, db.Stats().MaxOpenConnections/2))
+	}
+	return m, nil
 }
 
 // Engine reports which SQL dialect this store speaks (tests and the migrate
 // CLI use it to pick the schema tree).
 func (m *Mysql) Engine() dialect.Engine { return m.db.Engine() }
 
-func (m *Mysql) Close() error { return m.db.Close() }
+func (m *Mysql) SharedReads() *pagecache.Reads { return &m.reads }
+
+func (m *Mysql) Close() error {
+	m.reads.Shutdown()
+	return m.db.Close()
+}
 
 func (m *Mysql) TextureURL(hash string) string { return siteurl.Texture(hash) }
 

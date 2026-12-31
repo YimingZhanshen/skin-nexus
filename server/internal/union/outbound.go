@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"skin-nexus/server/internal/accesslog"
+	"skin-nexus/server/internal/outbound"
 )
 
 // Outbound is the member -> hub client (analysis/yggdrasil-connect.md §4.2,
@@ -45,7 +46,7 @@ func (o *Outbound) SetAccess(l *accesslog.Logger) { o.access = l }
 // anything is written, and it has no client headers to whitelist. Like every
 // other capture it is dropped by accesslog.Logger unless the diagnostic window
 // is open.
-func (o *Outbound) logOut(method, path string, status int, dur time.Duration, err error) {
+func (o *Outbound) logOut(ctx context.Context, method, path string, status int, dur time.Duration, err error) {
 	if o.access == nil {
 		return
 	}
@@ -56,7 +57,12 @@ func (o *Outbound) logOut(method, path string, status int, dur time.Duration, er
 	case err != nil:
 		outcome = accesslog.OutcomeFail
 	}
-	o.access.Log(context.Background(), accesslog.Entry{
+	// A timed-out hub request still needs its outcome recorded. Log joins
+	// this bounded write to the process lifetime before calling the sink.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
+	defer cancel()
+	path, _, _ = strings.Cut(path, "?")
+	o.access.Log(ctx, accesslog.Entry{
 		Kind:    accesslog.UnionOut,
 		Outcome: outcome,
 		Who:     method + " " + path,
@@ -93,7 +99,8 @@ type APIError struct {
 }
 
 func (e *APIError) Error() string {
-	return fmt.Sprintf("union: %s %s: hub returned %d: %s", e.Method, e.Path, e.StatusCode, strings.TrimSpace(string(e.Body)))
+	path, _, _ := strings.Cut(e.Path, "?")
+	return fmt.Sprintf("union: %s %s: hub returned %d", e.Method, path, e.StatusCode)
 }
 
 // DiagnoseReport mirrors the legacy yggdrasil-connect triggerDiagnose
@@ -246,7 +253,17 @@ func NewOutbound(cfg Config, client *http.Client) (*Outbound, error) {
 	o := &Outbound{client: client, to: cfg.requestTimeout()}
 	o.enable.Store(cfg.Enabled)
 	if o.client == nil {
-		o.client = &http.Client{}
+		budget := max(o.to, diagnoseTimeout)
+		o.client = &http.Client{Timeout: budget, Transport: outbound.Transport(budget, nil)}
+	} else {
+		// Do not mutate an injected/shared client.
+		clone := *client
+		o.client = &clone
+	}
+	// The custom member credential must never travel to a redirect target.
+	o.client.CheckRedirect = outbound.NoRedirect
+	if o.client.Timeout == 0 {
+		o.client.Timeout = max(o.to, diagnoseTimeout)
 	}
 	if !cfg.Enabled {
 		o.root.Store(cfg.apiRoot())
@@ -258,7 +275,7 @@ func NewOutbound(cfg Config, client *http.Client) (*Outbound, error) {
 		return nil, errors.New("union: ApiRoot is required")
 	}
 	u, err := url.Parse(root)
-	if err != nil || u.Scheme == "" || u.Host == "" {
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
 		return nil, errors.New("union: ApiRoot must be an absolute URL")
 	}
 	o.root.Store(root)
@@ -285,7 +302,7 @@ func (o *Outbound) SetAPIRoot(root string) error {
 	}
 	root = strings.TrimRight(strings.TrimSpace(root), "/")
 	u, err := url.Parse(root)
-	if err != nil || u.Scheme == "" || u.Host == "" {
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
 		return errors.New("union: ApiRoot must be an absolute URL")
 	}
 	o.root.Store(root)
@@ -412,7 +429,7 @@ func (o *Outbound) Diagnose(ctx context.Context) (*DiagnoseReport, error) {
 	if resp != nil {
 		st = resp.StatusCode
 	}
-	o.logOut(http.MethodPost, "/diagnose", st, time.Since(start), err)
+	o.logOut(ctx, http.MethodPost, "/diagnose", st, time.Since(start), err)
 	// roundTrip reports transport outcomes only; a hub that answered 401 did
 	// not error at the socket level. Turning a non-2xx into *APIError is what
 	// doJSONInner normally does, and Diagnose needs the same rule or a rejected
@@ -494,22 +511,22 @@ func parseSecurityLevel(raw []byte) (int, error) {
 	}
 	var v any
 	if err := json.Unmarshal([]byte(text), &v); err != nil {
-		return 0, fmt.Errorf("union: security level: hub sent %q, not a number", text)
+		return 0, errors.New("union: security level: invalid number")
 	}
 	switch t := v.(type) {
 	case float64:
 		if t != float64(int(t)) || t < 0 {
-			return 0, fmt.Errorf("union: security level: hub sent %q, not a level", text)
+			return 0, errors.New("union: security level: invalid level")
 		}
 		return int(t), nil
 	case string:
 		n, err := strconv.Atoi(strings.TrimSpace(t))
 		if err != nil || n < 0 {
-			return 0, fmt.Errorf("union: security level: hub sent %q, not a level", text)
+			return 0, errors.New("union: security level: invalid level")
 		}
 		return n, nil
 	default:
-		return 0, fmt.Errorf("union: security level: hub sent %q, not a level", text)
+		return 0, errors.New("union: security level: invalid level")
 	}
 }
 
@@ -638,7 +655,7 @@ func readCapped(resp *http.Response) ([]byte, error) {
 func (o *Outbound) doJSON(ctx context.Context, method, path string, body any, out any) (int, json.RawMessage, error) {
 	start := time.Now()
 	st, raw, err := o.doJSONInner(ctx, method, path, body, out)
-	o.logOut(method, path, st, time.Since(start), err)
+	o.logOut(ctx, method, path, st, time.Since(start), err)
 	return st, raw, err
 }
 
@@ -728,7 +745,7 @@ func (o *Outbound) doProxy(ctx context.Context, method, path string, body json.R
 	if res != nil {
 		st = res.StatusCode
 	}
-	o.logOut(method, path, st, time.Since(start), err)
+	o.logOut(ctx, method, path, st, time.Since(start), err)
 	return res, err
 }
 
@@ -739,29 +756,9 @@ func (o *Outbound) doProxyInner(ctx context.Context, method, path string, body j
 	if !o.Enabled() {
 		return nil, ErrDisabled
 	}
-	ctx, cancel := context.WithTimeout(ctx, o.to)
-	defer cancel()
-
-	var reader io.Reader
-	if body != nil {
-		reader = bytes.NewReader(body)
-	}
-	req, err := http.NewRequestWithContext(ctx, method, o.apiRoot()+path, reader)
+	resp, raw, err := o.roundTrip(ctx, method, path, body, o.to)
 	if err != nil {
-		return nil, fmt.Errorf("union: build %s %s: %w", method, path, err)
-	}
-	req.Header.Set(HeaderMemberKey, o.MemberKey())
-	if body != nil {
-		req.Header.Set("Content-Type", "application/json")
-	}
-	resp, err := o.client.Do(req)
-	if err != nil {
-		return nil, fmt.Errorf("union: %s %s: %w", method, path, err)
-	}
-	defer resp.Body.Close()
-	raw, err := readCapped(resp)
-	if err != nil {
-		return nil, fmt.Errorf("union: %s %s: read response: %w", method, path, err)
+		return nil, err
 	}
 	return &ProxyResult{StatusCode: resp.StatusCode, Body: raw}, nil
 }

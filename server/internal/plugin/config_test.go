@@ -95,3 +95,19 @@ func TestConfigSchemaRequiredAndSecretDefault(t *testing.T) {
 		t.Fatal("secret default accepted")
 	}
 }
+
+func TestRejectAmbiguousSecretDeclarations(t *testing.T) {
+	for _, fields := range []string{
+		`"tokens":{"type":"array","items":{"type":"string","format":"secret"}}`,
+		`"tokens":{"type":"array","items":{"x-ui":"password"}}`,
+		`"Token":{"format":"secret"},"token":{"x-ui":"password"}`,
+	} {
+		for _, scope := range []string{fields, `"group":{"type":"object","properties":{` + fields + `}}`} {
+			spec := &ConfigSpec{Schema: json.RawMessage(`{"type":"object","properties":{` + scope + `}}`)}
+			if err := validateConfigSpec(spec); err == nil || !strings.Contains(err.Error(), "secret") {
+				t.Errorf("accepted %s: %v", scope, err)
+			}
+		}
+	}
+	mustConfigSchema(t, `{"type":"object","properties":{"Token":{"format":"secret"},"group":{"properties":{"token":{"format":"secret"}}}}}`)
+}

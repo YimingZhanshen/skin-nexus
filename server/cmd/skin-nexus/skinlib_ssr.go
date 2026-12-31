@@ -101,21 +101,22 @@ var ssrListTmpl = template.Must(template.New("ssr-skinlib").Funcs(tmplFuncs).Par
 // exactly the filters the API already answers (sort / type / q) so a crawler
 // following `?q=` from the site's own SearchAction lands on real results.
 func skinlibQuery(r *http.Request) (page int, sort, typ, q string) {
+	params := r.URL.Query()
 	page = 1
-	if n, err := strconv.Atoi(r.URL.Query().Get("page")); err == nil && n > 0 {
+	if n, err := strconv.Atoi(params.Get("page")); err == nil && n > 0 {
 		page = n
 	}
-	switch r.URL.Query().Get("sort") {
+	switch params.Get("sort") {
 	case "likes":
 		sort = "likes"
 	default:
 		sort = "time"
 	}
-	switch r.URL.Query().Get("type") {
+	switch params.Get("type") {
 	case "skin", "cape":
-		typ = r.URL.Query().Get("type")
+		typ = params.Get("type")
 	}
-	q = strings.TrimSpace(r.URL.Query().Get("q"))
+	q = strings.TrimSpace(params.Get("q"))
 	return page, sort, typ, q
 }
 
@@ -187,7 +188,7 @@ func prerenderSkinlib(ctx context.Context, r *http.Request, st skinlibLister, si
 	lang := webi18n.ResolveLang(r)
 	page, sort, typ, q := skinlibQuery(r)
 	rows, total, err := st.SkinlibList(ctx, store.SkinlibOpts{
-		PublicOnly: true, Page: page, PerPage: ssrSkinlibPerPage, Sort: sort, Type: typ, Keyword: q,
+		PublicOnly: true, CardsOnly: true, Page: page, PerPage: ssrSkinlibPerPage, Sort: sort, Type: typ, Keyword: q,
 	})
 	if err != nil {
 		return "", seo.PageMeta{}, false

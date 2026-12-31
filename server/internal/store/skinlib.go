@@ -19,9 +19,10 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"strings"
+
 	"skin-nexus/server/internal/dbx"
 	"skin-nexus/server/internal/dialect"
-	"strings"
 )
 
 // SkinlibRow is one library entry with uploader + like state.
@@ -44,6 +45,8 @@ type SkinlibRow struct {
 
 // SkinlibOpts filters one library page.
 type SkinlibOpts struct {
+	CardsOnly   bool  // public SSR only, no per-viewer state
+	OmitDetail  bool  // web list does not return Markdown
 	ViewerUID   int64 // 0 = anonymous
 	ViewerAdmin bool
 	PublicOnly  bool   // ignore own private rows (public launcher library)
@@ -125,6 +128,41 @@ func (o *SkinlibOpts) where() (clause string, args []any) {
 // count (for pagination). Likes/liked come from the user_closet pivot.
 func (m *Mysql) SkinlibList(ctx context.Context, opt SkinlibOpts) ([]SkinlibRow, int, error) {
 	opt.normalize()
+	if opt.CardsOnly && opt.PublicOnly && opt.Keyword == "" && opt.Uploader == 0 && opt.ViewerUID == 0 {
+		// Share only a simultaneous anonymous read. Never persist search results
+		// or personalized state, nor serve a previous page after a visibility change.
+		type page struct {
+			rows  []SkinlibRow
+			total int
+		}
+		key := fmt.Sprintf("%d/%d/%s/%s", opt.Page, opt.PerPage, opt.Sort, opt.Type)
+		if err := ctx.Err(); err != nil {
+			return nil, 0, err
+		}
+		ch := m.publicCards.DoChan(key, func() (any, error) {
+			read, cancel, err := m.reads.Start(ctx)
+			if err != nil {
+				return nil, err
+			}
+			defer cancel()
+			rows, total, err := m.skinlibPage(read, opt)
+			return page{rows, total}, err
+		})
+		select {
+		case <-ctx.Done():
+			return nil, 0, ctx.Err()
+		case result := <-ch:
+			if result.Err != nil {
+				return nil, 0, result.Err
+			}
+			p := result.Val.(page)
+			return p.rows, p.total, nil
+		}
+	}
+	return m.skinlibPage(ctx, opt)
+}
+
+func (m *Mysql) skinlibPage(ctx context.Context, opt SkinlibOpts) ([]SkinlibRow, int, error) {
 	where, args := opt.where()
 
 	var total int
@@ -133,6 +171,13 @@ func (m *Mysql) SkinlibList(ctx context.Context, opt SkinlibOpts) ([]SkinlibRow,
 		return nil, 0, fmt.Errorf("skinlib count: %w", err)
 	}
 
+	if total == 0 || dbx.Offset(opt.Page, opt.PerPage) >= total {
+		return nil, total, nil
+	}
+	if opt.CardsOnly && opt.PublicOnly {
+		rows, err := m.libraryCards(ctx, opt)
+		return rows, total, err
+	}
 	orderBy := "t.upload_at DESC, t.id DESC"
 	if opt.Sort == "likes" {
 		orderBy = "likes DESC, t.upload_at DESC, t.id DESC"
@@ -142,18 +187,22 @@ func (m *Mysql) SkinlibList(ctx context.Context, opt SkinlibOpts) ([]SkinlibRow,
 	// COALESCE: migrated rows may carry NULL description and capes NULL
 	// model (legacy name/type columns were nullable) — scanning NULL
 	// into string errors at runtime while a zero-row filter masks it.
+	detail := "COALESCE(t.detail_md,'')"
+	if opt.OmitDetail {
+		detail = "''"
+	}
 	sel := fmt.Sprintf(`
 		SELECT t.id, t.uid, COALESCE(t.description,''), t.type,
 		       COALESCE(t.model,'default'), t.hash, t.public,
 		       t.upload_at, u.nickname,
 		       (SELECT COUNT(*) FROM user_closet c WHERE c.texture_tid = t.id) AS likes,
 		       EXISTS(SELECT 1 FROM user_closet c WHERE c.texture_tid = t.id AND c.user_uid = ?) AS liked,
-		       COALESCE(t.detail_md,''), COALESCE(t.source,''), COALESCE(t.source_url,'')
+		       %s, COALESCE(t.source,''), COALESCE(t.source_url,'')
 		FROM textures t
 		JOIN users u ON u.id = t.uid
 		WHERE %s
 		ORDER BY %s
-		LIMIT ? OFFSET ?`, where, orderBy)
+		LIMIT ? OFFSET ?`, detail, where, orderBy)
 	qargs := append([]any{opt.ViewerUID}, args...)
 	// dbx.Offset, never (Page-1)*PerPage: the page number arrives on the query
 	// string, and the product wraps negative at int64. MySQL and PostgreSQL reject

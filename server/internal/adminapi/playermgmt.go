@@ -8,7 +8,9 @@ import (
 
 	"skin-nexus/server/internal/account"
 	"skin-nexus/server/internal/i18n"
+	"skin-nexus/server/internal/plugin"
 	"skin-nexus/server/internal/store"
+	"skin-nexus/server/internal/ygg"
 )
 
 // Admin player management (B3, blessing 玩家管理 parity): list / rename /
@@ -81,25 +83,42 @@ func (b *Backend) handleAdminPlayerRename(w http.ResponseWriter, r *http.Request
 		writeErrCode(w, http.StatusInternalServerError, "db error", i18n.MsgInternal)
 		return
 	}
-	if err := b.Store.AdminRenamePlayer(r.Context(), pid, req.Name); errors.Is(err, store.ErrDuplicate) {
+	if b.plugins != nil && b.plugins.Host != nil {
+		if err := b.plugins.Host.CheckGuard(r.Context(), "player.rename.check", plugin.EventPayload{
+			UserID: before.UID, PlayerID: pid, PlayerName: req.Name, IP: ygg.ClientIP(r),
+			Data: map[string]any{"oldName": before.Name},
+		}); err != nil {
+			writeDomain(w, http.StatusForbidden, err, account.CodeForbidden)
+			return
+		}
+	}
+	write, published := store.OrderProfileCommit(r.Context())
+	defer published()
+	rename, err := b.Store.RenameOwnedPlayerReturningProfile(write, pid, before.UID, before.Name, req.Name)
+	if errors.Is(err, store.ErrPlayerNameChanged) {
+		writeErrCode(w, http.StatusConflict, "player name changed, retry the rename", i18n.MsgConflict)
+		return
+	}
+	if errors.Is(err, store.ErrDuplicate) {
 		writeErrCode(w, http.StatusConflict, "player name already taken", account.CodeNameTaken)
+		return
+	} else if errors.Is(err, store.ErrNotFound) {
+		writeErrCode(w, http.StatusNotFound, "player not found", account.CodeNotFound)
+		return
+	} else if errors.Is(err, store.ErrPlayerUUIDDrift) {
+		writeErrCode(w, http.StatusInternalServerError, "UUID drift guard: the rename failed the zero-drift check", i18n.MsgPlayerUUIDDrift)
 		return
 	} else if err != nil {
 		writeErrCode(w, http.StatusInternalServerError, "rename failed", i18n.MsgInternal)
 		return
 	}
-	// UUID zero-drift is an iron rule — verify, don't trust (a regression
-	// here silently breaks every migrated account's identity).
-	after, err := b.Store.PlayerByID(r.Context(), pid)
-	if err != nil || after.UUID != before.UUID {
-		writeErrCode(w, http.StatusInternalServerError, "UUID drift guard: the rename failed the zero-drift check", i18n.MsgPlayerUUIDDrift)
-		return
-	}
-	b.Store.InsertAudit(r.Context(), actorUID(r), "admin_player_rename",
-		map[string]any{"pid": pid, "from": before.Name, "to": req.Name, "uuid": after.UUID})
+	after := rename.Player
 	if b.OnPlayerRenamed != nil && after.UUID != "" {
-		b.OnPlayerRenamed(after.UUID, req.Name)
+		b.OnPlayerRenamed(after.UUID, after.Name)
 	}
+	published()
+	b.Store.InsertAudit(r.Context(), actorUID(r), "admin_player_rename",
+		map[string]any{"pid": pid, "from": rename.PreviousName, "to": after.Name, "uuid": after.UUID})
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "uuid": after.UUID})
 }
 
@@ -168,42 +187,16 @@ func (b *Backend) handleAdminPlayerTextures(w http.ResponseWriter, r *http.Reque
 		writeErrCode(w, http.StatusBadRequest, "type must be skin or cape", i18n.MsgInvalidValue)
 		return
 	}
-	if req.TextureID != 0 {
-		// Existence check doubles as the type check: a cape file mounted in the
-		// skin slot is served to the launcher as a skin, which is a broken
-		// avatar rather than a curation choice. Admins may assign ANY existing
-		// texture (ownership is a user-path rule) — the slot still has to match.
-		typ, err := b.Store.TextureType(r.Context(), req.TextureID)
-		if errors.Is(err, store.ErrNotFound) {
-			writeErrCode(w, http.StatusNotFound, "texture not found", i18n.MsgTextureNotFound)
-			return
-		} else if err != nil {
-			writeErrCode(w, http.StatusInternalServerError, "db error", i18n.MsgInternal)
-			return
-		}
-		if typ != req.Type {
-			writeErrCode(w, http.StatusUnprocessableEntity, "texture type does not match this slot", account.CodeTypeMismatch)
-			return
-		}
-	}
-	if _, err := b.Store.PlayerByID(r.Context(), pid); errors.Is(err, store.ErrNotFound) {
+	if err := b.Store.SetPlayerSlot(r.Context(), pid, 0, req.Type, req.TextureID); errors.Is(err, store.ErrSlotTextureMissing) {
+		writeErrCode(w, http.StatusNotFound, "texture not found", i18n.MsgTextureNotFound)
+		return
+	} else if errors.Is(err, store.ErrSlotTypeMismatch) {
+		writeErrCode(w, http.StatusUnprocessableEntity, "texture type does not match this slot", account.CodeTypeMismatch)
+		return
+	} else if errors.Is(err, store.ErrNotFound) {
 		writeErrCode(w, http.StatusNotFound, "player not found", account.CodeNotFound)
 		return
 	} else if err != nil {
-		writeErrCode(w, http.StatusInternalServerError, "db error", i18n.MsgInternal)
-		return
-	}
-	skinTid, capeTid, err := b.Store.PlayerTextureIDs(r.Context(), pid)
-	if err != nil {
-		writeErrCode(w, http.StatusInternalServerError, "db error", i18n.MsgInternal)
-		return
-	}
-	if req.Type == "skin" {
-		skinTid = req.TextureID
-	} else {
-		capeTid = req.TextureID
-	}
-	if err := b.Store.SetPlayerTextures(r.Context(), pid, skinTid, capeTid); err != nil {
 		writeErrCode(w, http.StatusInternalServerError, "update failed", i18n.MsgInternal)
 		return
 	}
@@ -222,7 +215,9 @@ func (b *Backend) handleAdminPlayerDelete(w http.ResponseWriter, r *http.Request
 		writeErrCode(w, http.StatusBadRequest, "bad id", i18n.MsgBadID)
 		return
 	}
-	uuid, name, err := b.Store.AdminDeletePlayer(r.Context(), pid)
+	write, published := store.OrderProfileCommit(r.Context())
+	defer published()
+	uuid, name, err := b.Store.AdminDeletePlayer(write, pid)
 	if errors.Is(err, store.ErrNotFound) {
 		writeErrCode(w, http.StatusNotFound, "player not found", account.CodeNotFound)
 		return
@@ -230,10 +225,11 @@ func (b *Backend) handleAdminPlayerDelete(w http.ResponseWriter, r *http.Request
 		writeErrCode(w, http.StatusInternalServerError, "delete failed", i18n.MsgInternal)
 		return
 	}
-	b.Store.InsertAudit(r.Context(), actorUID(r), "admin_player_delete",
-		map[string]any{"pid": pid, "name": name, "uuid": uuid})
 	if b.OnPlayerDeleted != nil && uuid != "" {
 		b.OnPlayerDeleted(uuid, name)
 	}
+	published()
+	b.Store.InsertAudit(r.Context(), actorUID(r), "admin_player_delete",
+		map[string]any{"pid": pid, "name": name, "uuid": uuid})
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }

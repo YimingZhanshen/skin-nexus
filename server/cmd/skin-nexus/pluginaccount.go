@@ -97,7 +97,10 @@ func (p pluginAccount) RenamePlayer(ctx context.Context, uid, pid int64, name st
 }
 
 func (p pluginAccount) DeletePlayer(ctx context.Context, uid, pid int64, meta plugin.AccountCallMeta) error {
-	return pluginAccountErr(p.svc.DeletePlayer(ctx, uid, pid, p.meta(meta)))
+	if err := p.svc.DeletePlayer(ctx, uid, pid, p.meta(meta)); err != nil {
+		return pluginAccountErr(err)
+	}
+	return nil
 }
 
 func (p pluginAccount) SetTexture(ctx context.Context, uid, pid int64, kind string, tid int64, meta plugin.AccountCallMeta) (plugin.PlayerView, error) {

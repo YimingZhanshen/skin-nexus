@@ -2,6 +2,7 @@ package plugin
 
 import (
 	"context"
+	"maps"
 	"os"
 	"path/filepath"
 	goruntime "runtime"
@@ -19,7 +20,6 @@ type memSecret struct {
 type memPlatformStore struct {
 	mu         sync.Mutex
 	opts       map[string]string
-	configs    map[string][]byte
 	secrets    map[string]memSecret
 	metas      map[string]PluginMetaRecord
 	kvs        map[string]KVRecord
@@ -29,17 +29,44 @@ type memPlatformStore struct {
 
 func newMemPlatformStore() *memPlatformStore {
 	return &memPlatformStore{
-		opts: map[string]string{}, configs: map[string][]byte{},
+		opts:    map[string]string{},
 		secrets: map[string]memSecret{}, metas: map[string]PluginMetaRecord{},
 		kvs: map[string]KVRecord{}, docs: map[string]DocRecord{}, migrations: map[string]int{},
 	}
 }
 
+func (m *memPlatformStore) WithPluginActivation(ctx context.Context, fn func(context.Context) error) error {
+	m.mu.Lock()
+	kvs, docs, versions, opts := maps.Clone(m.kvs), maps.Clone(m.docs), maps.Clone(m.migrations), maps.Clone(m.opts)
+	metas := maps.Clone(m.metas)
+	secrets := maps.Clone(m.secrets)
+	m.mu.Unlock()
+	err := fn(ctx)
+	if err != nil {
+		m.mu.Lock()
+		m.kvs, m.docs, m.migrations, m.opts = kvs, docs, versions, opts
+		m.metas = metas
+		m.secrets = secrets
+		m.mu.Unlock()
+	}
+	return err
+}
 func (m *memPlatformStore) GetOption(_ context.Context, k string) (string, bool, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	v, ok := m.opts[k]
 	return v, ok, nil
+}
+func (m *memPlatformStore) ListEnabledPlugins(_ context.Context) ([]string, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var names []string
+	for key, value := range m.opts {
+		if name, ok := strings.CutPrefix(key, optionKey("")); ok && value == "1" {
+			names = append(names, name)
+		}
+	}
+	return names, nil
 }
 func (m *memPlatformStore) SetOption(_ context.Context, k, v string) error {
 	m.mu.Lock()
@@ -50,13 +77,15 @@ func (m *memPlatformStore) SetOption(_ context.Context, k, v string) error {
 func (m *memPlatformStore) GetPluginConfig(_ context.Context, name string) ([]byte, bool, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	v, ok := m.configs[name]
-	return v, ok, nil
+	v, ok := m.metas[name]
+	return v.Config, ok && len(v.Config) > 0, nil
 }
 func (m *memPlatformStore) SetPluginConfig(_ context.Context, name string, raw []byte) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.configs[name] = append([]byte(nil), raw...)
+	rec := m.metas[name]
+	rec.Config = append([]byte(nil), raw...)
+	m.metas[name] = rec
 	return nil
 }
 func (m *memPlatformStore) GetPluginSecret(_ context.Context, plugin, key string) ([]byte, []byte, int, bool, error) {

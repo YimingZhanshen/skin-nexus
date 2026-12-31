@@ -28,6 +28,7 @@ type jobStepResult struct {
 }
 
 func (rt *runtime) regJob(call goja.FunctionCall) goja.Value {
+	rt.requireRegistration()
 	if !rt.info.hasPermission(PermScheduleJobs) {
 		rt.loadErr = errors.New("missing permission schedule:jobs")
 		return goja.Undefined()
@@ -95,17 +96,10 @@ func (rt *runtime) jsJobSubmit(call goja.FunctionCall) goja.Value {
 	if j.MaxAttempts <= 0 {
 		j.MaxAttempts = 3
 	}
-	if err := rt.jobStore.Create(rt.jobCtx(), j); err != nil {
+	if err := rt.jobStore.Create(rt.executionCtx, j); err != nil {
 		rt.throw(err)
 	}
 	return rt.vm.ToValue(j.ID)
-}
-
-func (rt *runtime) jobCtx() context.Context {
-	if rt.routeCtx != nil {
-		return rt.routeCtx
-	}
-	return context.Background()
 }
 
 func (rt *runtime) adminJobs() *jobs.Store {
@@ -153,7 +147,7 @@ func (rt *runtime) jsJobList(call goja.FunctionCall) goja.Value {
 	if v := call.Argument(0); v != nil && !goja.IsUndefined(v) {
 		page = v.ToInteger()
 	}
-	list, total, err := store.List(rt.jobCtx(), rt.info.Name, "", int(page), 50)
+	list, total, err := store.List(rt.executionCtx, rt.info.Name, "", int(page), 50)
 	if err != nil {
 		rt.throw(err)
 	}
@@ -167,7 +161,7 @@ func (rt *runtime) jsJobList(call goja.FunctionCall) goja.Value {
 func (rt *runtime) jsJobStatus(call goja.FunctionCall) goja.Value {
 	store := rt.adminJobs()
 	id := call.Argument(0).String()
-	j, err := store.Get(rt.jobCtx(), id)
+	j, err := store.Get(rt.executionCtx, id)
 	if err != nil || j.Plugin != rt.info.Name {
 		rt.throw(errors.New("jobs.not_found"))
 	}
@@ -177,11 +171,11 @@ func (rt *runtime) jsJobStatus(call goja.FunctionCall) goja.Value {
 func (rt *runtime) jsJobCancel(call goja.FunctionCall) goja.Value {
 	store := rt.adminJobs()
 	id := call.Argument(0).String()
-	j, err := store.Get(rt.jobCtx(), id)
+	j, err := store.Get(rt.executionCtx, id)
 	if err != nil || j.Plugin != rt.info.Name {
 		rt.throw(errors.New("jobs.not_found"))
 	}
-	if err := store.RequestCancel(rt.jobCtx(), id); err != nil {
+	if err := store.RequestCancel(rt.executionCtx, id); err != nil {
 		rt.throw(err)
 	}
 	return rt.vm.ToValue(true)
@@ -190,11 +184,11 @@ func (rt *runtime) jsJobCancel(call goja.FunctionCall) goja.Value {
 func (rt *runtime) jsJobResume(call goja.FunctionCall) goja.Value {
 	store := rt.adminJobs()
 	id := call.Argument(0).String()
-	j, err := store.Get(rt.jobCtx(), id)
+	j, err := store.Get(rt.executionCtx, id)
 	if err != nil || j.Plugin != rt.info.Name {
 		rt.throw(errors.New("jobs.not_found"))
 	}
-	if err := store.Resume(rt.jobCtx(), id); err != nil {
+	if err := store.Resume(rt.executionCtx, id); err != nil {
 		rt.throw(err)
 	}
 	return rt.vm.ToValue(true)
@@ -214,7 +208,7 @@ func (rt *runtime) jsJobCancelRequested(call goja.FunctionCall) goja.Value {
 		rt.throw(errors.New("jobs.forbidden: neither an admin route nor a job step"))
 	}
 	id := call.Argument(0).String()
-	j, err := rt.jobStore.Get(rt.jobCtx(), id)
+	j, err := rt.jobStore.Get(rt.executionCtx, id)
 	if err != nil || j.Plugin != rt.info.Name {
 		rt.throw(errors.New("jobs.not_found"))
 	}
@@ -237,13 +231,14 @@ func (rt *runtime) runJobStep(ctx context.Context, j *jobs.Job) (jobStepResult, 
 	if timeout <= 0 {
 		timeout = 10 * time.Second
 	}
-	val, err := rt.withTimeout(timeout, func() (goja.Value, error) {
-		// Identity/context are swapped under rt.mu so a second worker cannot
+	res := jobStepResult{Progress: j.Progress}
+	err := rt.withContextTimeout(ctx, timeout, func() (goja.Value, error) {
+		// Identity/context are swapped under exclusive VM admission so a second worker cannot
 		// clobber them while this step's VM is executing.
 		rt.jobID = j.ID
 		rt.jobUser = &SessionIdentity{ID: j.OwnerUID, Permission: 1}
-		rt.routeCtx = ctx
-		return reg.fn(goja.Undefined(), rt.vm.ToValue(map[string]any{
+		defer func() { rt.jobID = ""; rt.jobUser = nil }()
+		val, err := reg.fn(goja.Undefined(), rt.vm.ToValue(map[string]any{
 			"jobId": j.ID, "attempt": j.Attempts + 1, "payload": payload,
 			"cursor": cursor,
 			// A step begins only when the row was not being cancelled, so this
@@ -251,17 +246,20 @@ func (rt *runtime) runJobStep(ctx context.Context, j *jobs.Job) (jobStepResult, 
 			// skin.jobs.cancelRequested instead.
 			"cancelRequested": false,
 		}))
+		if err == nil && val != nil && !goja.IsUndefined(val) && !goja.IsNull(val) {
+			out, _ := val.Export().(map[string]any)
+			res.decode(out)
+		}
+		return nil, err
 	})
 	if err != nil {
 		return jobStepResult{}, err
 	}
-	out := map[string]any{}
-	if val != nil && !goja.IsUndefined(val) && !goja.IsNull(val) {
-		if m, ok := val.Export().(map[string]any); ok {
-			out = m
-		}
-	}
-	res := jobStepResult{Progress: j.Progress}
+	return res, nil
+}
+
+// Marshal cursor and result under the same VM lock as the export.
+func (res *jobStepResult) decode(out map[string]any) {
 	if v, ok := out["done"].(bool); ok {
 		res.Done = v
 	}
@@ -296,5 +294,4 @@ func (rt *runtime) runJobStep(ctx context.Context, j *jobs.Job) (jobStepResult, 
 			res.Result = b
 		}
 	}
-	return res, nil
 }

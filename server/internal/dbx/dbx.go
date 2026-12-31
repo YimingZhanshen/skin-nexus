@@ -148,6 +148,37 @@ func (d *DB) BeginTx(ctx context.Context, opts *sql.TxOptions) (*Tx, error) {
 	return &Tx{Tx: tx, db: d}, nil
 }
 
+// Statements is the common, dialect-aware surface for pools and transactions.
+type Statements interface {
+	ExecContext(context.Context, string, ...any) (sql.Result, error)
+	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}
+
+type transactionKey struct{ pool *DB }
+
+// InTransaction lets cooperating stores share one transaction. Only queries
+// explicitly using Statements participate. The callback must finish all work
+// using the derived context before returning.
+func (d *DB) InTransaction(ctx context.Context, fn func(context.Context) error) error {
+	tx, err := d.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err := fn(context.WithValue(ctx, transactionKey{d}, tx)); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func (d *DB) Statements(ctx context.Context) Statements {
+	if tx, ok := ctx.Value(transactionKey{d}).(*Tx); ok {
+		return tx
+	}
+	return d
+}
+
 // Tx is a transaction on a DB. It shadows sql.Tx's statement methods so no
 // call site can accidentally send `?` placeholders to PostgreSQL.
 type Tx struct {
@@ -296,9 +327,11 @@ func dsnFor(e dialect.Engine, dsn string) (driver string, out string, tune func(
 			db.SetConnMaxLifetime(30 * time.Minute)
 			db.SetMaxOpenConns(24)
 			db.SetMaxIdleConns(8)
+			db.SetConnMaxIdleTime(5 * time.Minute)
 		}, nil
 	case dialect.Postgres:
 		return e.Driver(), dsn, func(db *sql.DB) {
+			db.SetConnMaxIdleTime(5 * time.Minute)
 			db.SetConnMaxLifetime(30 * time.Minute)
 			db.SetMaxOpenConns(24)
 			db.SetMaxIdleConns(8)
@@ -343,7 +376,10 @@ func sqliteDSN(dsn string) string {
 	}
 	q := []string{"_pragma=busy_timeout(5000)", "_pragma=foreign_keys(1)", "_pragma=synchronous(NORMAL)"}
 	if !isMemoryPath(p) {
-		q = append(q, "_pragma=journal_mode(WAL)")
+		// Claim the writer before a read-modify-write transaction reads its
+		// snapshot. A deferred upgrade can fail with SQLITE_BUSY_SNAPSHOT
+		// immediately even with busy_timeout configured. WAL readers stay concurrent.
+		q = append(q, "_pragma=journal_mode(WAL)", "_txlock=immediate")
 	}
 	return p + "?" + strings.Join(q, "&")
 }
@@ -383,6 +419,17 @@ func IsDuplicateKey(err error) bool {
 	return strings.Contains(msg, "Error 1062") || // MariaDB over the text protocol
 		strings.Contains(msg, "UNIQUE constraint failed") || // SQLite
 		strings.Contains(msg, "duplicate key value violates unique constraint") // PostgreSQL
+}
+
+// IsTransactionConflict identifies server-reported aborts. A disconnect
+// during COMMIT is deliberately excluded: its outcome is unknown.
+func IsTransactionConflict(err error) bool {
+	var me *mysql.MySQLError
+	if errors.As(err, &me) {
+		return me.Number == 1213
+	}
+	var pe *pgconn.PgError
+	return errors.As(err, &pe) && (pe.Code == "40P01" || pe.Code == "40001")
 }
 
 // returningID is the clause the non-MySQL engines need to read a generated key

@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 	"strings"
 
 	"skin-nexus/server/internal/signedpkg"
@@ -37,22 +36,11 @@ type BundleInspection struct {
 // InspectBytes inspects a bundle held in memory.
 func (m *Manager) InspectBytes(ctx context.Context, data []byte) (*BundleInspection, error) {
 	_ = ctx
-	if err := m.ensureInstallDirs(); err != nil {
-		return nil, err
-	}
-	tmp, err := os.CreateTemp(filepath.Join(m.stateDir(), "staging"), "inspect-*.zip")
+	path, release, err := m.stageBytes(data)
 	if err != nil {
 		return nil, err
 	}
-	path := tmp.Name()
-	defer os.Remove(path)
-	if _, err := tmp.Write(data); err != nil {
-		tmp.Close()
-		return nil, err
-	}
-	if err := tmp.Close(); err != nil {
-		return nil, err
-	}
+	defer release()
 	return m.InspectBundle(path)
 }
 

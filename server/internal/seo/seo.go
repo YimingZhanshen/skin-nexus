@@ -11,9 +11,10 @@ import (
 	"encoding/json"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 	"unicode/utf8"
+
+	"skin-nexus/server/internal/pagecache"
 )
 
 // Settings is the SEO configuration (options keys, all optional).
@@ -49,13 +50,11 @@ type Engine struct {
 	store OptionStore
 	def   Defaults
 
-	mu       sync.Mutex
-	cached   Settings
-	cachedAt time.Time
+	cache pagecache.Cache[Settings]
 }
 
 func NewEngine(store OptionStore, def Defaults) *Engine {
-	return &Engine{store: store, def: def}
+	return &Engine{store: store, def: def, cache: pagecache.Cache[Settings]{Reads: pagecache.ReadsFor(store)}}
 }
 
 var optKeys = []string{
@@ -65,21 +64,13 @@ var optKeys = []string{
 
 // Settings returns the current configuration (60s cache, defaults applied).
 func (e *Engine) Settings(ctx context.Context) Settings {
-	e.mu.Lock()
-	if time.Since(e.cachedAt) < time.Minute && !e.cachedAt.IsZero() {
-		s := e.cached
-		e.mu.Unlock()
-		return s
-	}
-	e.mu.Unlock()
+	s, _ := e.cache.Get(ctx, time.Minute, e.loadSettings)
+	return s
+}
 
+func (e *Engine) loadSettings(ctx context.Context) (Settings, error) {
 	s := Settings{SitemapOn: true}
-	vals := map[string]string{}
-	for _, k := range optKeys {
-		if v, ok, err := e.store.GetOption(ctx, k); err == nil && ok {
-			vals[k] = v
-		}
-	}
+	vals, err := pagecache.Options(ctx, e.store, optKeys)
 	s.Title = vals["seo_title"]
 	s.Description = vals["seo_description"]
 	s.Keywords = vals["seo_keywords"]
@@ -105,10 +96,7 @@ func (e *Engine) Settings(ctx context.Context) Settings {
 		s.Robots = defaultRobots(s.Canonical, s.SitemapOn, s.NoIndex)
 	}
 
-	e.mu.Lock()
-	e.cached, e.cachedAt = s, time.Now()
-	e.mu.Unlock()
-	return s
+	return s, err
 }
 
 // Save persists the settings and busts the cache. Empty fields clear keys.
@@ -128,9 +116,7 @@ func (e *Engine) Save(ctx context.Context, s Settings) error {
 			return err
 		}
 	}
-	e.mu.Lock()
-	e.cachedAt = time.Time{} // bust
-	e.mu.Unlock()
+	e.cache.Invalidate()
 	return nil
 }
 

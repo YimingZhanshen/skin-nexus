@@ -1,6 +1,7 @@
 package ygg
 
 import (
+	"container/list"
 	"context"
 	"crypto/rand"
 	"crypto/subtle"
@@ -236,33 +237,42 @@ func (s *Service) SetTokenWindowsResolver(f func(ctx context.Context) TokenWindo
 // keyed by the REQUEST username. Same-username only — shared-IP users
 // (the shared-NAT use case!) are unaffected, unlike a per-IP window.
 type gapGuard struct {
-	mu   sync.Mutex
-	last map[string]time.Time
+	mu    sync.Mutex
+	last  map[string]*list.Element
+	order list.List
 }
 
-// allow reports whether the key may proceed now; retryAfter is the wait.
-// Stale entries (older than gap*10 or 1h) are swept on write so the map
-// cannot grow unbounded (upstream's Cache entry TTLs at 3600s).
+type gapEntry struct {
+	key string
+	at  time.Time
+}
+
+// Expire at the live gap, in admission order. A full table of fresh names
+// displaces the oldest admission, never all signouts for unrelated users.
+// Rejected retries cannot extend a gap or move an entry to the back.
 func (g *gapGuard) allow(key string, now time.Time, gap time.Duration) (bool, time.Duration) {
+	key = ratelimit.Key(key)
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	if g.last == nil {
-		g.last = map[string]time.Time{}
+		g.last = make(map[string]*list.Element)
 	}
-	if len(g.last) > 4096 {
-		for k, t := range g.last {
-			if now.Sub(t) > gap*10 || now.Sub(t) > time.Hour {
-				delete(g.last, k)
-			}
-		}
-	}
-	prev, ok := g.last[key]
-	if ok {
-		if wait := gap - now.Sub(prev); wait > 0 {
+	if prev := g.last[key]; prev != nil {
+		if wait := gap - now.Sub(prev.Value.(gapEntry).at); wait > 0 {
 			return false, wait
 		}
+		g.order.Remove(prev)
+		delete(g.last, key)
 	}
-	g.last[key] = now
+	for first := g.order.Front(); first != nil; first = g.order.Front() {
+		entry := first.Value.(gapEntry)
+		if now.Sub(entry.at) < gap && len(g.last) < ratelimit.MaxKeys {
+			break
+		}
+		g.order.Remove(first)
+		delete(g.last, entry.key)
+	}
+	g.last[key] = g.order.PushBack(gapEntry{key, now})
 	return true, 0
 }
 
@@ -764,12 +774,9 @@ func (s *Service) HasJoined(ctx context.Context, username, serverID, serverIP st
 		return Profile{}, ErrAccessDenied
 	}
 	// Find the most recent live join session for this player.
-	// (Store scan is O(sessions); acceptable — TTL 120s bounds the table.)
-	js, err := s.findLiveJoin(ctx, p, serverID, serverIP)
-	if err != nil {
+	if _, err := s.findLiveJoin(ctx, p, serverID, serverIP); err != nil {
 		return Profile{}, err
 	}
-	_ = js
 	if s.AuthPhase != nil {
 		s.AuthPhase(ctx, plugin.AuthPhaseEvent{Phase: "post_has_joined", UUID: p.UUID, Player: p.Name})
 	}
@@ -777,25 +784,30 @@ func (s *Service) HasJoined(ctx context.Context, username, serverID, serverIP st
 }
 
 func (s *Service) findLiveJoin(ctx context.Context, p Player, serverID, serverIP string) (JoinSession, error) {
-	type scanner interface {
-		FindLiveJoins(ctx context.Context, uuid string, now time.Time) ([]JoinSession, error)
+	return s.matchLiveJoin(ctx, p, serverID, serverIP, ErrSessionNotFound)
+}
+
+func (s *Service) matchLiveJoin(ctx context.Context, p Player, serverID, serverIP string, unsupported error) (JoinSession, error) {
+	acceptIP := func(ip string) bool { return serverIP == "" || ip == "" || sameIP(ip, serverIP) }
+	if sc, ok := s.store.(interface {
+		MatchLiveJoin(context.Context, string, string, time.Time, func(string) bool) (JoinSession, error)
+	}); ok && serverID != "" {
+		return sc.MatchLiveJoin(ctx, p.UUID, serverID, s.now(), acceptIP)
 	}
-	sc, ok := s.store.(scanner)
+	sc, ok := s.store.(interface {
+		FindLiveJoins(context.Context, string, time.Time) ([]JoinSession, error)
+	})
 	if !ok {
-		return JoinSession{}, ErrSessionNotFound
+		return JoinSession{}, unsupported
 	}
 	joins, err := sc.FindLiveJoins(ctx, p.UUID, s.now())
 	if err != nil {
 		return JoinSession{}, err
 	}
 	for _, j := range joins {
-		if serverID != "" && j.ServerID != serverID {
-			continue
+		if (serverID == "" || j.ServerID == serverID) && acceptIP(j.ServerIP) {
+			return j, nil
 		}
-		if serverIP != "" && j.ServerIP != "" && !sameIP(j.ServerIP, serverIP) {
-			continue // fork: IP mismatch -> 204
-		}
-		return j, nil
 	}
 	return JoinSession{}, ErrSessionNotFound
 }
@@ -820,8 +832,19 @@ func (s *Service) LookupByName(ctx context.Context, name string) (Player, error)
 
 // LookupBulk serves api/profiles/minecraft (no properties).
 func (s *Service) LookupBulk(ctx context.Context, names []string) []Player {
+	if batch, ok := s.store.(interface {
+		LookupProfiles(context.Context, []string) ([]Player, error)
+	}); ok {
+		if rows, err := batch.LookupProfiles(ctx, names); err == nil {
+			return rows
+		}
+		// Preserve legacy partial results if one name cannot be bound by the driver.
+	}
 	out := make([]Player, 0, len(names))
 	for _, n := range names {
+		if ctx.Err() != nil {
+			break
+		}
 		if p, err := s.store.PlayerByName(ctx, n); err == nil {
 			out = append(out, p)
 		}

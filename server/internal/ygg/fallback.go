@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -12,6 +11,8 @@ import (
 	"regexp"
 	"strings"
 	"time"
+
+	"skin-nexus/server/internal/outbound"
 )
 
 // Mojang official sessionserver fallback (A2, 2026-10-26).
@@ -84,11 +85,7 @@ func newFallbackClient(transport http.RoundTripper) *http.Client {
 	if transport != nil {
 		c.Transport = transport
 	} else {
-		c.Transport = &http.Transport{
-			DialContext:         publicDialContext,
-			MaxIdleConnsPerHost: 4,
-			IdleConnTimeout:     30 * time.Second,
-		}
+		c.Transport = outbound.Transport(fallbackTimeout, publicDialContext)
 	}
 	return c
 }
@@ -225,50 +222,8 @@ func isLowerHex(s string) bool {
 	return true
 }
 
-// isPublicIP admits only globally-routable unicast addresses. Go's
-// IsPrivate covers RFC1918 + fc00::/7 but NOT CGNAT 100.64/10, which is
-// checked explicitly; IsGlobalUnicast then drops 0/8, multicast and
-// link-local leftovers.
-func isPublicIP(ip net.IP) bool {
-	if ip == nil || ip.IsUnspecified() || ip.IsLoopback() ||
-		ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsPrivate() {
-		return false
-	}
-	if ip4 := ip.To4(); ip4 != nil {
-		if ip4[0] == 100 && ip4[1] >= 64 && ip4[1] <= 127 { // 100.64.0.0/10
-			return false
-		}
-	}
-	return ip.IsGlobalUnicast()
-}
+func isPublicIP(ip net.IP) bool { return outbound.IsPublicIP(ip) }
 
-// publicDialContext resolves addr and refuses non-public targets — the
-// last line of defense against a poisoned resolver (the production base URL
-// is a fixed public host; this makes "fixed" enforceable at socket level).
 func publicDialContext(ctx context.Context, network, addr string) (net.Conn, error) {
-	host, port, err := net.SplitHostPort(addr)
-	if err != nil {
-		return nil, err
-	}
-	ips, err := net.DefaultResolver.LookupIPAddr(ctx, host)
-	if err != nil {
-		return nil, err
-	}
-	var dialer net.Dialer
-	var lastErr error
-	for _, ipa := range ips {
-		if !isPublicIP(ipa.IP) {
-			lastErr = fmt.Errorf("session-fallback: non-public address %s refused for %s", ipa.IP, host)
-			continue
-		}
-		conn, err := dialer.DialContext(ctx, network, net.JoinHostPort(ipa.IP.String(), port))
-		if err == nil {
-			return conn, nil
-		}
-		lastErr = err
-	}
-	if lastErr == nil {
-		lastErr = fmt.Errorf("session-fallback: no public address for %s", host)
-	}
-	return nil, lastErr
+	return outbound.PublicDialContext(ctx, network, addr)
 }

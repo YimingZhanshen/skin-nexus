@@ -27,16 +27,29 @@ func (m *Mysql) CreatePasswordResetToken(ctx context.Context, uid int64, tokenHa
 	// Best-effort housekeeping: a purge failure must not block the insert.
 	_, _ = m.db.ExecContext(ctx,
 		`DELETE FROM password_reset_tokens
-		  WHERE used_at IS NOT NULL OR expires_at < ?`, now.Add(-24*time.Hour))
-	if _, err := m.db.ExecContext(ctx,
+		  WHERE used_at < ? OR expires_at < ?`, now.Add(-24*time.Hour), now.Add(-24*time.Hour))
+	tx, err := m.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	// Serialize first-time requests too. There may be no previous token row
+	// to lock. A failed insert must leave the old link usable.
+	var one int
+	if err := tx.QueryRowContext(ctx, "SELECT 1 FROM users WHERE id=?"+tx.Engine().LockSQL(), uid).Scan(&one); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx,
 		`UPDATE password_reset_tokens SET used_at = ?
 		  WHERE uid = ? AND used_at IS NULL`, now, uid); err != nil {
 		return err
 	}
-	_, err := m.db.ExecContext(ctx,
+	if _, err := tx.ExecContext(ctx,
 		`INSERT INTO password_reset_tokens (uid, token_hash, expires_at)
-		 VALUES (?, ?, ?)`, uid, tokenHash, now.Add(time.Duration(secs)*time.Second))
-	return err
+		 VALUES (?, ?, ?)`, uid, tokenHash, now.Add(time.Duration(secs)*time.Second)); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // ConsumePasswordResetToken atomically claims a token: the UPDATE matches
@@ -57,7 +70,7 @@ func (m *Mysql) ConsumePasswordResetToken(ctx context.Context, tokenHash string)
 		return 0, ErrNotFound
 	}
 	// The row exists and is now claimed; read the owner back (the digest is
-	// unique-indexed, and the row is never deleted by this path).
+	// indexed, and the row is never deleted by this path).
 	var uid int64
 	if err := m.db.QueryRowContext(ctx,
 		`SELECT uid FROM password_reset_tokens WHERE token_hash = ?`, tokenHash).

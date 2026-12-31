@@ -1,10 +1,8 @@
 package texture
 
 import (
-	"bytes"
 	"fmt"
 	"image"
-	"image/png"
 )
 
 // Skin model values, matching the textures.model ENUM.
@@ -60,7 +58,7 @@ func DetectSkinModel(img image.Image) string {
 // backfill tool, which must judge existing files exactly the way an upload is
 // judged at write time.
 func DetectModelFromBytes(raw []byte) (string, error) {
-	img, err := png.Decode(bytes.NewReader(raw))
+	img, err := DecodeStoredPNG(raw)
 	if err != nil {
 		return "", fmt.Errorf("texture: decode for model: %w", err)
 	}

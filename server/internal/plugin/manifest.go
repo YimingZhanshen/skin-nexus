@@ -110,27 +110,55 @@ var knownPermissions = map[string]bool{
 // loadManifest reads and validates <dir>/plugin.json. dirName is the parent
 // directory basename and must equal the declared name.
 func loadManifest(dir, dirName string) (Info, error) {
+	var raw manifestFile
+	if err := readManifest(dir, &raw); err != nil {
+		return Info{}, err
+	}
+	return validate(raw, dir, dirName)
+}
+
+// Read declarations independently of script validation. Recovery can still
+// recognize a guard permission when the entrypoint is missing.
+func readManifest(dir string, dst any) error {
+	fi, err := os.Lstat(dir)
+	if err != nil {
+		return fmt.Errorf("plugin directory: %w", err)
+	}
+	if !fi.IsDir() {
+		return errors.New("plugin directory must be a directory")
+	}
 	path := filepath.Join(dir, "plugin.json")
+	// A damaged tree can contain a pipe or a link here. Never wait on it
+	// during discovery or follow it outside the directory under inspection.
+	entry, err := os.Lstat(path)
+	if err != nil {
+		return fmt.Errorf("plugin.json: %w", err)
+	}
+	if !entry.Mode().IsRegular() {
+		return errors.New("plugin.json must be a regular file")
+	}
 	f, err := os.Open(path)
 	if err != nil {
-		return Info{}, fmt.Errorf("plugin.json: %w", err)
+		return fmt.Errorf("plugin.json: %w", err)
 	}
 	defer f.Close()
 
 	st, err := f.Stat()
 	if err != nil {
-		return Info{}, fmt.Errorf("plugin.json: %w", err)
+		return fmt.Errorf("plugin.json: %w", err)
+	}
+	if !os.SameFile(entry, st) {
+		return errors.New("plugin.json changed during inspection")
 	}
 	if st.Size() > maxManifestBytes {
-		return Info{}, fmt.Errorf("plugin.json exceeds %d bytes", maxManifestBytes)
+		return fmt.Errorf("plugin.json exceeds %d bytes", maxManifestBytes)
 	}
 
-	var raw manifestFile
 	dec := json.NewDecoder(f)
-	if err := dec.Decode(&raw); err != nil {
-		return Info{}, fmt.Errorf("plugin.json: %w", err)
+	if err := dec.Decode(dst); err != nil {
+		return fmt.Errorf("plugin.json: %w", err)
 	}
-	return validate(raw, dir, dirName)
+	return nil
 }
 
 func validate(raw manifestFile, dir, dirName string) (Info, error) {

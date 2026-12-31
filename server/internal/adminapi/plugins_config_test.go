@@ -30,6 +30,15 @@ func (m *adminMemStore) GetOption(_ context.Context, k string) (string, bool, er
 	return v, ok, nil
 }
 func (m *adminMemStore) SetOption(_ context.Context, k, v string) error { m.opts[k] = v; return nil }
+func (m *adminMemStore) ListEnabledPlugins(_ context.Context) ([]string, error) {
+	var names []string
+	for k, v := range m.opts {
+		if name, ok := strings.CutPrefix(k, "plugin_enabled:"); ok && v == "1" {
+			names = append(names, name)
+		}
+	}
+	return names, nil
+}
 func (m *adminMemStore) GetPluginConfig(_ context.Context, n string) ([]byte, bool, error) {
 	v, ok := m.configs[n]
 	return v, ok, nil
@@ -188,3 +197,7 @@ func (m *adminMemStore) PluginMigrationLatest(_ context.Context, p string) (int,
 	return 0, nil
 }
 func (m *adminMemStore) RecordPluginMigration(_ context.Context, p string, v int) error { return nil }
+
+func (m *adminMemStore) WithPluginActivation(ctx context.Context, fn func(context.Context) error) error {
+	return fn(ctx)
+}

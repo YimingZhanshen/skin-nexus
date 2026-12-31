@@ -14,12 +14,20 @@ import (
 // the translation.
 type pluginStore struct{ st *store.Mysql }
 
+func (p pluginStore) WithPluginActivation(ctx context.Context, fn func(context.Context) error) error {
+	return p.st.DBX().InTransaction(ctx, fn)
+}
+
 func (p pluginStore) GetOption(ctx context.Context, k string) (string, bool, error) {
 	return p.st.GetOption(ctx, k)
 }
 
 func (p pluginStore) SetOption(ctx context.Context, k, v string) error {
 	return p.st.SetOption(ctx, k, v)
+}
+
+func (p pluginStore) ListEnabledPlugins(ctx context.Context) ([]string, error) {
+	return p.st.ListEnabledPlugins(ctx)
 }
 
 func (p pluginStore) GetPluginConfig(ctx context.Context, name string) ([]byte, bool, error) {
@@ -173,4 +181,8 @@ func (p pluginStore) CreateInstallTx(ctx context.Context, tx plugin.InstallTxRec
 
 func (p pluginStore) UpdateInstallTx(ctx context.Context, id, state, errText string) error {
 	return p.st.UpdateInstallTx(ctx, id, state, errText)
+}
+
+func (p pluginStore) InstallTxState(ctx context.Context, id string) (string, error) {
+	return p.st.InstallTxState(ctx, id)
 }

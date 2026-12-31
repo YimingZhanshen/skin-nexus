@@ -15,6 +15,7 @@
 package ratelimit
 
 import (
+	"container/list"
 	"sync"
 	"time"
 )
@@ -23,21 +24,26 @@ type failRec struct {
 	count       int
 	windowStart int64
 	lockedUntil int64
+	queued      *list.Element
 }
 
 // Limiter is a sliding-window + failure-lockout rate limiter. Timestamps
 // are milliseconds (UnixMilli) — Seconds() truncation silently zeroed
 // sub-second windows in tests.
 type Limiter struct {
-	mu       sync.Mutex
-	requests map[string][]int64 // key → allowed hit timestamps (unix millis)
-	fails    map[string]failRec
-	maxReqs  int
-	window   time.Duration
-	failMax  int
-	failWin  time.Duration
-	stop     chan struct{}
-	stopOnce sync.Once
+	Windows
+	fails map[string]failRec
+	// Only unlocked records are candidates for eviction. Window creation
+	// order gives O(1) eviction even under a stream of distinct logins.
+	unlocked      list.List
+	nextFailSweep int64
+	done          chan struct{}
+	maxReqs       int
+	window        time.Duration
+	failMax       int
+	failWin       time.Duration
+	stop          chan struct{}
+	stopOnce      sync.Once
 }
 
 // New builds a limiter and starts its sweeper. Non-positive maxReqs or
@@ -52,13 +58,16 @@ func New(maxReqs int, window time.Duration, failMax int, failWin time.Duration) 
 		failWin = 15 * time.Minute
 	}
 	l := &Limiter{
-		requests: make(map[string][]int64),
-		fails:    make(map[string]failRec),
-		maxReqs:  maxReqs,
-		window:   window,
-		failMax:  failMax,
-		failWin:  failWin,
-		stop:     make(chan struct{}),
+		done:    make(chan struct{}),
+		fails:   make(map[string]failRec),
+		maxReqs: maxReqs,
+		window:  window,
+		failMax: failMax,
+		failWin: failWin,
+		stop:    make(chan struct{}),
+	}
+	if maxReqs > 0 && failMax > 0 {
+		l.rejected = make(map[string]struct{})
 	}
 	go l.sweepLoop()
 	return l
@@ -67,26 +76,7 @@ func New(maxReqs int, window time.Duration, failMax int, failWin time.Duration) 
 // Allow reports whether a request may proceed for key (sliding window of
 // maxReqs per window) and records the hit when allowed.
 func (l *Limiter) Allow(key string) bool {
-	if l.maxReqs <= 0 {
-		return true
-	}
-	now := time.Now().UnixMilli()
-	cut := now - l.window.Milliseconds()
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	hits := l.requests[key]
-	keep := hits[:0]
-	for _, h := range hits {
-		if h > cut {
-			keep = append(keep, h)
-		}
-	}
-	if len(keep) >= l.maxReqs {
-		l.requests[key] = keep
-		return false
-	}
-	l.requests[key] = append(keep, now)
-	return true
+	return l.Take(key, l.maxReqs, l.window)
 }
 
 // Fail records one failed credential attempt for key (identifier space).
@@ -95,54 +85,83 @@ func (l *Limiter) Fail(key string) {
 	if l.failMax <= 0 {
 		return
 	}
-	now := time.Now().UnixMilli()
-	win := l.failWin.Milliseconds()
+	key = Key(key)
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	f := l.fails[key]
-	if now > f.windowStart+win {
+	now := time.Now().UnixMilli()
+	win := l.failWin.Milliseconds()
+	l.sweepFailsOnPressureLocked(now)
+	f, ok := l.fails[key]
+	if now < f.lockedUntil {
+		return
+	}
+	if !ok || now >= f.windowStart+win {
+		if ok {
+			l.forgetLocked(key)
+		} else if len(l.fails) >= MaxKeys {
+			oldest := l.unlocked.Front()
+			if oldest == nil {
+				return // never evict an active lock
+			}
+			l.forgetLocked(oldest.Value.(string))
+		}
 		f = failRec{windowStart: now}
 	}
 	f.count++
 	if f.count >= l.failMax {
+		if f.queued != nil {
+			l.unlocked.Remove(f.queued)
+			f.queued = nil
+		}
 		f.lockedUntil = now + win
+	} else if f.queued == nil {
+		f.queued = l.unlocked.PushBack(key)
 	}
 	l.fails[key] = f
 }
 
-// Locked reports whether key is currently in failure lockout.
+// Locked reports an account lock or a capacity denial for this exact
+// request key. Callers use separate ip: and id: namespaces.
 func (l *Limiter) Locked(key string) bool {
-	now := time.Now().UnixMilli()
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	f, ok := l.fails[key]
-	return ok && now < f.lockedUntil
+	return l.RetryAfter(key) > 0
 }
 
 // Succeed clears failure state for key after a valid credential check.
 func (l *Limiter) Succeed(key string) {
+	key = Key(key)
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	l.forgetLocked(key)
+	delete(l.rejected, key)
+}
+
+func (l *Limiter) forgetLocked(key string) {
+	if e := l.fails[key].queued; e != nil {
+		l.unlocked.Remove(e)
+	}
 	delete(l.fails, key)
 }
 
-// RetryAfter returns the remaining lockout seconds (0 = not locked) —
-// feeds the 429 Retry-After header.
+// RetryAfter feeds the 429 Retry-After header. A full failure table alone
+// says nothing about an unknown account, even when every entry is locked.
 func (l *Limiter) RetryAfter(key string) time.Duration {
-	now := time.Now().UnixMilli()
+	key = Key(key)
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	f, ok := l.fails[key]
-	if !ok || now >= f.lockedUntil {
-		return 0
+	now := time.Now().UnixMilli()
+	l.sweepFailsOnPressureLocked(now)
+	until := l.fails[key].lockedUntil
+	if _, denied := l.rejected[key]; denied {
+		until = max(until, l.nextPressureSweep)
 	}
-	return time.Duration(f.lockedUntil-now) * time.Millisecond
+	return time.Duration(max(0, until-now)) * time.Millisecond
 }
 
 // sweepLoop drops stale request timestamps and expired failure records so
 // memory stays bounded by active keys.
 func (l *Limiter) sweepLoop() {
-	t := time.NewTicker(l.window)
+	defer close(l.done)
+	t := time.NewTicker(min(l.window, l.failWin, 30*time.Second))
 	defer t.Stop()
 	for {
 		select {
@@ -155,33 +174,30 @@ func (l *Limiter) sweepLoop() {
 }
 
 func (l *Limiter) sweep(now int64) {
-	cutReq := now - l.window.Milliseconds()
-	cutFail := now - 2*l.failWin.Milliseconds()
-	win := l.failWin.Milliseconds()
+	l.Windows.Sweep(now)
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	for k, hits := range l.requests {
-		keep := hits[:0]
-		for _, h := range hits {
-			if h > cutReq {
-				keep = append(keep, h)
-			}
-		}
-		if len(keep) == 0 {
-			delete(l.requests, k)
-		} else {
-			l.requests[k] = keep
-		}
+	l.sweepFailsLocked(now)
+}
+
+func (l *Limiter) sweepFailsOnPressureLocked(now int64) {
+	if len(l.fails) >= MaxKeys && now >= l.nextFailSweep {
+		l.nextFailSweep = now + sweepIntervalMS
+		l.sweepFailsLocked(now)
 	}
+}
+
+func (l *Limiter) sweepFailsLocked(now int64) {
+	win := l.failWin.Milliseconds()
 	for k, f := range l.fails {
-		if f.lockedUntil < cutFail && now > f.windowStart+win {
-			delete(l.fails, k)
+		if f.lockedUntil <= now && now >= f.windowStart+win {
+			l.forgetLocked(k)
 		}
 	}
 }
 
-// Stop terminates the sweeper (tests).
 // Stop halts the sweeper; idempotent (review B P2: double close panicked).
 func (l *Limiter) Stop() {
 	l.stopOnce.Do(func() { close(l.stop) })
+	<-l.done
 }
