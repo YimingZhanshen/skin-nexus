@@ -111,3 +111,109 @@ test('taking off sends 0 and the last role is remembered only if it is still our
   await other.load()
   assert.equal(other.playerId.value, 1)
 })
+
+// 服务端存着 tid；fail 里列出的那几次保存照样落库，但客户端收到的是超时。
+function flaky({ lost = [], refused = [], unreadable = () => false } = {}) {
+  let tid = 10, n = 0
+  const calls = []
+  return { calls, api: {
+    players: async () => { if (unreadable(n)) throw new Error('offline'); return { players: [role({ SkinTID: tid })] } },
+    setSkin: async (_pid, next) => {
+      n++; calls.push(next)
+      if (refused.includes(n)) throw new Error('refused')
+      tid = next
+      if (lost.includes(n)) throw new Error('timeout')
+    },
+  } }
+}
+const scarf = { ...slim, id: 30, label: 'Scarf' }
+
+test('a timed-out save that landed is a success, and undo goes back one step, not two', async () => {
+  const s = flaky({ lost: [2] })
+  const w = useWardrobe({ api: s.api })
+  await w.load()
+  await w.wear('skin', slim)
+  assert.equal(await w.wear('skin', scarf), true)
+  assert.equal(wornTid(w.player.value, 'skin'), 30)
+  assert.equal(w.failure.value, null, 'it is on: do not claim it was put back')
+  assert.equal(w.undo.value.label, 'Scarf')
+  assert.equal(await w.takeBack(), true)
+  assert.deepEqual(s.calls, [20, 30, 20])
+  assert.equal(wornTid(w.player.value, 'skin'), 20)
+})
+
+test('a timed-out take-back that landed leaves nothing to take back', async () => {
+  const s = flaky({ lost: [2] })
+  const w = useWardrobe({ api: s.api })
+  await w.load()
+  await w.wear('skin', slim)
+  assert.equal(await w.takeBack(), true)
+  assert.equal(wornTid(w.player.value, 'skin'), 10)
+  assert.equal(w.undo.value, null)
+  assert.equal(w.failure.value, null)
+})
+
+test('a refused save keeps the earlier undo; an unconfirmed one drops it', async () => {
+  const no = flaky({ refused: [2] })
+  const a = useWardrobe({ api: no.api })
+  await a.load()
+  await a.wear('skin', slim)
+  assert.equal(await a.wear('skin', scarf), false)
+  assert.equal(a.failure.value.reason, 'refused')
+  assert.equal(await a.takeBack(), true)
+  assert.deepEqual(no.calls, [20, 30, 10])
+
+  const dark = flaky({ lost: [2], unreadable: (n) => n === 2 })
+  const b = useWardrobe({ api: dark.api })
+  await b.load()
+  await b.wear('skin', slim)
+  assert.equal(await b.wear('skin', scarf), false)
+  assert.equal(b.failure.value.reason, 'timeout')
+  assert.equal(b.undo.value, null, 'nobody knows what is on, so there is no known step back')
+})
+
+test('no new save starts until a failed one has been checked against the server', async () => {
+  const recheck = deferred()
+  let reads = 0
+  const calls = []
+  const w = useWardrobe({ api: {
+    players: () => (reads++ ? recheck.promise : Promise.resolve({ players: [role()] })),
+    setSkin: async (_pid, tid) => { calls.push(tid); throw new Error('timeout') },
+  } })
+  await w.load()
+  const first = w.wear('skin', slim)
+  await tick()
+  assert.equal(await w.wear('skin', scarf), false)
+  assert.deepEqual(calls, [20])
+  recheck.resolve({ players: [role({ SkinTID: 20 })] })
+  assert.equal(await first, true)
+  assert.equal(w.saving.value, 0)
+})
+
+test('an outfit changed elsewhere drops an undo that no longer matches', async () => {
+  let tid = 10
+  const w = useWardrobe({ api: { players: async () => ({ players: [role({ SkinTID: tid })] }), setSkin: async (_pid, next) => { tid = next } } })
+  await w.load()
+  await w.wear('skin', slim)
+  await w.load()
+  assert.ok(w.undo.value)
+  tid = 40
+  await w.load()
+  assert.equal(w.undo.value, null)
+})
+
+test('picking another role while a save is in flight is what gets remembered', async () => {
+  const save = deferred()
+  const kept = []
+  const w = useWardrobe({
+    api: { players: async () => ({ players: [role(), role({ ID: 2, Name: 'Role_Two' })] }), setSkin: () => save.promise },
+    remember: (id) => { kept.push(id) },
+  })
+  await w.load()
+  const wearing = w.wear('skin', slim)
+  w.choose(2)
+  save.resolve()
+  assert.equal(await wearing, true)
+  assert.equal(w.playerId.value, 2)
+  assert.equal(kept.at(-1), 2)
+})

@@ -1,7 +1,7 @@
 package adminapi
 
-// reports_test.go — the reason an operator gives when dismissing a report has to
-// reach the audit log, and leaving it out stays valid for API callers.
+// reports_test.go — the reason an operator gives for a verdict has to reach the
+// audit log whichever verdict it is, and leaving it out stays valid for API callers.
 
 import (
 	"context"
@@ -14,7 +14,7 @@ import (
 	"skin-nexus/server/internal/store"
 )
 
-func TestReportDismissReasonReachesTheAuditLog(t *testing.T) {
+func TestReportVerdictReasonReachesTheAuditLog(t *testing.T) {
 	st := admin2FAStore(t)
 	ctx := context.Background()
 	admin, err := st.CreateUserAdmin(ctx, "admin@example.test", "Admin", "hash", 3)
@@ -27,7 +27,7 @@ func TestReportDismissReasonReachesTheAuditLog(t *testing.T) {
 	}
 	b := New(st, nil)
 
-	resolve := func(hash, body string) string {
+	resolve := func(hash, body string) (string, string) {
 		t.Helper()
 		tid, err := st.AddTexture(ctx, player, "skin", hash, "default", store.TextureMeta{Description: hash})
 		if err != nil {
@@ -46,21 +46,32 @@ func TestReportDismissReasonReachesTheAuditLog(t *testing.T) {
 		if rec.Code != http.StatusOK {
 			t.Fatalf("resolve = %d %s", rec.Code, rec.Body.String())
 		}
-		var detail string
-		if err := st.DB().QueryRowContext(ctx, `SELECT detail FROM audit_log ORDER BY id DESC LIMIT 1`).Scan(&detail); err != nil {
+		var event, detail string
+		if err := st.DB().QueryRowContext(ctx, `SELECT action, detail FROM audit_log ORDER BY id DESC LIMIT 1`).Scan(&event, &detail); err != nil {
 			t.Fatal(err)
 		}
-		return detail
+		return event, detail
 	}
 
-	if got := resolve("aaaa", `{"action":"dismiss","reason":"  original artwork  "}`); !strings.Contains(got, `"reason":"original artwork"`) {
-		t.Errorf("audit detail = %s, want the trimmed reason", got)
-	}
-	if got := resolve("bbbb", `{"action":"dismiss"}`); strings.Contains(got, "reason") {
-		t.Errorf("audit detail = %s, want no reason key when none was given", got)
-	}
-	long := resolve("cccc", `{"action":"dismiss","reason":"`+strings.Repeat("字", 600)+`"}`)
-	if n := strings.Count(long, "字"); n != 500 {
-		t.Errorf("a long reason kept %d characters, want 500", n)
+	for _, action := range []string{"resolve", "dismiss", "hide"} {
+		t.Run(action, func(t *testing.T) {
+			event, got := resolve(action+"-given", `{"action":"`+action+`","reason":"  original artwork  "}`)
+			if event != "texture_report_"+action {
+				t.Errorf("audit action = %s", event)
+			}
+			if !strings.Contains(got, `"reason":"original artwork"`) {
+				t.Errorf("audit detail = %s, want the trimmed reason", got)
+			}
+			if marked := strings.Contains(got, `"moderation":"violation"`); marked != (action == "hide") {
+				t.Errorf("audit detail = %s, moderation mark = %v", got, marked)
+			}
+			if _, got := resolve(action+"-none", `{"action":"`+action+`"}`); strings.Contains(got, "reason") {
+				t.Errorf("audit detail = %s, want no reason key when none was given", got)
+			}
+			_, long := resolve(action+"-long", `{"action":"`+action+`","reason":"`+strings.Repeat("字", 600)+`"}`)
+			if n := strings.Count(long, "字"); n != 500 {
+				t.Errorf("a long reason kept %d characters, want 500", n)
+			}
+		})
 	}
 }

@@ -2,7 +2,9 @@
 //
 // 点一下就先换上（页面不等网络），服务端没答应就换回原来那身并说明原因。规则：
 //   · 同一时刻只有一次保存在路上，连点不会把两次请求的先后顺序打乱；
-//   · 失败后重新读一次角色：超时不等于没存上，以服务端说的为准；
+//   · 失败后重新读一次角色：超时不等于没存上，以服务端说的为准。读完之前不放行下一次
+//     保存；读到的正是要穿的那件，就按成功算；
+//   · 「换回来」只在身上还是它记的那件时有效，对不上就收起，不会跳回更早的一身；
 //   · 「换回来」走的是同一条保存路径，撤回失败同样会回滚。
 // 不碰 DOM，不碰 i18n，api 由调用方传入，node 里就能测完整套行为。
 import { computed, ref } from 'vue'
@@ -33,18 +35,22 @@ export function useWardrobe({ api, onSessionLoss = () => false, remember = () =>
   const playerId = ref(0)
   const saving = ref(0) // 正在保存的材质 id；脱下时是 -1
   const failure = ref(null) // { kind, reason }
-  const undo = ref(null) // { pid, kind, before, label }
+  const undo = ref(null) // { pid, kind, before, after, label }；after 是换上的那件的 id
   const loadError = ref('')
   let seq = 0
 
-  const player = computed(() => players.value.find((p) => p.ID === playerId.value) || null)
+  const find = (pid) => players.value.find((p) => p.ID === pid)
+  const player = computed(() => find(playerId.value) || null)
 
+  // 返回这次读到的内容是否生效（读失败，或被更新的一次读取、换装顶掉，都算没有）。
   async function load() {
     const mine = ++seq
     try {
       const d = await api.players()
-      if (mine !== seq) return
+      if (mine !== seq) return false
       players.value = d.players || []
+      const u = undo.value
+      if (u && wornTid(find(u.pid), u.kind) !== u.after) undo.value = null
       loadError.value = ''
       ready.value = true
       if (!player.value) {
@@ -52,8 +58,10 @@ export function useWardrobe({ api, onSessionLoss = () => false, remember = () =>
         const pick = players.value.find((p) => p.ID === last) || players.value[0]
         playerId.value = pick ? pick.ID : 0
       }
+      return true
     } catch (e) {
       if (mine === seq && !onSessionLoss(e)) loadError.value = e.message
+      return false
     }
   }
 
@@ -70,7 +78,7 @@ export function useWardrobe({ api, onSessionLoss = () => false, remember = () =>
 
   async function put(pid, kind, item) {
     if (saving.value) return false
-    const before = players.value.find((p) => p.ID === pid)
+    const before = find(pid)
     if (!before) return false
     const tid = item ? Number(item.id) : 0
     if (wornTid(before, kind) === tid) return false
@@ -83,10 +91,11 @@ export function useWardrobe({ api, onSessionLoss = () => false, remember = () =>
       return before
     } catch (e) {
       replace(pid, before)
-      if (!onSessionLoss(e)) {
-        failure.value = { kind, reason: e.message }
-        load()
-      }
+      if (onSessionLoss(e)) return false
+      const known = await load()
+      if (known && find(pid) && wornTid(find(pid), kind) === tid) return before
+      if (!known) undo.value = null // 不知道身上到底是哪件，也就没有可靠的上一步
+      failure.value = { kind, reason: e.message }
       return false
     } finally {
       saving.value = 0
@@ -98,8 +107,8 @@ export function useWardrobe({ api, onSessionLoss = () => false, remember = () =>
     const pid = playerId.value
     const before = await put(pid, kind, item)
     if (!before) return false
-    undo.value = { pid, kind, before, label: item ? item.label || '' : '' }
-    remember(pid)
+    undo.value = { pid, kind, before, after: item ? Number(item.id) : 0, label: item ? item.label || '' : '' }
+    if (playerId.value === pid) remember(pid) // 保存途中换了角色，以后选的那个为准
     return true
   }
 

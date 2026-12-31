@@ -100,8 +100,8 @@ func (b *Backend) handleReportResolve(w http.ResponseWriter, r *http.Request) {
 	}
 	var body struct {
 		Action string `json:"action"`
-		// Optional. The panel asks for one before it dismisses a report; it is
-		// kept in the audit entry, next to who decided and when.
+		// Optional for every action. The panel asks for one before it dismisses
+		// a report; it is kept in the audit entry, next to who decided and when.
 		Reason string `json:"reason"`
 	}
 	if err := jsonDecode(r, &body); err != nil {
@@ -118,6 +118,10 @@ func (b *Backend) handleReportResolve(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	handledBy := actorUID(r)
+	detail := map[string]any{"report": row.ID, "texture": row.TextureID}
+	if reason != "" {
+		detail["reason"] = reason
+	}
 	switch body.Action {
 	case "resolve", "dismiss":
 		status := "resolved"
@@ -131,10 +135,6 @@ func (b *Backend) handleReportResolve(w http.ResponseWriter, r *http.Request) {
 		event := "texture_report_resolve"
 		if status == "dismissed" {
 			event = "texture_report_dismiss"
-		}
-		detail := map[string]any{"report": row.ID, "texture": row.TextureID}
-		if reason != "" {
-			detail["reason"] = reason
 		}
 		b.Store.InsertAudit(r.Context(), handledBy, event, detail)
 		kind := store.NotifReportResolved
@@ -151,9 +151,8 @@ func (b *Backend) handleReportResolve(w http.ResponseWriter, r *http.Request) {
 			writeErrCode(w, http.StatusInternalServerError, "hide texture failed", i18n.MsgInternal)
 			return
 		}
-		b.Store.InsertAudit(r.Context(), handledBy, "texture_report_hide", map[string]any{
-			"report": row.ID, "texture": row.TextureID, "moderation": "violation",
-		})
+		detail["moderation"] = "violation"
+		b.Store.InsertAudit(r.Context(), handledBy, "texture_report_hide", detail)
 		b.notifyTextureOwner(r.Context(), store.NotifTextureHidden, row.TextureID)
 	default:
 		writeErrCode(w, http.StatusBadRequest, "action must be resolve|dismiss|hide", i18n.MsgUnknownAction)
