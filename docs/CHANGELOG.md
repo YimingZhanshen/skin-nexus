@@ -22,6 +22,10 @@ description: "SkinNexus 变更日志：按日期倒序的迭代历史，只记�
 - 头像预览按外层皮肤可见区域补画夹克、袖口与裤腿，不再只显示内层；透明外层不改变结果，无外层的旧版 64×32 贴图逐字节不变。`RenderVersion` 升至 `"6"` 以刷新缓存预览。验证：`go test ./internal/avatargen` 通过。
 
 
+## 2027-01-01 · 举报处置审计记录理由
+
+- 举报处置接口（resolve / dismiss / hide）接受可选 `reason`：去除首尾空白、超过 500 字截断，随操作者与动作写入同一条审计 detail；hide 同时标注 `moderation: violation`。空理由不写 reason 键，原请求仍可用。验证：`go test ./internal/adminapi` 通过。
+
 ## 2026-12-31 · 下游后端优化同步上游
 
 **同日第二轮（竞品快照与文档同步）**
