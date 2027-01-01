@@ -37,6 +37,7 @@ type ssrCard struct {
 	Name  string
 	Href  string
 	Img   string
+	Flat  bool // a cape: Img is the unfolded texture, not a rendered figure
 	Alt   string
 	Who   string
 	Sort  string
@@ -69,6 +70,7 @@ const ssrListStyle = `.ssr-list{max-width:1040px;margin:0 auto;padding:24px 20px
 .ssr-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:16px;list-style:none;margin:0;padding:0}
 .ssr-grid a{display:block;text-decoration:none;color:inherit;border:1px solid var(--line);border-radius:var(--r-l);padding:8px}
 .ssr-grid img{display:block;width:100%;height:auto;aspect-ratio:1/1;object-fit:cover;border-radius:var(--r-s);image-rendering:pixelated}
+.ssr-grid img.flat{aspect-ratio:2/1;object-fit:contain}
 .ssr-grid .ssr-n{display:block;margin-top:4px;font-size:var(--fs-s);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .ssr-grid .ssr-w{display:block;font-size:var(--fs-xs);color:var(--muted)}
 .ssr-pager{display:flex;gap:16px;margin-top:24px;font-size:var(--fs-s)}
@@ -87,7 +89,7 @@ var ssrListTmpl = template.Must(template.New("ssr-skinlib").Funcs(tmplFuncs).Par
   {{if .Empty}}<p class="ssr-meta">{{t .Lang "lib.empty"}}</p>{{else}}
   <ul class="ssr-grid">
     {{range .Cards}}
-    <li><a href="{{.Href}}"><img src="{{.Img}}" alt="{{.Alt}}" width="128" height="128" loading="lazy" /><span class="ssr-n">{{.Name}}</span><span class="ssr-w">{{.Who}}</span></a></li>
+    <li><a href="{{.Href}}"><img src="{{.Img}}"{{if .Flat}} class="flat"{{end}} alt="{{.Alt}}" width="128" height="128" loading="lazy" /><span class="ssr-n">{{.Name}}</span><span class="ssr-w">{{.Who}}</span></a></li>
     {{end}}
   </ul>
   {{end}}
@@ -200,10 +202,18 @@ func prerenderSkinlib(ctx context.Context, r *http.Request, st skinlibLister, si
 		if kind != "" {
 			alt = row.Name + " — " + kind
 		}
+		// Capes have no body render: /preview answers 404 for them, so show
+		// the unfolded texture instead. A row without a hash keeps the old
+		// URL rather than emitting /textures/ (an asset-less path).
+		img, flat := "/preview/"+strconv.FormatInt(row.TID, 10), false
+		if row.Type == "cape" && row.Hash != "" {
+			img, flat = "/textures/"+row.Hash, true
+		}
 		cards = append(cards, ssrCard{
 			TID: row.TID, Name: row.Name, Alt: alt,
 			Href: "/skinlib/" + strconv.FormatInt(row.TID, 10),
-			Img:  "/preview/" + strconv.FormatInt(row.TID, 10),
+			Img:  img,
+			Flat: flat,
 			Who:  webi18n.F(lang, "lib.by", "name", row.Nickname),
 		})
 	}
