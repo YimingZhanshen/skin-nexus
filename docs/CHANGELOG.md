@@ -9,6 +9,12 @@ description: "SkinNexus 变更日志：按日期倒序的迭代历史，只记�
 > 相称——只记「改了什么 / 为什么 / 行为变化」，验证过程一句话。开发细节见对应 commit；
 > README 状态行只留一句话摘要。
 
+## 2027-01-02 · 修复 OIDC 设备码验证链接为相对路径
+
+- `/device_authorization` 直接调用 zitadel 的 `op.DeviceAuthorizationHandler(p.live)`，绕过了引擎路由中间件，请求 context 中没有 issuer；zitadel 用 `IssuerFromContext` 拼 `verification_uri`，空 issuer 使响应退化成 `/device` 与 `/device?user_code=…`，PCL CE、SJMCL 等启动器据此调 `OpenWebsite` 时报「不是有效的网址，必须以 http 开头」。现在在该路由注入与引擎路由相同的 issuer（`p.engine.IssuerFromRequest(r)`），响应恢复为 `https://<站点>/device` 与 `https://<站点>/device?user_code=…`；`liveDevice` 保留，面板可配的设备码有效期与轮询间隔仍即存即生效。
+- `contract_test.go` 的 `TestDeviceFlowEndToEnd` 补断言：`verification_uri` 必须等于 `issuer + /device` 的绝对地址，`verification_uri_complete` 必须是同一地址带 `user_code`。验证：`go test ./internal/oidc` 通过。
+- 回归起始提交 `3977536`（2026-11-13，首次随 v0.7.0 发布）。
+
 ## 2027-01-02 · 样例主题包改为虚构插画，移出校园素材
 
 - 删除 `examples/themes/wzbc-campus/`：原来的校园场景样例包含社团徽标与学校实景照片，是下游专属素材，不适合随上游通用发行版分发（素材仍在下游仓库保留）。

@@ -213,7 +213,17 @@ func (p *Provider) Wrap(next http.Handler) http.Handler {
 	mux.Handle("/revoke", p.engine.HttpHandler())
 	mux.Handle("/end_session", p.engine.HttpHandler())
 	mux.Handle("/keys", p.engine.HttpHandler())
-	mux.Handle("/device_authorization", http.HandlerFunc(op.DeviceAuthorizationHandler(p.live)))
+	// /device_authorization stays on liveDevice so panel changes to the device
+	// knobs take effect without a restart. Calling op.DeviceAuthorizationHandler
+	// directly bypasses the engine router's IssuerInterceptor, though, and
+	// zitadel builds verification_uri from IssuerFromContext: an empty issuer
+	// degrades it to a relative "/device", which launchers refuse to open.
+	// Inject the issuer exactly like the engine router does.
+	deviceAuth := op.DeviceAuthorizationHandler(p.live)
+	mux.Handle("/device_authorization", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		r = r.WithContext(op.ContextWithIssuer(r.Context(), p.engine.IssuerFromRequest(r)))
+		deviceAuth(w, r)
+	}))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if handler, pattern := mux.Handler(r); pattern != "" {
 			if !limitRequest(w, r) {

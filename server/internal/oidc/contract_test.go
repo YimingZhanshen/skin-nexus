@@ -444,6 +444,17 @@ func TestDeviceFlowEndToEnd(t *testing.T) {
 	if da.DeviceCode == "" || da.UserCode == "" || da.VerificationURI == "" {
 		t.Fatalf("device response missing fields: %s", rec.Body.String())
 	}
+	// Launchers hand verification_uri / verification_uri_complete straight to
+	// OpenWebsite, which rejects anything that is not an absolute http(s) URL.
+	// The route bypasses the engine router, so guard the issuer-injected base.
+	wantVerification := "https://skin.test/device"
+	if da.VerificationURI != wantVerification {
+		t.Errorf("verification_uri = %q (want absolute %q)", da.VerificationURI, wantVerification)
+	}
+	wantComplete := wantVerification + "?user_code=" + url.QueryEscape(da.UserCode)
+	if da.VerificationURIComplete != wantComplete {
+		t.Errorf("verification_uri_complete = %q (want %q)", da.VerificationURIComplete, wantComplete)
+	}
 	if !regexp.MustCompile(`^[A-Z]{4}-[A-Z]{4}$`).MatchString(da.UserCode) {
 		t.Errorf("user_code shape = %q (want XXXX-XXXX)", da.UserCode)
 	}
