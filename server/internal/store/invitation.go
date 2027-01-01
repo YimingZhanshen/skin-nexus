@@ -8,8 +8,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"time"
-
-	"skin-nexus/server/internal/dbx"
 )
 
 // InvitationCode mirrors the live blessing invitation-codes table 1:1
@@ -55,7 +53,10 @@ func (m *Mysql) CreateInvitationCodes(ctx context.Context, n int, description st
 	}
 	defer tx.Rollback()
 	for i := 0; i < n; i++ {
-		id, code, err := insertInvitation(ctx, tx, now, description)
+		code := NewInvitationCodeValue()
+		id, err := tx.InsertReturningID(ctx,
+			`INSERT INTO invitation_codes (code, generated_at, used_by, description) VALUES (?,?,0,?)`,
+			code, now, nullableStr(description))
 		if err != nil {
 			return nil, err
 		}
@@ -65,12 +66,6 @@ func (m *Mysql) CreateInvitationCodes(ctx context.Context, n int, description st
 		return nil, err
 	}
 	return out, nil
-}
-
-func insertInvitation(ctx context.Context, tx *dbx.Tx, now time.Time, description string) (int64, string, error) {
-	code := NewInvitationCodeValue()
-	id, err := tx.InsertReturningID(ctx, `INSERT INTO invitation_codes (code, generated_at, used_by, description) VALUES (?,?,0,?)`, code, now, nullableStr(description))
-	return id, code, err
 }
 
 // FindInvitationCode resolves one code (any state).
@@ -165,9 +160,8 @@ func (m *Mysql) CreateUserWithInvitation(ctx context.Context, email, nickname, p
 		return 0, err
 	}
 	up, err := tx.ExecContext(ctx,
-		`UPDATE invitation_codes SET used_by = ?, used_at = ? WHERE code = ? AND used_by = 0
-		AND NOT EXISTS (SELECT 1 FROM invite_applications a WHERE a.invitation_id=invitation_codes.id AND a.expires_at<=?)`,
-		uid, m.now().UTC(), code, m.now().Unix())
+		`UPDATE invitation_codes SET used_by = ?, used_at = ? WHERE code = ? AND used_by = 0`,
+		uid, time.Now(), code)
 	if err != nil {
 		return 0, err
 	}

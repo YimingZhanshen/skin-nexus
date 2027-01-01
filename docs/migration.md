@@ -4,8 +4,6 @@ description: "从 blessing-skin-server 无损迁移：迁移前 checklist、pref
 
 # 从 blessing-skin-server 迁移（migrate 子命令手册）
 
-0041 新增[校外申请](invite-applications.md)及短期 nonce 表，不改变旧 invitation_codes。旧站邀请码按原主键与备注迁入，无申请关联的码不受查询期限限制。升级须先应用三树中对应引擎的迁移。启用申请后备份须覆盖申请表和邀请码表，回退到不检查期限的旧程序前应先停收、等待所有申请结案过期并确认未用码已清理。
-
 > 目标读者：自行部署 SkinNexus 并要把既有 blessing-skin-server（老皮肤站）数据
 > 全量迁过来的运营者。全流程实测于 2026-10-24（生产库 67 用户 / 67 角色 /
 > 61 纹理 / 394 邀请码，零丢行、UUID 零漂移）。

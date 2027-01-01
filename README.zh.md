@@ -163,14 +163,6 @@ go run ./cmd/skin-nexus migrate import \
 
 真实数据请按 [`docs/migration.md`](docs/migration.md) 的完整手册执行：分叉 bs schema 的变体预检、目标备份、针对非 bcrypt/argon2 哈希站点的 `SKIN_LEGACY_ENV`、对账断言与回滚。文件名不是内容哈希（`HASH-MISMATCH`）的文件会被拒绝，而不是悄悄复制；预检会在你正式导入前列出它们。Docker 部署在容器内运行同样的命令，例如 `docker compose exec skin-nexus /app/skin-nexus migrate preflight …`，路径换成容器内路径。
 
-## 校外邀请码申请
-
-社团官网或可信转发服务可将校外申请提交到皮肤站，无需 SMTP 发信或验邮，完整契约见 [`docs/invite-applications.md`](docs/invite-applications.md)：
-
-- **提交与查询隔离**：内部服务通过 HMAC-SHA256 签名调用 `POST /internal/v1/invite-applications` 提交申请；申请人凭浏览器本地生成的随机令牌通过 `POST /api/v1/invite-applications/receipt` 查询进度与结果（等候 7 天，决定后保留 48 小时，注册核销即停止展示）。
-- **密钥配置与反代限制**：配置 `SKIN_INVITE_KEY_ID`（1–32 位小写字母、数字或短横线）与 `SKIN_INVITE_SECRET`（独立 32 字节小写 hex 密钥，禁止复用 `SKIN_ADMIN_TOKEN`）；**公网反向代理必须拦掉 `/internal/`**。
-- **站内通知与同事务审计**：新申请会向全部管理员发送站内通知，管理员在「管理 → 校外申请」审核。通过或拒绝与审计日志在同一事务落库（`invite_application_approve` / `invite_application_reject`），拒绝理由记入审计，称呼、邮箱与邀请码不进审计。
-- **数据库迁移**：三套 DDL 树已同步新增 `0041_invite_applications.sql`（MySQL / MariaDB / PostgreSQL / SQLite）。
 ## 配置
 
 快速开始的 Compose 文件只设置了必需项，其余都有默认值。下面 5 个是它的 `.env` 文件携带的变量，另加 3 个最常用的可选项：
@@ -238,7 +230,6 @@ CI（`.github/workflows/ci.yml`）还包含 race 测试、六套数据库的组�
 |---|---|
 | 部署、环境变量、反向代理、备份 | [docs.skin.yimingzhanshen.cn/deploy](https://docs.skin.yimingzhanshen.cn/deploy) |
 | 从 blessing-skin-server 迁移 | [docs.skin.yimingzhanshen.cn/migration](https://docs.skin.yimingzhanshen.cn/migration) · [`docs/migration.md`](docs/migration.md) |
-| 校外邀请码申请接口与私链契约 | [`docs/invite-applications.md`](docs/invite-applications.md) |
 | 从源码构建、理解 CI | [docs.skin.yimingzhanshen.cn/build](https://docs.skin.yimingzhanshen.cn/build) |
 | 查协议兼容情况 | [docs.skin.yimingzhanshen.cn/compat-matrix](https://docs.skin.yimingzhanshen.cn/compat-matrix) |
 | 写插件或主题，或配置场景合影 | [plugin-spec](https://docs.skin.yimingzhanshen.cn/plugin-spec) · [theme-spec](https://docs.skin.yimingzhanshen.cn/theme-spec) · [`docs/theme-spec.md`](docs/theme-spec.md) |
@@ -249,7 +240,7 @@ CI（`.github/workflows/ci.yml`）还包含 race 测试、六套数据库的组�
 | 看改了什么、何时改的 | [`docs/CHANGELOG.md`](docs/CHANGELOG.md) |
 | 翻知识手册 | [docs.skin.yimingzhanshen.cn/handbook](https://docs.skin.yimingzhanshen.cn/handbook/) |
 
-当前版本：v0.7.0。最近一次变更（2027-01-02）：合并 V4 界面改版（四种天色、零抖动导航、更衣间、皮肤库、场景合影、插件天色跟随）与校外邀请码申请；完整历史见 [docs/CHANGELOG.md](docs/CHANGELOG.md)。
+当前版本：v0.7.0。最近一次变更（2027-01-02）：合并 V4 界面改版（四种天色、零抖动导航、更衣间、皮肤库、场景合影、插件天色跟随）；完整历史见 [docs/CHANGELOG.md](docs/CHANGELOG.md)。
 
 ## 贡献与许可
 
