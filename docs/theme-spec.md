@@ -395,7 +395,7 @@ SPA 经 `web/src/style.css` `@import` 引入，SSR 两页 `//go:embed` 注入 `<
 **新结构类（布局契约，主题可覆盖）**：`.topbar`（sticky 玻璃顶栏，高 `--topbar-h`）、
 `.auth-split/.auth-scene/.auth-pane`（登录/注册/找回/重置的分栏场景布局，≤860px 塌缩）、
 `.rooms`（我的后台的标题导航）、`.nav-item .nav-ico`（图标导航，活动态朱砂左条）、
-`.page-head`（页面标题行）。已适配主题：azure-glass / ember-forge / verdigris-atelier
+`.page-head`（页面标题行）。已适配主题：azure-glass 4.1.0 / ember-forge 1.1.0 / verdigris-atelier 1.1.0（V4 适配层给 `.room-tab`、`.rooms-ink`、`.dock`、`.dock-item` 与 `.topnav a::after` 上了各自的主题色，房间标签选中前后同为 600 字重；azure-glass 4.1.0 另移除了旧版「管理面板顶部 dock」覆盖，`.admin-shell`/`.admin-side` 交还 V4 自带的 210px 侧栏，侧栏按钮继续用 `.nav-item`）
 （源码在分发仓库 themes/&lt;id&gt;/）。
 
 ### 四种天色与玻璃（2026-12-31）

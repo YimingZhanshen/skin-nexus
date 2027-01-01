@@ -9,6 +9,11 @@ description: "SkinNexus 变更日志：按日期倒序的迭代历史，只记�
 > 相称——只记「改了什么 / 为什么 / 行为变化」，验证过程一句话。开发细节见对应 commit；
 > README 状态行只留一句话摘要。
 
+## 2027-01-02 · 官方主题适配 V4 外壳（azure-glass 4.1.0 / ember-forge 1.1.0 / verdigris-atelier 1.1.0）
+
+- 三个官方主题包（分发仓库 themes/）补上 V4 外壳的样式：房间标签 `.room-tab` 三主题均 600 字重、选中只换色，滑动短线 `.rooms-ink` 与顶栏选中短线 `.topnav a::after` 换主题色（azure-glass 主色蓝、ember-forge 熔金琥珀渐变、verdigris-atelier 铜绿→铜橙渐变），手机底栏 `.dock` / `.dock-item` 上底、选中条与中格上传键配色（azure 白玻璃+蓝、ember 暗玻璃+熔金、verdigris 面板+铜绿）。旧的 `.user-side` / `.user-chip` / `.nav-group` 死块未动。
+- azure-glass 4.1.0 移除旧版「管理面板顶部 dock」整段覆盖（`.admin-shell` / `.admin-side` / `.admin-nav-item` / `.admin-token`）：V4 管理后台是 scoped 的 210px 侧栏，旧覆盖会把它扳成横向两排导航；移除后侧栏仍是 `.card`，导航按钮继续吃 `.nav-item` 胶囊皮。ember-forge / verdigris-atelier 的 `.nav-item` 规则保留给管理侧栏用。
+- 验证：`node scripts/check-theme-contract.mjs`（指向分发仓库 themes/）通过，三包无死令牌引用；临时静态台以合并后的 dist 样式 + 真实主题包按 V4 DOM 取 `getComputedStyle`，三主题 `.rooms-ink` / `.dock` 选中色与中格颜色均为各自主题令牌解析值，选中前后字重一致。
 ## 2027-01-01 · 主题包资源解析加固
 
 - 主题包启动扫描、资源解析与令牌提取改为按目录项精确匹配名称且只接受普通文件，拒绝大小写不一致、目录与符号链接；与安装校验口径一致。验证：`go test ./internal/theme` 通过。
