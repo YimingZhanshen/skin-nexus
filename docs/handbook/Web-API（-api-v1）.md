@@ -150,6 +150,7 @@ sequenceDiagram
   - `max_upload_kb`: 实际可上传的文件上限（KB）
   - `verify_gate_enabled`: 是否开启邮箱验证门槛
   - `footer`: 页脚链接与版权信息
+  - `brand_logo`: 启用中的主题包自带的顶栏标志地址；没有时不下发
 - **状态码**：`200 OK`
 
 #### 获取站点公告

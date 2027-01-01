@@ -5,7 +5,7 @@
 import { computed, onMounted, onBeforeUnmount, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { fetchJSON } from '../../adminApi.js'
-import { confirmDialog } from '../../dialog.js'
+import { confirmDialog, promptDialog } from '../../dialog.js'
 import Pager from '../Pager.vue'
 import EmptyState from '../EmptyState.vue'
 
@@ -69,15 +69,25 @@ function setStatus(s) {
   load()
 }
 
+// 每个判定都要再确认一次；忽略举报还要写理由，随这次操作进审计日志。
 async function act(r, action) {
-  if (action === 'hide' && !(await confirmDialog(t('admin.reportsHideConfirm', { name: r.textureName || r.textureId }), { danger: true }))) return
+  const name = r.textureName || ('#' + r.textureId)
+  let reason = ''
+  if (action === 'dismiss') {
+    const typed = await promptDialog(t('admin.reportsDismissPrompt', { name }), '', { title: t('admin.reportsDismiss'), required: true })
+    if (typed === null) return
+    reason = [...typed.trim()].slice(0, 500).join('')
+  } else {
+    const ask = action === 'hide' ? 'admin.reportsHideConfirm' : 'admin.reportsResolveConfirm'
+    if (!(await confirmDialog(t(ask, { name }), { danger: action === 'hide' }))) return
+  }
   busy.value = r.id
   error.value = ''
   ok.value = ''
   try {
     await fetchJSON(`/api/admin/v1/reports/${r.id}/resolve`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ action }),
+      body: JSON.stringify(reason ? { action, reason } : { action }),
     })
     ok.value = t('admin.reportsHandled')
     await load()
@@ -91,6 +101,7 @@ async function act(r, action) {
 function reasonText(r) { const k = reasons[r]; return k ? t(k) : r }
 
 async function lift(r) {
+  if (!(await confirmDialog(t('admin.reportsLiftConfirm', { name: r.textureName || ('#' + r.textureId) })))) return
   busy.value = r.id
   error.value = ''
   ok.value = ''
@@ -230,5 +241,5 @@ onBeforeUnmount(() => { disposed = true; seq++ })
 .struck { margin-top: 4px; font-size: var(--fs-xs); color: var(--danger); }
 .report-actions { display: flex; gap: 8px; flex-wrap: wrap; }
 .btn-link { display: inline-flex; align-items: center; padding: 8px 12px; text-decoration: none; }
-button.active { border-color: var(--accent); color: var(--accent); }
+button.active { border-color: var(--jade); color: var(--jade); }
 </style>

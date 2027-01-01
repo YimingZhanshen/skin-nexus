@@ -49,11 +49,13 @@ export function useSiteConfig() {
   // The authorized-apps and device pages talk to /api/v1/oidc/*, which only
   // exists when the OIDC provider is mounted. Offer the entries only then.
   const oidcEnabled = computed(() => confLoaded.value && siteConf.value.oidc_enabled)
+  // 关着的时候服务端根本不下发这一项
+  const groupPhotoOn = computed(() => confLoaded.value && !!siteConf.value.group_photo)
   const serverAccessEnabled = computed(() => confLoaded.value && siteConf.value.serveraccess_enabled)
 
   return {
     siteConf, confLoaded, defaultFooter, normalizeFooter,
     siteFooter, siteName, inviteFieldShown, inviteIsRequired,
-    mailEnabled, verifyGateEnabled, emailFieldShown, unionEnabled, oidcEnabled, serverAccessEnabled,
+    mailEnabled, verifyGateEnabled, emailFieldShown, unionEnabled, oidcEnabled, serverAccessEnabled, groupPhotoOn,
   }
 }

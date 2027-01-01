@@ -18,6 +18,8 @@ const state = reactive({
   message: '',
   value: '',
   danger: false,
+  // 只对 prompt 有意义：空着不许提交（拒绝类操作要留下理由）
+  required: false,
 })
 
 const queue = []
@@ -57,13 +59,13 @@ export function resolveDialog(result) {
 export const dialogState = readonly(state)
 
 export function promptDialog(message, defaultValue = '', opts = {}) {
-  return open({ kind: 'prompt', message, value: defaultValue, title: opts.title || '', danger: !!opts.danger })
+  return open({ kind: 'prompt', message, value: defaultValue, title: opts.title || '', danger: !!opts.danger, required: !!opts.required })
 }
 
 export function confirmDialog(message, opts = {}) {
-  return open({ kind: 'confirm', message, title: opts.title || '', danger: !!opts.danger })
+  return open({ kind: 'confirm', message, title: opts.title || '', danger: !!opts.danger, required: false })
 }
 
 export function alertDialog(message, opts = {}) {
-  return open({ kind: 'alert', message, title: opts.title || '', danger: !!opts.danger })
+  return open({ kind: 'alert', message, title: opts.title || '', danger: !!opts.danger, required: false })
 }

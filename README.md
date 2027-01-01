@@ -72,6 +72,30 @@ The same discipline is visible in the repository itself: six real-database integ
 
 Full feature tour: [docs site](https://docs.skin.yimingzhanshen.cn/). Under the hood: one Go binary + Vue 3, with MySQL / MariaDB / PostgreSQL / SQLite.
 
+### V4 UI and interaction
+
+- **Four skies and zero-shift navigation**: ships with Day, Dusk, Rain and Clear Night sky palettes and rounded frosted surfaces resolved before first paint, sharing tokens and header across SSR pages and the SPA. The fixed header and dashboard tab bar keep 0px layout shift from 360px to 1920px, paired with a five-slot mobile bottom dock (≤760px).
+- **Dressing room and wardrobe**: `/user/dashboard` pairs a 3D player preview on the left with your wardrobe on the right — click a skin or cape to equip and save immediately, with automatic rollback on failure and one-click undo back to the previous outfit. The wardrobe uses a static thumbnail grid (auto-selecting when you have one player), while upload lives at `/user/upload` and launcher setup at `/user/access`.
+- **Skin library, split detail page and outer-layer thumbnails**: a compact, frameless skin library grid with front-cropped cape thumbnails, plus a split detail view with a 3D stage (poses, outer-layer toggle, auto-rotate, public cape try-on, off-screen pause and WebGL loss recovery). Server-rendered thumbnails now include jacket, sleeve and trouser outer layers (64×32 legacy skins unchanged, `RenderVersion` 6).
+- **Group photo (`/photo`, off by default)**: pick a scene, place up to three players or skins, undo or remove, and export PNG with automatic framing. Controlled by `group_photo_enabled`, `group_photo_scenes` or theme `photo_scenes`. An optional campus scene pack lives in [`examples/themes/wzbc-campus/`](examples/themes/wzbc-campus/) without altering site colours; core ships with no campus assets.
+- **Live sky sync for plugin iframes**: switching skies pushes a `theme` `postMessage` payload with `sky` so embedded plugin pages recolour live without reloading (see [`examples/plugins/hello-ui/`](examples/plugins/hello-ui/)).
+
+#### Group photo and four skies preview
+
+The scenes below come from the optional [`examples/themes/wzbc-campus/`](examples/themes/wzbc-campus/) pack (`/photo` is disabled by default; installing it adds photo spots, landing-page backdrops and a topbar logo without changing site colours, and all four skies stay available).
+
+<table>
+  <tr><th width="50%">Day</th><th width="50%">Dusk</th></tr>
+  <tr>
+    <td><img src="examples/themes/wzbc-campus/field-day.webp" alt="South Campus Field in daylight"></td>
+    <td><img src="examples/themes/wzbc-campus/field-dusk.webp" alt="South Campus Field at dusk"></td>
+  </tr>
+  <tr><th>Clear Night</th><th>Rain</th></tr>
+  <tr>
+    <td><img src="examples/themes/wzbc-campus/field-night.webp" alt="South Campus Field on a clear night"></td>
+    <td><img src="examples/themes/wzbc-campus/field-rain.webp" alt="South Campus Field in the rain"></td>
+  </tr>
+</table>
 ## Quick start
 
 You need Docker Engine with the Compose v2 plugin (`pull_policy` and the quick-start file require Compose v2), `openssl` to generate secrets, and a browser. The image is published on GHCR as `ghcr.io/yimingzhanshen/skin-nexus:latest` (public, so no `docker login` is needed); no source checkout is required — the commands below download only the Compose file and write `.env`, and they never touch an existing blessing-skin-server.
@@ -139,6 +163,14 @@ The target paths above are placeholders; the target site must have been started 
 
 For real data, follow the full runbook in [`docs/migration.md`](docs/migration.md): variant pre-checks for forked bs schemas, target backup, `SKIN_LEGACY_ENV` for sites with non-bcrypt/argon2 hashes, reconciliation assertions and rollback. Files whose name is not the content hash (`HASH-MISMATCH`) are refused rather than silently copied, and preflight lists them before you commit. Docker deployments run the same commands inside the container, e.g. `docker compose exec skin-nexus /app/skin-nexus migrate preflight …` with in-container paths.
 
+## Off-campus invite applications
+
+The club site or a trusted backend can submit off-campus invite requests without SMTP or email verification. Full API contract: [`docs/invite-applications.md`](docs/invite-applications.md).
+
+- **Isolated submit and lookup**: internal callers submit via HMAC-SHA256-signed `POST /internal/v1/invite-applications`; applicants check status with a browser-generated random token via `POST /api/v1/invite-applications/receipt` (pending for 7 days, visible for 48 hours after decision, hidden immediately once redeemed).
+- **Credentials and proxy restriction**: set `SKIN_INVITE_KEY_ID` (1–32 lowercase alphanumeric or hyphen characters) and `SKIN_INVITE_SECRET` (independent 32-byte lowercase hex secret, never reuse `SKIN_ADMIN_TOKEN`); **public reverse proxies must reject `/internal/`**.
+- **Notifications and transactional audit**: every admin receives an in-site notification and reviews requests under **Admin → Invite Applications**. Approval or rejection commits atomically with an audit log entry (`invite_application_approve` / `invite_application_reject`), recording the rejection reason while keeping applicant name, email and invite code out of the audit log.
+- **Migration**: added as `0041_invite_applications.sql` across MySQL / MariaDB, PostgreSQL and SQLite DDL trees.
 ## Configuration
 
 The quick-start Compose file sets only what is required; everything else has a default. Its `.env` file carries the first five variables below; the last three are the most useful knobs to know about:
@@ -206,9 +238,10 @@ CI (`.github/workflows/ci.yml`) adds race tests, the six-leg database matrix, th
 |---|---|
 | Deploy, environment variables, reverse proxy, backups | [docs.skin.yimingzhanshen.cn/deploy](https://docs.skin.yimingzhanshen.cn/deploy) |
 | Migrate from blessing-skin-server | [docs.skin.yimingzhanshen.cn/migration](https://docs.skin.yimingzhanshen.cn/migration) · [`docs/migration.md`](docs/migration.md) |
+| Integrate off-campus invite applications | [`docs/invite-applications.md`](docs/invite-applications.md) |
 | Build from source, understand CI | [docs.skin.yimingzhanshen.cn/build](https://docs.skin.yimingzhanshen.cn/build) |
 | Check protocol compatibility | [docs.skin.yimingzhanshen.cn/compat-matrix](https://docs.skin.yimingzhanshen.cn/compat-matrix) |
-| Write a plugin or theme | [plugin-spec](https://docs.skin.yimingzhanshen.cn/plugin-spec) · [theme-spec](https://docs.skin.yimingzhanshen.cn/theme-spec) |
+| Write a plugin or theme, or configure group-photo scenes | [plugin-spec](https://docs.skin.yimingzhanshen.cn/plugin-spec) · [theme-spec](https://docs.skin.yimingzhanshen.cn/theme-spec) · [`docs/theme-spec.md`](docs/theme-spec.md) |
 | Publish and sign extensions | [docs.skin.yimingzhanshen.cn/plugin-publishing](https://docs.skin.yimingzhanshen.cn/plugin-publishing) |
 | Integrate a launcher | [docs.skin.yimingzhanshen.cn/launcher-api](https://docs.skin.yimingzhanshen.cn/launcher-api) |
 | Use the optional per-server access module | [`docs/server-access.md`](docs/server-access.md) |
@@ -216,7 +249,7 @@ CI (`.github/workflows/ci.yml`) adds race tests, the six-leg database matrix, th
 | See what changed and when | [`docs/CHANGELOG.md`](docs/CHANGELOG.md) |
 | Browse the knowledge handbook | [docs.skin.yimingzhanshen.cn/handbook](https://docs.skin.yimingzhanshen.cn/handbook/) |
 
-Current release: v0.7.0. Latest change (2026-12-31): merged the backend-hardening branch and synced upstream features; full history in [docs/CHANGELOG.md](docs/CHANGELOG.md).
+Current release: v0.7.0. Latest change (2027-01-02): merged the V4 UI overhaul (four skies, zero-shift navigation, dressing room, skin library, group-photo scenes, plugin sky sync) and off-campus invite applications; full history in [docs/CHANGELOG.md](docs/CHANGELOG.md).
 
 ## Contributing and license
 

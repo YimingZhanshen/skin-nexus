@@ -10,10 +10,13 @@
 export const viewURLs = {
   skinlib: '/skinlib',
   help: '/help',
+  photo: '/photo',
   closet: '/user/closet',
   profile: '/user/profile',
   players: '/user/players',
   dashboard: '/user/dashboard',
+  upload: '/user/upload',
+  access: '/user/access',
   // Three views the nav offers with no address of their own: the URL bar kept
   // saying /user/dashboard while 站内通知 was on screen, so a bookmark or a
   // second-tab open landed somewhere else entirely.
@@ -31,10 +34,14 @@ export const legacyRoutes = {
   '/user/players': 'players',
   '/user/skinlib': 'skinlib',
   '/user/dashboard': 'dashboard',
+  '/user/upload': 'upload',
+  '/user/access': 'access',
   '/skinlib': 'skinlib',
   // Readable without a session: the page exists for the player who is stuck
   // outside, so it must be reachable from a shared link before login.
   '/help': 'help',
+  // 场景合影也不用登录；开关关着时页面自己说明
+  '/photo': 'photo',
   '/user/apps': 'apps',
   '/user/notifications': 'notifications',
   '/user/reports': 'myreports',

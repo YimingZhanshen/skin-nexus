@@ -15,12 +15,16 @@ import (
 	"embed"
 	"html/template"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
 	"skin-nexus/server/internal/appearance"
+	"skin-nexus/server/internal/avatargen"
 	"skin-nexus/server/internal/seo"
+	"skin-nexus/server/internal/theme"
 	"skin-nexus/server/internal/webi18n"
+	"skin-nexus/server/internal/ygg"
 )
 
 //go:embed theme-base.css
@@ -60,6 +64,16 @@ type landingTexture struct {
 	TID  int64
 	Name string
 	URL  string
+	// Flat marks a cape: its image is the unfolded sheet, not a rendered figure.
+	Flat bool
+}
+
+// landingFigure is one figure standing in the hero: the visitor's own characters
+// when signed in, otherwise samples from the featured library. Name is only set
+// for a character — a sample is not somebody standing there.
+type landingFigure struct {
+	Name string
+	URL  string
 }
 
 // landingData feeds the landing template.
@@ -72,11 +86,14 @@ type landingData struct {
 	Players    int
 	Textures   int
 	Featured   []landingTexture
+	Cast       []landingFigure
 	Year       int
 	FooterHTML template.HTML
 	ThemeBase  template.CSS
 	// LoggedIn: 已登录访客不再展示登录/注册 CTA（2026-10-27 逻辑修复）
 	LoggedIn bool
+	// Photo: 场景合影开着时顶栏多一项（同 SPA 顶栏）
+	Photo bool
 	// Unread: 站内通知未读数，SSR 与 SPA 同一来源（2026-11-02）
 	Unread int
 	// LangSwitch: 可见的中·EN 对照链接，由 renderLanding 从请求算出，
@@ -84,7 +101,7 @@ type landingData struct {
 	LangSwitch template.HTML
 }
 
-var landingTmpl = template.Must(template.New("landing").Funcs(tmplFuncs).Parse(`<!DOCTYPE html>
+var landingTmpl = newShellTemplate("landing", `<!DOCTYPE html>
 <html lang="{{.Lang}}">
 <head>
 <meta charset="UTF-8" />
@@ -96,248 +113,138 @@ var landingTmpl = template.Must(template.New("landing").Funcs(tmplFuncs).Parse(`
 <meta name="theme-color" content="#101825" />
 {{.HeadAnchors}}
 <style>
-  /* 落地页设计语言「月下仙山」（2026-10-26 用户 brief：中国古风仙侠）。
-     自有 token 命名空间：主题包/custom CSS 在其后注入，仍可整体覆盖（theme-spec §注入顺序）。
-     国画色：黛青底 / 月白字 / 朱砂只给主按钮 / 赭石纹线；无大红大紫大金。
-     签名元素 = N 字牌（保留原入场编舞，重着色）；远山云雾为唯一景。 */
+  /* 落地页：天色铺满首屏，人物站在地上，左边是站名和唯一一个主按钮。令牌与外壳样式
+     和应用同源（theme-base / theme-sky / shell）；主题包与自定义 CSS 在其后注入，
+     仍可整体覆盖（theme-spec §注入顺序）。 */
   * { box-sizing: border-box; }
   {{.ThemeBase}}
+  {{.SkyCSS}}
+  {{.ShellCSS}}
+  html { -webkit-text-size-adjust: 100%; scrollbar-gutter: stable; }
   body { margin: 0; min-height: 100vh; display: flex; flex-direction: column;
          font-family: var(--font-sans);
          font-size: var(--fs-m); line-height: 1.7; -webkit-font-smoothing: antialiased; line-break: strict;
          background: var(--ink); color: var(--moon); }
-  /* 远山云雾：全页唯一景（fixed 垫在内容层后，静谧不抢内容） */
-  .scene { position: fixed; inset: auto 0 0 0; height: 44vh; min-height: 248px;
-           pointer-events: none; z-index: 0; overflow: hidden; }
-  .scene-mountains { position: absolute; inset: auto 0 0 0; width: 100%; height: 100%; display: block; }
-  /* 三层山色与雾底走令牌，不在 SVG 属性里抄十六进制（var() 在 fill= 这类呈现属性里
-     不被解析，所以用 class 上色 —— 与 SPA 的 .auth-scene .mtn-* 同一写法）。 */
-  .scene .mtn-far { fill: var(--mtn-far); opacity: .55; }
-  .scene .mtn-mid { fill: var(--mtn-mid); opacity: .8; }
-  .scene .mtn-near { fill: var(--mtn-near); }
-  #scene-mist stop { stop-color: var(--panel); }
-  .scene-fog { position: absolute; left: 0; width: 100%; height: 112px;
-               background: radial-gradient(50% 100% at 50% 100%, var(--fog), transparent 70%); }
-  /* 两层雾 = 纵深；70s/110s 的循环漂移去掉，永动背景是这一轮点名的生成感，
-     而 --fog 手抄一遍更是第二真源（theme-base.css 的 :6 明令禁止）。 */
-  .fog-a { bottom: 56px; }
-  .fog-b { bottom: 152px; opacity: .7; }
-  .wrap { position: relative; z-index: 1; flex: 1 0 auto; width: 100%; max-width: 1040px; margin: 0 auto; padding: 32px 24px 56px; }
+  ::selection { background: var(--sel); }
+  :focus-visible { outline: 2px solid var(--jade); outline-offset: 2px; }
+  a { color: var(--jade); }
+  .skip-link { position: absolute; left: -9999px; top: 8px; z-index: var(--z-modal); padding: 8px 16px;
+               border-radius: var(--r-s); background: var(--panel); color: var(--text); }
+  .skip-link:focus { left: 12px; }
   /* 首屏 */
-  .hero { position: relative; padding: 72px 0 44px; text-align: center; }
-  .hero > * { position: relative; }
-  .hero h1 { margin: 0 0 12px; font-family: var(--font-serif); font-size: 48px; font-weight: 600;
-             letter-spacing: .06em; line-height: 1.25; }
-  .hero .tag { color: var(--moon-2); font-size: var(--fs-m); margin: 0 0 28px; }
-  .cta a { display: inline-block; margin: 0 8px; padding: 12px 8px; border-radius: var(--r-s);
-           font-size: var(--fs-m); text-decoration: none; font-weight: 600;
-           transition: background var(--t-fast) var(--ease), color var(--t-fast) var(--ease); }
-  .cta .primary { background: var(--cinnabar); color: var(--on-cinnabar); padding: 12px 28px; }
-  .cta .primary:hover { background: var(--cinnabar-hi); }
-  /* 次动作收成静默文字链（一主一静默，不再两个同级描边按钮） */
-  .cta .alt { color: var(--jade); }
-  .cta .alt:hover { color: var(--jade-hi); background: transparent; text-decoration: underline; }
-  .unread-badge { display: inline-block; min-width: 20px; margin-left: 8px; padding: 0 8px; border-radius: 10px;
-                  background: var(--ink-3); border: 1px solid var(--cinnabar); color: var(--cinnabar);
-                  font-size: var(--fs-xs); line-height: 20px; text-align: center; font-weight: 600; }
-  .cta a:focus-visible { outline: 2px solid var(--ochre); outline-offset: 2px; }
-  .langsw { display: flex; justify-content: center; gap: 12px; margin: 16px 0 0; font-size: var(--fs-s); }
-  .langsw a { color: var(--muted); text-decoration: none; padding: 4px 8px; border-radius: var(--r-s); }
-  .langsw a:hover { color: var(--text); text-decoration: underline; }
-  .langsw a[aria-current="true"] { color: var(--text); font-weight: 600; text-decoration: none; }
-  /* 统计卡：赭石回纹角饰（小音量），数字用赭石（朱砂只留给主按钮） */
-  .stats { display: flex; gap: 16px; margin: 32px 0; }
-  .stats div { position: relative; flex: 1; text-align: center; padding: 24px 12px; border-radius: var(--r-l);
-               background: var(--panel); border: 1px solid var(--line); box-shadow: var(--shadow);
-               font-variant-numeric: tabular-nums; }
-  .stats div::before, .stats div::after { content: ""; position: absolute; width: 8px; height: 8px;
-               border: 1.5px solid var(--ochre); opacity: .6; }
-  .stats div::before { top: 4px; left: 4px; border-right: none; border-bottom: none; }
-  .stats div::after { bottom: 4px; right: 4px; border-left: none; border-top: none; }
-  .stats b { display: block; font-size: var(--fs-2xl); color: var(--ochre); font-weight: 600; }
-  .stats span { font-size: var(--fs-s); color: var(--moon-2); }
-  /* 祥云分隔：一枝纹样 repeat-x */
-  .divider { height: 24px; margin: 4px 0 0; opacity: .55; background-repeat: repeat-x;
-             background-position: center; background-size: auto 24px;
-             background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='132' height='24' viewBox='0 0 132 24'%3E%3Cpath d='M8 19c0-5 4-8 8-7 1-6 10-8 13-2 5-2 10 1 9 6 4 0 7 1 9 3' fill='none' stroke='%23c9a06a' stroke-width='1.5' stroke-linecap='round'/%3E%3Cpath d='M60 19c7 0 10-6 16-6 7 0 9 6 16 6 6 0 9-4 14-4' fill='none' stroke='%23c9a06a' stroke-width='1.2' opacity='.65'/%3E%3C/svg%3E"); }
-  /* 皮肤库入口：次级按钮（与 CTA 描边款同语言，赭石线 + 金边 hover） */
-  .more { text-align: center; margin: 20px 0 0; }
-  .more a { display: inline-block; padding: 8px 24px; border-radius: var(--r-s);
-            border: 1px solid var(--line-strong); color: var(--moon);
-            font-size: var(--fs-s); font-weight: 600; text-decoration: none;
-            transition: background var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease); }
-  .more a:hover { background: var(--ink-3); border-color: var(--ochre);
-                  color: var(--moon); text-decoration: none; }
-  /* 固定一句话简介：行宽放宽到容器内单行放得下，避免 46em 把「服务器」劈成孤行 */
-  .intro { line-height: 1.85; color: var(--moon); margin: 28px 0; max-width: 62em; font-size: var(--fs-m); }
-  .feat h2 { font-family: var(--font-serif); font-size: var(--fs-xl); margin: 40px 0 16px; font-weight: 600;
-             letter-spacing: .04em; }
-  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 16px; }
-  .grid figure { margin: 0; padding: 16px; border-radius: var(--r-l); text-align: center;
-                 background: var(--panel); border: 1px solid var(--line); box-shadow: var(--shadow);
-                 transition: border-color var(--t-fast) var(--ease); }
-  .grid figure:hover { border-color: var(--ochre); }
-  .grid img { max-width: 112px; max-height: 112px; image-rendering: pixelated; }
+  .hero { position: relative; flex: none; margin-top: calc(var(--topbar-h) * -1); padding-top: var(--topbar-h);
+          height: min(100svh, 820px); min-height: 600px; overflow: hidden; }
+  .hero-in { position: relative; z-index: 1; display: flex; align-items: stretch; justify-content: space-between; gap: 32px;
+             width: 100%; max-width: var(--shell-w); height: 100%; margin: 0 auto; padding: 0 32px; }
+  .say { flex: 0 1 560px; min-width: 0; align-self: center; padding-bottom: 88px; }
+  .hero h1 { margin: 0 0 16px; font-size: 48px; font-weight: 700; line-height: 1.25; overflow-wrap: anywhere; }
+  .hero .tag { margin: 0 0 24px; max-width: 26em; font-size: var(--fs-l); line-height: 1.6; }
+  .cta { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin: 0 0 32px; }
+  .cta a { display: inline-block; padding: 12px 20px; border-radius: var(--r-m); corner-shape: squircle;
+           font-size: var(--fs-m); line-height: 24px; text-decoration: none; font-weight: 600;
+           transition: background var(--t-fast) var(--ease); }
+  .cta .primary { background: var(--cinnabar); background-image: var(--btn-sheen); color: var(--on-cinnabar); padding: 12px 32px; }
+  .cta .primary:hover { background-color: var(--cinnabar-hi); }
+  /* 一主一静默：次动作是文字链，垫一层玻璃只为在天空上看得清 */
+  .cta .alt { background: var(--glass-solid); color: var(--jade); }
+  .cta .alt:hover { color: var(--jade-hi); text-decoration: underline; }
+  /* 人物站在地面线上，离镜头近的在前面 */
+  .cast { flex: none; align-self: flex-end; display: flex; align-items: flex-end; gap: 8px; padding-bottom: 48px; }
+  .cast figure { margin: 0; display: grid; justify-items: center; gap: 8px; }
+  .cast .fig { --fh: min(56svh, 460px); }
+  .cast figure + figure .fig { --fh: min(48svh, 392px); }
+  .cast .nameplate { max-width: 184px; }
+  .cast figure:only-child { margin-right: 120px; }
+  .blank { width: calc(min(56svh, 460px) * .5); height: min(56svh, 460px); fill: var(--glass-solid); }
+  /* 正文 */
+  .wrap { position: relative; flex: 1 0 auto; width: 100%; max-width: var(--shell-w); margin: 0 auto; padding: 32px 32px 48px; }
+  .feat-head { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; margin: 0 0 16px; }
+  .feat h2 { margin: 0; font-size: var(--fs-xl); font-weight: 700; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(144px, 1fr)); gap: 12px; }
+  .grid figure { margin: 0; border-radius: var(--r-m); corner-shape: squircle; overflow: hidden; text-align: center;
+                 background: var(--panel); border: 1px solid var(--line); box-shadow: var(--shadow); }
+  .grid figure:hover { border-color: var(--line-strong); }
+  .grid a { display: block; padding: 16px 12px 12px; color: inherit; text-decoration: none; }
+  .grid .fig { --fh: 160px; margin: 0 auto; }
   /* 精选卡标题：单行截断。ellipsis 只在元素自身宽度受限时才生效——主题包把
      .grid figure 改成居中 flex 列后，nowrap 标题的 min-content 就是整行宽度，
      实测 379px 压在 222px 卡片上、左右各盖住邻卡（azure-glass，2026-11-12 站方截图）。
      max-width: 100% 把标题限回卡片内容宽，截断才成立，全名交给 title。 */
   .grid figcaption { max-width: 100%; font-size: var(--fs-s); color: var(--moon-2); margin-top: 8px;
                      overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  footer.site-footer { position: relative; z-index: 1; flex: none; margin-top: 32px; padding: 16px 24px 24px;
+  .more a { font-size: var(--fs-s); font-weight: 600; text-decoration: none; white-space: nowrap; }
+  .more a:hover { text-decoration: underline; }
+  .stats { display: flex; flex-wrap: wrap; gap: 8px 48px; margin: 48px 0 0; padding: 24px 0; border-top: 1px solid var(--line); }
+  .stats div { display: flex; align-items: baseline; gap: 8px; }
+  .stats b { font-size: var(--fs-2xl); font-weight: 700; line-height: 40px; font-variant-numeric: tabular-nums; }
+  .stats span { font-size: var(--fs-s); color: var(--moon-2); }
+  .intro { max-width: 48em; line-height: 1.8; color: var(--moon-2); }
+  .intro p { margin: 0 0 8px; }
+  footer.site-footer { position: relative; flex: none; padding: 16px 24px 24px;
            text-align: center; font-size: var(--fs-xs); color: var(--muted); border-top: 1px solid var(--line); }
   footer.site-footer a { color: var(--jade); text-decoration: none; }
   footer.site-footer a:hover { color: var(--jade-hi); text-decoration: underline; }
   .site-footer-links { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px 16px; margin: 0 0 8px; }
   .site-footer-text { margin: 0 0 8px; white-space: pre-line; }
   .site-footer-credit { margin: 0; }
-  /* 品牌标识入场编舞：1600ms 共此时钟，offset 为关键帧内百分比；
-     keyframe 缓动一律字面值（var() 在 @keyframes 内会被 Chromium 静默丢弃）。 */
-  .brandmark { width: 112px; height: 112px; margin: 0 auto 16px; }
-  .brandmark svg { width: 100%; height: 100%; display: block; }
-  #p2m-stage, #p2m-plate, #p2m-wipe, #p2m-node-1, #p2m-node-2, #p2m-node-3 { transform-box: fill-box; }
-  #p2m-stage, #p2m-plate, #p2m-node-1, #p2m-node-2, #p2m-node-3 { transform-origin: center; }
-  #p2m-wipe { transform-origin: left center; }
-  #p2m-plate { animation: p2m-plate 1600ms both; }
-  @keyframes p2m-plate {
-    0% { opacity: 0; transform: scale(0.96); animation-timing-function: cubic-bezier(0.22, 1, 0.36, 1); }
-    18% { opacity: 1; transform: scale(1); }
-    100% { opacity: 1; transform: scale(1); }
+  @media (max-width: 1023px) {
+    .cast figure:nth-child(n+3) { display: none; }
   }
-  #p2m-wipe { animation: p2m-wipe 1600ms both; }
-  @keyframes p2m-wipe {
-    0% { transform: scaleX(0); }
-    15% { transform: scaleX(0); animation-timing-function: cubic-bezier(0.65, 0, 0.35, 1); }
-    55% { transform: scaleX(1); }
-    100% { transform: scaleX(1); }
+  @media (max-width: 760px) {
+    .hero { height: auto; min-height: 640px; }
+    .hero-in { flex-direction: column; gap: 16px; padding: 0 16px; }
+    .say { flex: none; align-self: stretch; padding: 24px 0 0; }
+    .hero h1 { margin-bottom: 8px; font-size: 32px; }
+    .hero .tag { margin-bottom: 16px; font-size: var(--fs-m); }
+    .cta { margin-bottom: 16px; }
+    .cast { align-self: center; gap: 4px; padding-bottom: 24px; }
+    .cast .fig { --fh: 300px; }
+    .cast figure + figure .fig { --fh: 260px; }
+    .cast .nameplate { max-width: 144px; }
+    .cast figure:only-child { margin-right: 0; }
+    .blank { width: 150px; height: 300px; }
+    .wrap { padding: 24px 16px 32px; }
+    .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+    .stats { margin-top: 32px; gap: 8px 24px; }
   }
-  #p2m-connector { stroke-dasharray: 1; stroke-dashoffset: 1; animation: p2m-draw 1600ms both; }
-  @keyframes p2m-draw {
-    0% { stroke-dashoffset: 1; }
-    45% { stroke-dashoffset: 1; animation-timing-function: cubic-bezier(0.65, 0, 0.35, 1); }
-    70% { stroke-dashoffset: 0; }
-    100% { stroke-dashoffset: 0; }
-  }
-  #p2m-node-1 { animation: p2m-pop1 1600ms both; }
-  #p2m-node-2 { animation: p2m-pop2 1600ms both; }
-  #p2m-node-3 { animation: p2m-pop3 1600ms both; }
-  @keyframes p2m-pop1 {
-    0% { transform: scale(0); }
-    58% { transform: scale(0); animation-timing-function: cubic-bezier(0.34, 1.56, 0.64, 1); }
-    72% { transform: scale(1); }
-    100% { transform: scale(1); }
-  }
-  @keyframes p2m-pop2 {
-    0% { transform: scale(0); }
-    64% { transform: scale(0); animation-timing-function: cubic-bezier(0.34, 1.56, 0.64, 1); }
-    78% { transform: scale(1); }
-    100% { transform: scale(1); }
-  }
-  @keyframes p2m-pop3 {
-    0% { transform: scale(0); }
-    70% { transform: scale(0); animation-timing-function: cubic-bezier(0.34, 1.56, 0.64, 1); }
-    84% { transform: scale(1); }
-    100% { transform: scale(1); }
-  }
-  #p2m-stage { animation: p2m-stage 1600ms both; }
-  @keyframes p2m-stage {
-    0% { transform: scale(1); }
-    78% { transform: scale(1); animation-timing-function: cubic-bezier(0.22, 1, 0.36, 1); }
-    84% { transform: scale(1.03); animation-timing-function: cubic-bezier(0.16, 1, 0.3, 1); }
-    100% { transform: scale(1); }
-  }
-  @media (prefers-reduced-motion: reduce) {
-    #p2m-stage, #p2m-plate, #p2m-wipe, #p2m-connector, #p2m-node-1, #p2m-node-2, #p2m-node-3 {
-      animation: none !important;
-      opacity: 1 !important;
-      transform: none !important;
-      stroke-dashoffset: 0 !important;
-    }
-  }
-  @media (max-width: 640px) {
-    .wrap { padding: 20px 16px 40px; }
-    .hero { padding: 48px 0 28px; }
-    .hero h1 { font-size: 32px; }
-    .stats { flex-wrap: wrap; gap: 8px; margin: 24px 0; }
-    .stats div { min-width: calc(50% - 4px); padding: 16px 8px; }
-    .brandmark { width: 88px; height: 88px; margin-bottom: 12px; }
-  }
+  @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
+  {{.PhotoCSS}}
 </style>
 </head>
 <body>
-  <!-- 远山云雾（月下仙山之景，纯装饰无语义） -->
-  <div class="scene" aria-hidden="true">
-    <svg class="scene-mountains" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1440 320" preserveAspectRatio="none">
-      <defs>
-        <linearGradient id="scene-mist" x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0" stop-opacity="0"/>
-          <stop offset="1" stop-opacity=".55"/>
-        </linearGradient>
-      </defs>
-      <path class="mtn-far" d="M0,200 L100,162 220,190 340,128 470,172 600,118 730,164 860,108 990,158 1120,124 1260,168 1360,138 1440,162 V320 H0 Z"/>
-      <path class="mtn-mid" d="M0,240 L140,206 300,236 440,190 580,230 720,186 880,226 1030,196 1180,236 1320,200 1440,226 V320 H0 Z"/>
-      <path class="mtn-near" d="M0,280 L160,256 330,276 520,250 700,272 900,248 1090,270 1280,250 1440,268 V320 H0 Z"/>
-      <rect x="0" y="0" width="1440" height="320" fill="url(#scene-mist)"/>
-    </svg>
-    <div class="scene-fog fog-a"></div>
-    <div class="scene-fog fog-b"></div>
-  </div>
-  <div class="wrap">
-    <header class="hero">
-      <div class="brandmark" aria-hidden="true">
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
-  <defs>
-    <linearGradient id="p2m-g-plate" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#ffffff"/>
-      <stop offset="1" stop-color="#eef3fb"/>
-    </linearGradient>
-    <linearGradient id="p2m-g-n" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#2f66ff"/>
-      <stop offset="0.55" stop-color="#2a8fe0"/>
-      <stop offset="1" stop-color="#20b983"/>
-    </linearGradient>
-    <filter id="p2m-soft" x="-20%" y="-20%" width="140%" height="140%">
-      <feDropShadow dx="0" dy="10" stdDeviation="18" flood-color="#2f66ff" flood-opacity="0.18"/>
-    </filter>
-    <mask id="p2m-wipe-mask">
-      <rect id="p2m-wipe" x="96" y="76" width="420" height="380" fill="#ffffff"/>
-    </mask>
-  </defs>
-  <g id="p2m-stage">
-    <rect id="p2m-plate" x="36" y="36" width="440" height="440" rx="96"
-          fill="url(#p2m-g-plate)" stroke="#d3def8" stroke-width="2"/>
-    <g id="p2m-mark" mask="url(#p2m-wipe-mask)" filter="url(#p2m-soft)">
-      <path d="M 128 400 V 112 h 80 l 98 150 V 112 h 80 v 288 h -80 l -98 -150 v 150 z" fill="url(#p2m-g-n)"/>
-      <rect x="128" y="112" width="80" height="80" fill="#ffffff" opacity="0.12"/>
-      <rect x="306" y="320" width="80" height="80" fill="#ffffff" opacity="0.10"/>
-    </g>
-    <path id="p2m-connector" d="M 168 248 V 178 L 282 262 H 346 V 330"
-          stroke="#ffffff" stroke-opacity="0.55" stroke-width="7" fill="none"
-          stroke-linecap="butt" pathLength="1"/>
-    <rect id="p2m-node-1" x="152" y="150" width="32" height="32" rx="6" fill="#ffffff" opacity="0.92"/>
-    <rect id="p2m-node-2" x="266" y="246" width="32" height="32" rx="6" fill="#ffffff" opacity="0.92"/>
-    <rect id="p2m-node-3" x="330" y="330" width="32" height="32" rx="6" fill="#eafff6" opacity="0.92"/>
-  </g>
-</svg>
-      </div>
-      <h1>{{.SiteName}}</h1>
-      <p class="tag">{{t .Lang "landing.tag"}}</p>
-      <div class="cta">
-        {{if .LoggedIn}}<a class="primary" href="/user/dashboard">{{t .Lang "landing.enterUserCenter"}}{{if .Unread}}<span class="unread-badge">{{.Unread}}</span>{{end}}</a>
-        <a class="alt" href="/skinlib">{{t .Lang "landing.browseSkinlib"}}</a>{{else}}<a class="primary" href="/register">{{t .Lang "landing.registerAccount"}}</a>
-        <a class="alt" href="/login">{{t .Lang "page.login"}}</a>{{end}}
-      </div>
+  {{.SkyBoot}}
+  <a class="skip-link" href="#main-content">{{t .Lang "page.skip"}}</a>
+  {{template "topbar-start" .}}
       {{.LangSwitch}}
-    </header>
+      {{template "topbar-end" .}}
+  <header class="hero">
+    <div class="scene sky-scene" aria-hidden="true">{{template "scenery" .}}{{if .PhotoCSS}}<div class="scene-photo"></div>{{end}}</div>
+    <div class="hero-in">
+      <div class="say">
+        <h1>{{.SiteName}}</h1>
+        <p class="tag">{{t .Lang "landing.tag"}}</p>
+        <div class="cta">
+          {{if .LoggedIn}}<a class="primary" href="/user/dashboard">{{t .Lang "landing.enterUserCenter"}}</a>
+          <a class="alt" href="/skinlib">{{t .Lang "landing.browseSkinlib"}}</a>{{else}}<a class="primary" href="/login">{{t .Lang "page.login"}}</a>
+          <a class="alt" href="/register">{{t .Lang "landing.registerAccount"}}</a>{{end}}
+        </div>
+        {{template "skies" .}}
+      </div>
+      <div class="cast"{{if not .Cast}} aria-hidden="true"{{end}}>
+        {{range .Cast}}<figure>{{if .Name}}<figcaption class="nameplate">{{.Name}}</figcaption>{{end}}<span class="fig"><img src="{{.URL}}" alt="{{if .Name}}{{f $.Lang "landing.castAlt" "name" .Name}}{{end}}" decoding="async" /></span></figure>
+        {{else}}<svg class="blank" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 32"><path d="M4 0h8v8h4v12h-4v12H4V20H0V8h4z"/></svg>{{end}}
+      </div>
+    </div>
+  </header>
+  <main class="wrap" id="main-content" tabindex="-1">
     {{if .Featured}}
     <section class="feat">
-      <h2>{{t .Lang "landing.featured"}}</h2>
+      <div class="feat-head"><h2>{{t .Lang "landing.featured"}}</h2><p class="more"><a href="/skinlib">{{t .Lang "landing.enterSkinlib"}}</a></p></div>
       <div class="grid">
         {{range .Featured}}
-        <figure><img src="{{.URL}}" alt="{{.Name}}" loading="lazy" /><figcaption title="{{.Name}}">{{.Name}}</figcaption></figure>
+        <figure><a href="/skinlib/{{.TID}}"><span class="fig{{if .Flat}} flat{{end}}"><img src="{{.URL}}" alt="{{.Name}}" loading="lazy" decoding="async" /></span><figcaption title="{{.Name}}">{{.Name}}</figcaption></a></figure>
         {{end}}
       </div>
-      <p class="more"><a href="/skinlib">{{t .Lang "landing.enterSkinlib"}}</a></p>
     </section>
     {{end}}
     <section class="stats">
@@ -345,7 +252,6 @@ var landingTmpl = template.Must(template.New("landing").Funcs(tmplFuncs).Parse(`
       <div><b>{{.Players}}</b><span>{{t .Lang "landing.statPlayers"}}</span></div>
       <div><b>{{.Textures}}</b><span>{{t .Lang "landing.statTextures"}}</span></div>
     </section>
-    <div class="divider" aria-hidden="true"></div>
     <section class="intro"><p>{{.Intro}}</p></section>
     <!-- The software datasheet that used to sit here (auth surfaces, database
          engines, the blessing importer, signature-checked packs, anonymous
@@ -356,12 +262,12 @@ var landingTmpl = template.Must(template.New("landing").Funcs(tmplFuncs).Parse(`
     <!-- The most common first question is "why is my skin not showing"; the
          answer page is public, so the way to it is on the public front door. -->
     <p class="more"><a href="/help">{{t .Lang "landing.help"}}</a></p>
-  </div>
+  </main>
   {{if .FooterHTML}}<footer class="site-footer">{{.FooterHTML}}</footer>{{end}}
   {{.BodyAnchor}}
 </body>
 </html>
-`))
+`)
 
 // pageMetaFor: SPA 壳统一 noindex（2026-10-27 逻辑修复：删除 /profile/{name}
 // 假内容页 SEO 残留 —— SPA 根本没有该路由，壳是登录墙/工具页，不该进索引；
@@ -380,9 +286,44 @@ const (
 )
 
 type landingView struct {
+	shellSkin
 	landingData
 	HeadAnchors template.HTML
 	BodyAnchor  template.HTML
+	// PhotoCSS shows the active pack's landing pictures; empty keeps the drawn
+	// landscape and leaves the photo layer out of the page.
+	PhotoCSS template.CSS
+}
+
+// landingPhotoCSS picks the picture by data-sky. Without the sky script, or
+// under a sky that has no picture, no rule matches and the drawn landscape
+// stays; it also stays underneath, so a picture that fails to load reveals it.
+// Only the matching rule's picture is ever downloaded.
+//
+// The veil is --bg at fixed strengths: 68% behind the copy, 32% everywhere for
+// the glass topbar. scripts/check-sky-contrast.mjs reads both numbers and
+// proves 4.5:1 against a pure black and a pure white picture, so no pack can
+// make the hero unreadable. The copy ends at 592px from the shell's left edge;
+// the veil starts to fade there. On one column it covers the whole width.
+//
+// urls comes from theme.LandingBackgrounds: file names are whitelisted and the
+// version is path-escaped, so nothing here can close the url() or the <style>.
+func landingPhotoCSS(urls map[string]string) template.CSS {
+	var rules strings.Builder
+	for _, sky := range theme.LandingSkies {
+		if u := urls[sky]; u != "" {
+			rules.WriteString(`:root[data-sky="` + sky + `"] .scene-photo { display: block; background-image: var(--photo-veil), url("` + u + `"); }` + "\n")
+		}
+	}
+	if rules.Len() == 0 {
+		return ""
+	}
+	return template.CSS(`.scene-photo { display: none; position: absolute; inset: 0; z-index: 1;
+    --veil-copy: color-mix(in srgb, var(--bg) 68%, transparent); --veil-rest: color-mix(in srgb, var(--bg) 32%, transparent);
+    --photo-veil: linear-gradient(90deg, var(--veil-copy) max(592px, 50% - var(--shell-w) / 2 + 592px), var(--veil-rest) calc(max(592px, 50% - var(--shell-w) / 2 + 592px) + 240px));
+    background-position: center bottom; background-size: cover; background-repeat: no-repeat; }
+  @media (max-width: 760px) { .scene-photo { --photo-veil: linear-gradient(var(--veil-copy), var(--veil-copy)); } }
+` + rules.String())
 }
 
 // renderLanding renders the landing page through the same SEO + appearance
@@ -406,6 +347,8 @@ func renderLanding(r *http.Request, seoEng *seo.Engine, appearEng *appearance.En
 	}
 	var sb strings.Builder
 	v := landingView{
+		shellSkin:   shellSkin{BrandLogo: appearEng.BrandLogo(ctx)},
+		PhotoCSS:    landingPhotoCSS(appearEng.LandingBackgrounds(ctx)),
 		landingData: d,
 		HeadAnchors: template.HTML(landingHeadAnchors),
 		BodyAnchor:  template.HTML(landingBodyAnchor),
@@ -415,4 +358,40 @@ func renderLanding(r *http.Request, seoEng *seo.Engine, appearEng *appearance.En
 	}
 	html := seoEng.RenderHeadWith(ctx, sb.String(), seo.PageMeta{Description: intro, Lang: d.Lang, Copy: seoCopyFor(d.Lang)})
 	return appearEng.Render(ctx, html)
+}
+
+// landingCast puts the signed-in visitor's own characters on the hero, the one
+// they dressed last first. `last` comes from a cookie the fitting room writes;
+// it can only reorder characters this account already owns. A character without
+// a skin has nothing to draw and is left out.
+func landingCast(players []ygg.Player, last string) []landingFigure {
+	var cast []landingFigure
+	for _, p := range players {
+		if p.SkinTID == 0 {
+			continue
+		}
+		fig := landingFigure{Name: p.Name, URL: "/preview/" + strconv.FormatInt(p.SkinTID, 10) + "?v=" + avatargen.RenderVersion}
+		if last != "" && strconv.FormatInt(p.ID, 10) == last {
+			cast = append([]landingFigure{fig}, cast...)
+		} else {
+			cast = append(cast, fig)
+		}
+	}
+	if len(cast) > 3 {
+		cast = cast[:3]
+	}
+	return cast
+}
+
+// landingSamples stands in for them: up to three featured skins from this
+// site's own library. An empty library leaves the plain silhouette, so no
+// third-party artwork ships with the software.
+func landingSamples(featured []landingTexture) []landingFigure {
+	var cast []landingFigure
+	for _, f := range featured {
+		if !f.Flat && len(cast) < 3 {
+			cast = append(cast, landingFigure{URL: f.URL})
+		}
+	}
+	return cast
 }

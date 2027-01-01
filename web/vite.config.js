@@ -1,10 +1,27 @@
 import { defineConfig } from 'vite'
 import vue from '@vitejs/plugin-vue'
+import { readFileSync } from 'node:fs'
 import { resolve } from 'path'
+
+// The sky (theme-sky.css) is chosen before the first paint, so its script has to
+// be inline in the shell. The server-rendered pages embed the very same file
+// (server/cmd/skin-nexus/sky.go); reading it here keeps the two from drifting.
+const skyBoot = () => ({
+  name: 'skin-sky-boot',
+  transformIndexHtml: {
+    order: 'pre',
+    handler(html) {
+      const anchor = '<!--sky-boot-->'
+      if (!html.includes(anchor)) throw new Error('index.html lost its ' + anchor + ' anchor')
+      const src = readFileSync(resolve(import.meta.dirname, '../server/cmd/skin-nexus/sky-boot.js'), 'utf8')
+      return html.replace(anchor, () => '<script data-cfasync="false">' + src + '</script>')
+    },
+  },
+})
 
 // Dev proxy: Vite serves the SPA and forwards API calls to the Go server.
 export default defineConfig({
-  plugins: [vue()],
+  plugins: [vue(), skyBoot()],
   server: {
     port: 5173,
     proxy: {

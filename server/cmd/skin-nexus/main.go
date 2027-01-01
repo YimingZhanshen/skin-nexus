@@ -546,6 +546,13 @@ func main() {
 	maintenanceCtx, stopMaintenance := context.WithCancel(context.Background())
 	var maintenance sync.WaitGroup
 	maintenance.Go(func() {
+		runMaintenanceLoop(maintenanceCtx, time.Minute, func(bg context.Context) {
+			if err := st.SweepInviteApplications(bg); err != nil {
+				slog.Warn("invite application cleanup failed")
+			}
+		})
+	})
+	maintenance.Go(func() {
 		runMaintenanceLoop(maintenanceCtx, 6*time.Hour, func(bg context.Context) {
 			if n, err := st.PurgeAccessLogs(bg, 90*24*time.Hour); err == nil && n > 0 {
 				slog.Info("access_logs: purged rows older than 90d", "count", n)
@@ -911,6 +918,9 @@ func main() {
 		"maintenance_enabled":         "0",
 		"maintenance_block_protocols": "0",
 		"maintenance_message":         "",
+		// 场景合影：默认关，没有配置场景时用站内自带的布景。
+		"group_photo_enabled": "0",
+		"group_photo_scenes":  "",
 		// 日志文件轮换（M2.1）：单个文件上限（MB）与保留份数（含当前文件）。
 		"log_max_file_mb": strconv.Itoa(logx.DefaultMaxFileMB),
 		"log_max_files":   strconv.Itoa(logx.DefaultMaxFiles),
@@ -1036,6 +1046,8 @@ func main() {
 	}
 
 	root := http.NewServeMux()
+	stopInviteLimits := admin.MountApplications(root, os.Getenv("SKIN_INVITE_KEY_ID"), os.Getenv("SKIN_INVITE_SECRET"))
+	defer stopInviteLimits()
 	mountServerAccess(root, sastack)
 	mountCompatSurfaces(root, yggAPI.Handler())
 	if oidcProvider != nil {
@@ -1138,11 +1150,18 @@ func main() {
 	landingCache.cache.Reads = st.SharedReads()
 	landingFn := func(r *http.Request) landingData {
 		ctx := r.Context()
-		d := landingData{Lang: webi18n.ResolveLang(r), SiteName: cfg.SiteName, SiteURL: cfg.BaseURL}
+		d := landingData{Lang: webi18n.ResolveLang(r), SiteName: cfg.SiteName, SiteURL: cfg.BaseURL, Photo: appearEng.GroupPhotoEnabled(ctx)}
 		// 已登录访客的 hero CTA 换成进站动作（2026-10-27 逻辑修复）
 		if c, err := r.Cookie("skin_session"); err == nil {
 			if id, err := st.SessionUser(ctx, c.Value); err == nil {
 				d.LoggedIn = true
+				last := ""
+				if rc, err := r.Cookie("skin_role"); err == nil {
+					last = rc.Value
+				}
+				if ps, err := st.PlayersByUID(ctx, id); err == nil {
+					d.Cast = landingCast(ps, last)
+				}
 				// Same source as the SPA sidebar badge; a count failure hides the badge.
 				if n, err := st.UnreadNotificationCount(ctx, id); err == nil {
 					d.Unread = n
@@ -1170,12 +1189,15 @@ func main() {
 				if r.Type == "cape" {
 					u = "/textures/" + r.Hash
 				}
-				s.Featured = append(s.Featured, landingTexture{TID: r.TID, Name: r.Name, URL: u})
+				s.Featured = append(s.Featured, landingTexture{TID: r.TID, Name: r.Name, URL: u, Flat: r.Type == "cape"})
 			}
 			return s, nil
 		})
 		d.Users, d.Players, d.Textures = stats.Users, stats.Players, stats.Textures
 		d.Featured = stats.Featured
+		if len(d.Cast) == 0 {
+			d.Cast = landingSamples(stats.Featured)
+		}
 		return d
 	}
 	// A signed-in viewer boots the interactive app, so the shell must not also
@@ -1427,7 +1449,7 @@ func isKnownSPAPath(p string, uiPath func(string) bool) bool {
 	}
 	switch p {
 	case "index.html", "login", "register", "forgot-password", "reset-password", "email-verify", "device",
-		"setup", "skinlib", "help", "servers", "user/skinlib", "user/closet", "user/profile",
+		"setup", "skinlib", "help", "servers", "photo", "user/skinlib", "user/closet", "user/profile",
 		"user/players", "user/dashboard":
 		return true
 	}

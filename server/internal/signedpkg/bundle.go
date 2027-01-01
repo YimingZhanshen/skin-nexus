@@ -72,6 +72,23 @@ func ReadEntry(zipPath, name string, max int64) ([]byte, error) {
 	return b, err
 }
 
+// ListFiles returns the regular files in the archive with their declared
+// uncompressed sizes; extraction fails on an entry that lies about its own.
+func ListFiles(zipPath string) (map[string]int64, error) {
+	zr, err := zip.OpenReader(zipPath)
+	if err != nil {
+		return nil, err
+	}
+	defer zr.Close()
+	files := make(map[string]int64, len(zr.File))
+	for _, f := range zr.File {
+		if f.Mode().IsRegular() {
+			files[f.Name] = int64(f.UncompressedSize64)
+		}
+	}
+	return files, nil
+}
+
 // readEntry distinguishes an absent entry from failures opening or reading the
 // archive so callers do not mislabel a broken archive as an unsigned bundle.
 func readEntry(zipPath, name string, max int64) ([]byte, bool, error) {

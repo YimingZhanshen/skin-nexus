@@ -1,0 +1,132 @@
+/* ============================================================
+   SkinNexus · Copyright (C) 2026 SkinNexus contributors · AGPL-3.0
+   shell.css — SPA 与服务端页面共用的外壳：顶栏、天色选择、布景、人像。
+   双消费与 theme-base.css 相同：web/src/style.css @import，landing.go / texturepage.go 内联。
+   顶栏只写在这里：两边各抄一份时，从落地页进后台整条导航会跳一下。
+   :where(:root[data-sky]) 不加特异性，自定义 CSS 的同名类照旧压得住。
+   ============================================================ */
+.topbar {
+  position: sticky; top: 0; z-index: var(--z-topbar); flex: none; height: var(--topbar-h);
+  background: color-mix(in srgb, var(--bg) 82%, transparent);
+  -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px);
+  border-bottom: 1px solid var(--line);
+}
+.topbar-inner {
+  position: relative; width: 100%; max-width: var(--shell-w); height: 100%; margin: 0 auto; padding: 0 32px;
+  display: flex; align-items: center; gap: 8px;
+}
+:where(:root[data-sky]) .topbar {
+  padding: 12px 32px; background: none; border-bottom: 0;
+  -webkit-backdrop-filter: none; backdrop-filter: none; pointer-events: none;
+}
+:where(:root[data-sky]) .topbar-inner {
+  max-width: calc(var(--shell-w) - 64px); padding: 0 8px 0 12px; pointer-events: auto;
+  border-radius: 20px; corner-shape: squircle;
+  background: linear-gradient(color-mix(in srgb, var(--rim-hi) 34%, transparent), transparent 60%), var(--glass);
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: blur(12px) var(--lens, brightness(1)) saturate(1.6);
+  box-shadow: inset 0 0 0 1px var(--rim), inset 0 1px 0 var(--rim-hi), var(--cast);
+}
+.topbar .brand { display: flex; align-items: center; gap: 12px; min-width: 0; margin-right: 8px; color: var(--moon); text-decoration: none; }
+.topbar .brand:hover { color: var(--moon); text-decoration: none; }
+.topbar .brand-n { width: 32px; height: 32px; display: block; flex: none; }
+.topbar .brand-n svg, .topbar .brand-n img { width: 100%; height: 100%; display: block; object-fit: contain; }
+.topbar .brand-name { font-size: 20px; font-weight: 700; line-height: 32px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* 当前项只换颜色和短线：字号、字重、内距与其它项完全相同，切页时谁也不动。 */
+.topnav { display: flex; align-items: center; gap: 4px; flex: none; margin-right: auto; }
+.topnav a {
+  position: relative; padding: 0 16px; border-radius: var(--r-s);
+  color: var(--moon); font-size: 16px; font-weight: 600; line-height: 40px; white-space: nowrap; text-decoration: none;
+  transition: background var(--t-fast) var(--ease);
+}
+.topnav a:hover { background: var(--hover-wash); color: var(--moon); text-decoration: none; }
+.topnav a::after {
+  content: ""; position: absolute; left: 50%; bottom: 2px; width: 20px; height: 4px; margin-left: -10px; border-radius: 2px;
+  background: var(--jade); transform: scaleX(0); transition: transform var(--t-mid) var(--ease);
+}
+.topnav a[aria-current]::after { transform: none; }
+/* 角标浮在字的右上角，不占位：有没有未读，后面几项的位置都一样。 */
+.unread-badge, .nav-badge {
+  position: absolute; right: -2px; top: 0; min-width: 16px; height: 16px; padding: 0 4px; border-radius: 8px;
+  background: var(--cinnabar); color: var(--on-cinnabar);
+  font-size: 12px; line-height: 16px; font-weight: 600; text-align: center; font-variant-numeric: tabular-nums;
+}
+.topbar-act {
+  display: inline-block; padding: 0 16px; border-radius: var(--r-s); color: var(--moon);
+  font-size: 14px; font-weight: 600; line-height: 36px; white-space: nowrap; text-decoration: none;
+}
+.topbar-act:hover { background: var(--hover-wash); color: var(--moon); text-decoration: none; }
+.topbar-act.primary { background-color: var(--cinnabar); background-image: var(--btn-sheen); color: var(--on-cinnabar); }
+.topbar-act.primary:hover { background-color: var(--cinnabar-hi); color: var(--on-cinnabar); }
+.topbar .langsw { display: flex; gap: 4px; font-size: 14px; white-space: nowrap; }
+.topbar .langsw a { padding: 0 8px; color: var(--moon-2); line-height: 36px; text-decoration: none; }
+.topbar .langsw a:hover { color: var(--moon); text-decoration: underline; }
+.topbar .langsw a[aria-current] { color: var(--moon); font-weight: 600; }
+
+/* 滚动条两套页面一样宽，来回切的时候顶栏才不会横移 */
+::-webkit-scrollbar { width: 10px; height: 8px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: var(--line-strong); border-radius: var(--r-l); border: 2px solid var(--bg); }
+::-webkit-scrollbar-thumb:hover { background: var(--gold); }
+
+/* ── 天色选择（装了主题包时整组不出现） ── */
+.skies { display: none; }
+:where(:root[data-sky]) .skies {
+  display: inline-flex; align-items: center; gap: 2px; padding: 4px; border-radius: 16px; corner-shape: squircle;
+  background: var(--glass-solid); box-shadow: inset 0 0 0 1px var(--rim), inset 0 1px 0 var(--rim-hi);
+}
+.skies button {
+  min-height: 32px; padding: 0 12px; border: 0; border-radius: var(--r-s); background: none; box-shadow: none;
+  color: var(--moon-2); font: inherit; font-size: 14px; font-weight: 600; line-height: 32px; white-space: nowrap; cursor: pointer;
+}
+.skies button:hover { background: var(--hover-wash); color: var(--moon); box-shadow: none; }
+.skies button[aria-pressed="true"] { background-color: var(--cinnabar); background-image: var(--btn-sheen); color: var(--on-cinnabar); }
+
+/* ── 布景：天、三层远山、地面。四种天色只换令牌，不带任何位图 ── */
+.sky-scene {
+  position: absolute; inset: 0; z-index: 0; overflow: hidden; pointer-events: none;
+  background-image: var(--scene-deco), linear-gradient(var(--scene-top), var(--scene-low) 74%);
+}
+.sky-scene svg { position: absolute; left: 0; bottom: 22%; width: 100%; height: 36%; display: block; }
+.sky-scene .mtn-far { fill: var(--mtn-far); opacity: .55; }
+.sky-scene .mtn-mid { fill: var(--mtn-mid); opacity: .8; }
+.sky-scene .mtn-near { fill: var(--mtn-near); }
+.sky-scene::after {
+  content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 23%;
+  background: linear-gradient(var(--scene-ground), color-mix(in srgb, var(--scene-ground) 84%, var(--mtn-near)));
+}
+
+/* ── 人像：/preview 一张图左半是背面、右半是正面，这里只露正面 ── */
+.fig { position: relative; display: block; flex: none; overflow: hidden; height: var(--fh, 176px); width: calc(var(--fh, 176px) * .5); }
+.fig img { position: absolute; top: 0; right: 0; height: 100%; width: auto; max-width: none; image-rendering: pixelated; }
+/* 披风只露朝外的那一面（10×16 格）；.short 是老站留下的 22×17 小图，由 sky-boot.js 按图片比例标上 */
+.fig.flat { --cape: calc(var(--fh, 176px) * .4); width: var(--cape); height: calc(var(--cape) * 1.6); margin: calc((var(--fh, 176px) - var(--cape) * 1.6) / 2) auto; }
+.fig.flat img { top: calc(var(--cape) * -.1); right: auto; left: calc(var(--cape) * -.1); width: calc(var(--cape) * 6.4); height: auto; }
+.fig.flat img.short { width: calc(var(--cape) * 2.2); }
+/* 头顶名牌：游戏里那块半透明的板子 */
+.nameplate {
+  display: inline-block; max-width: 100%; padding: 4px 12px; border-radius: 8px;
+  background: rgba(11, 15, 26, .72); color: #ffffff; font-size: 14px; font-weight: 700; line-height: 20px;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+
+@media (max-width: 1023px) {
+  :where(:root[data-sky]) .topbar { padding: 12px 16px; }
+  :where(:root[data-sky]) .topbar-inner { max-width: none; }
+}
+@media (max-width: 760px) {
+  .topbar-inner { padding: 0 16px; gap: 4px; }
+  .topbar .brand { margin-right: 0; }
+  .topbar .brand-name, .topbar .opt { display: none; } /* 登录走「我的后台」 */
+  .topnav a { padding: 0 12px; }
+  .topbar .langsw a[aria-current] { display: none; } /* 窄屏只留能切过去的那一种 */
+  .skies button { padding: 0 8px; }
+}
+@media (pointer: coarse) {
+  .topnav a, .topbar-act { line-height: 44px; }
+  .skies button { min-height: 44px; line-height: 44px; }
+}
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+  :root[data-sky] { --glass: var(--panel); --glass-solid: var(--panel); --glass-blur: none; }
+  :where(:root[data-sky]) .topbar-inner { -webkit-backdrop-filter: none; backdrop-filter: none; }
+}

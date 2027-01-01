@@ -51,16 +51,16 @@ func TestTexDetailTemplateRenders(t *testing.T) {
 		"--bg: #101825",     // theme-base tokens injected (single source of truth)
 		"测试皮肤",              // name in h1
 		"Alice",             // uploader
-		"Alex 瘦臂",           // slim model label
+		"Alex 细手臂",          // slim model label
 		"/preview/42",       // static server-rendered preview (crawler-visible)
 		`data-skinview3d`,   // progressive-enhancement canvas marker
 		`data-model="slim"`, // model passthrough for skinview3d
 		"/assets/viewer.js", // fixed-name enhancement module
-		"下载材质 PNG",          // download action
-		"材质 ID",             // meta grid label
+		"下载 PNG",            // download action
+		"编号",                // meta grid label
 		"#42",               // tid
 		"a3f9c2d1e4b7…",     // 12-char mono nameplate (W6 signature)
-		"材质指纹",              // nameplate label, from the catalog
+		"图片指纹",              // nameplate label, from the catalog
 		"2026-10-01",        // upload date
 		landingHeadAnchors,  // injection anchors preserved for SEO/theme layers
 		landingBodyAnchor,
@@ -243,7 +243,7 @@ func TestTexJSONLDSafe(t *testing.T) {
 func TestTexDescriptionCopy(t *testing.T) {
 	d := detailFixture()
 	got := texDescription(d)
-	for _, want := range []string{"测试皮肤", "测试站", "皮肤", "Alice", "7 人收藏", "Alex 瘦臂模型"} {
+	for _, want := range []string{"测试皮肤", "测试站", "皮肤", "Alice", "7 人收藏", "Alex 细手臂模型"} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("description missing %q: %s", want, got)
 		}

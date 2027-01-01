@@ -20,8 +20,8 @@ import (
 
 func TestLandingTaglineIsSpecific(t *testing.T) {
 	zh := renderLandingLang(t, webi18n.ZhCN)
-	if !strings.Contains(zh, "自托管的 Minecraft 皮肤站") {
-		t.Error("zh tagline must lead with the self-hosted claim")
+	if !strings.Contains(zh, "WZBC MC 皮肤站：管理你的皮肤、披风与角色。") {
+		t.Error("zh tagline must match the configured site tagline")
 	}
 	if strings.Contains(zh, "Minecraft 皮肤站，支持 Yggdrasil 外置登录") {
 		t.Error("zh tagline is still the generic any-site sentence")

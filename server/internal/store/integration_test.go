@@ -37,6 +37,7 @@ import (
 // testTables mirrors the DDL the suite owns; dropped before apply so reruns
 // on a reused database stay green.
 var testTables = []string{
+	"invite_nonces", "invite_applications",
 	"oidc_device_auth", "oidc_refresh_tokens", "oidc_access_tokens",
 	"oidc_auth_requests", "oidc_clients",
 	"union_kv", "web_sessions", "audit_log", "options",

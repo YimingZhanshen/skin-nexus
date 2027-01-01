@@ -34,18 +34,18 @@ const boolKeys = new Set([
   'serveraccess_enabled',
   'ygg_mojang_fallback', 'cdn_enabled',
   'maintenance_enabled', 'maintenance_block_protocols',
-  'captcha_recaptcha_invisible', 'passkey_enabled',
+  'captcha_recaptcha_invisible', 'passkey_enabled', 'group_photo_enabled',
 ])
 const textKeys = new Set([
   'skin_domains', 'announcement', 'custom_player_name_regexp', 'texture_name_regexp',
-  'union_oauth2_sig_public_key', 'cdn_headers', 'maintenance_message',
+  'union_oauth2_sig_public_key', 'cdn_headers', 'maintenance_message', 'group_photo_scenes',
 ])
 
 // Panel section grouping: the backend tags every whitelist key with a
 // `group`; this list is the display order (unknown ids fall to the end,
 // keeping the API forward-compatible). Order: everyday knobs first, protocol
 // bridges next, one-off actions last.
-const GROUP_ORDER = ['basic', 'register', 'captcha', 'mail', 'texture', 'security', 'logs', 'ygg', 'maintenance', 'oidc', 'serveraccess', 'union', 'indexnow']
+const GROUP_ORDER = ['basic', 'register', 'captcha', 'mail', 'texture', 'photo', 'security', 'logs', 'ygg', 'maintenance', 'oidc', 'serveraccess', 'union', 'indexnow']
 const unionOn = computed(() => String(settings.value.find((s) => s.key === 'union_enabled')?.value || '0') === '1')
 // When Union is off, hide its configuration pages but keep the master switch
 // under its own heading so it reads as "Union 联盟 → 模块总开关", not an
@@ -124,6 +124,9 @@ async function saveSetting(s) {
   } catch (e) {
     // review P2-10: refetch so the UI doesn't keep a toggled-but-unsaved value
     await loadSettings()
+    // Multi-line text is work: put it back so the line named in the error can be fixed.
+    const row = textKeys.has(s.key) && settings.value.find((x) => x.key === s.key)
+    if (row) row.value = s.value
     setError.value = e.message
   }
 }
