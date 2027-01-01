@@ -52,6 +52,7 @@ const (
 	MsgAdminRank        = "admin.rank_required" // only strictly lower ranks may be touched
 	MsgSettingUnknown   = "option.unknown_key"
 	MsgOptionSaveFailed = "option.save_failed"
+	MsgPhotoSceneLine   = "option.photo_scene_line" // body carries `line`
 
 	// access-log diagnostic mode (2026-11-05 拍板). The operator fixes the two
 	// input failures differently — a bad/expired timestamp vs a window past the

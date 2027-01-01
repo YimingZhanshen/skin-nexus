@@ -13,7 +13,6 @@
 package theme
 
 import (
-	"encoding/json"
 	"errors"
 	"log/slog"
 	"net/url"
@@ -38,7 +37,13 @@ type Manifest struct {
 	Inject      Inject            `json:"inject"`
 	Slots       map[string]string `json:"slots,omitempty"`
 	Palette     map[string]string `json:"palette,omitempty"`
-	Requires    Requires          `json:"requires,omitempty"`
+	// PhotoScenes are backdrops for the group-photo page (photo.go).
+	PhotoScenes []PhotoScene `json:"photo_scenes,omitempty"`
+	// LandingBackgrounds maps a sky to the landing page's backdrop, and
+	// BrandLogo replaces the topbar mark (pictures.go).
+	LandingBackgrounds map[string]string `json:"landing_backgrounds,omitempty"`
+	BrandLogo          string            `json:"brand_logo,omitempty"`
+	Requires           Requires          `json:"requires,omitempty"`
 }
 
 // Inject lists pack-relative files to load, in order.
@@ -133,26 +138,14 @@ func (r *Registry) Rescan() error {
 			slog.Info("theme: skip: no theme.json", "name", e.Name(), "error", err)
 			continue // packs without a manifest are ignored
 		}
-		var m Manifest
-		if err := json.Unmarshal(raw, &m); err != nil {
-			slog.Info("theme: skip: bad theme.json", "name", e.Name(), "error", err)
+		m, err := ValidatePack(raw, e.Name(), r.hostVer, func(name string) (int64, bool) {
+			return packFile(base, name)
+		})
+		if err != nil {
+			slog.Info("theme: skip: "+err.Error(), "name", e.Name())
 			continue
 		}
-		// manifest id must match the directory name (no aliasing surprises)
-		if m.ID != e.Name() {
-			slog.Info("theme: skip: theme.json id != directory name", "name", e.Name(), "id", m.ID)
-			continue
-		}
-		// required fields (theme-spec §2): name, version, inject
-		if m.Name == "" || m.Version == "" || (len(m.Inject.CSS) == 0 && len(m.Inject.JS) == 0) {
-			slog.Info("theme: skip: name/version/inject are required", "name", e.Name())
-			continue
-		}
-		if !satisfiesRequires(m.Requires.SkinNexus, r.hostVer) {
-			slog.Info("theme: skip: requires.skin_nexus not met by host", "name", e.Name(), "skin_nexus", m.Requires.SkinNexus, "host_ver", r.hostVer)
-			continue
-		}
-		found[m.ID] = &Theme{Manifest: m, BaseDir: base}
+		found[m.ID] = &Theme{Manifest: *m, BaseDir: base}
 	}
 	r.mu.Lock()
 	r.themes = found
@@ -213,9 +206,9 @@ func (r *Registry) Get(id string) (*Theme, error) {
 }
 
 // packFile returns the size of a file directly inside a pack directory. It
-// accepts what the installer accepts: a regular file whose name matches
-// exactly. os.Stat would follow a symlink out of the pack, and on Windows and
-// macOS it finds "Logo.png" when asked for "logo.png".
+// accepts what the packer and the installer accept: a regular file whose name
+// matches exactly. os.Stat would follow a symlink out of the pack, and on
+// Windows and macOS it finds "Logo.png" when asked for "logo.png".
 func packFile(dir, name string) (int64, bool) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {

@@ -182,7 +182,7 @@ watch(() => props.open, (on) => { if (on) { page.value = 1; load() } })
   padding: 6px; cursor: pointer; min-height: 88px; font-size: var(--fs-xs);
 }
 .picker-pick img { height: 56px; image-rendering: pixelated; border-radius: var(--r-s); }
-.picker-pick.current { border-color: var(--accent); }
+.picker-pick.current { border-color: var(--jade); }
 .pc-label {
   max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   font-weight: 500;
@@ -192,7 +192,7 @@ watch(() => props.open, (on) => { if (on) { page.value = 1; load() } })
 .picker-pick.unnamed .pc-label { font-weight: 400; color: var(--muted); }
 .picker-pick.unnamed .pc-hash { color: var(--text); }
 .pc-hash { font-family: var(--mono, ui-monospace, monospace); }
-.pc-state { color: var(--accent); }
+.pc-state { color: var(--jade); }
 .pc-rename { font-size: var(--fs-xs); padding: 4px 8px; min-height: 32px; border-radius: var(--r-s); }
 .picker-empty { display: flex; flex-direction: column; gap: 4px; }
 .picker-foot { margin-top: 10px; justify-content: flex-start; }

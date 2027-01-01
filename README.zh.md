@@ -72,6 +72,30 @@ SkinNexus 是一个自托管皮肤站，把缺的那一半内置了进来：兼�
 
 完整功能导览：[文档站](https://docs.skin.yimingzhanshen.cn/)。技术底座：一个 Go 二进制 + Vue 3，数据库可选 MySQL / MariaDB / PostgreSQL / SQLite。
 
+### V4 界面与交互
+
+- **四种天色与零抖动导航**：内置晴日、傍晚、雨天、晴夜四种天色与圆角玻璃风格，首帧前定型，服务端页面与 SPA 共用令牌与顶栏；固定顶栏与后台标题标签在 360–1920px 间切换位移 0px，手机端（≤760px）底部提供五格常用快捷栏。
+- **更衣间与衣柜**：`/user/dashboard` 采用左 3D 角色、右衣柜布局，点选皮肤或披风即穿并保存；保存失败自动回滚并提示原因，成功后支持一键「换回来」撤回。衣柜使用静态缩略图网格，单角色自动免选人；上传在 `/user/upload`，启动器接入在 `/user/access`。
+- **皮肤库、双栏详情页与外层缩略图**：皮肤库去掉冗余外框、提高陈列密度，披风缩略图只裁朝外一面；详情页改为双栏，左侧 3D 舞台支持切动作、开关外层、自转和试穿站内公开披风，离屏暂停绘制并在 WebGL 丢失时自动恢复。服务端缩略图已补画衣服、袖子与裤腿外层（64×32 旧皮不变，`RenderVersion` 为 6）。
+- **场景合影（`/photo`，默认关闭）**：最多邀请三名角色或皮肤同框并导出 PNG，支持移走与撤回，按站位数自动取景补边。由后台设置 `group_photo_enabled` / `group_photo_scenes` 或主题包 `photo_scenes` 控制；仓库自带不改配色的校园场景主题包 [`examples/themes/wzbc-campus/`](examples/themes/wzbc-campus/)，主程序本身不含校园素材。
+- **插件 iframe 天色实时跟随**：切换天色时宿主通过 `postMessage` 推送带 `sky` 字段的 `theme` 消息，插件页实时换色而不重载（示例见 [`examples/plugins/hello-ui/`](examples/plugins/hello-ui/)）。
+
+#### 场景合影与四种天色预览
+
+以下机位来自可选主题包 [`examples/themes/wzbc-campus/`](examples/themes/wzbc-campus/)（`/photo` 默认关闭；启用后另带首页背景与顶栏标志，不改动站点配色，四种天色照常切换）。
+
+<table>
+  <tr><th width="50%">晴日</th><th width="50%">傍晚</th></tr>
+  <tr>
+    <td><img src="examples/themes/wzbc-campus/field-day.webp" alt="南校区操场晴日场景"></td>
+    <td><img src="examples/themes/wzbc-campus/field-dusk.webp" alt="南校区操场傍晚场景"></td>
+  </tr>
+  <tr><th>晴夜</th><th>雨天</th></tr>
+  <tr>
+    <td><img src="examples/themes/wzbc-campus/field-night.webp" alt="南校区操场晴夜场景"></td>
+    <td><img src="examples/themes/wzbc-campus/field-rain.webp" alt="南校区操场雨天场景"></td>
+  </tr>
+</table>
 ## 快速开始
 
 需要 Docker Engine 与 Compose v2 插件（快速开始文件用到了 `pull_policy`）、用于生成密钥的 `openssl`，以及一个浏览器。镜像发布在 GHCR：`ghcr.io/yimingzhanshen/skin-nexus:latest`（公开，无需 `docker login`）；不用克隆源码，下面的命令只下载 Compose 文件并写入 `.env`，也不会触碰现有的 blessing-skin-server。
@@ -139,6 +163,14 @@ go run ./cmd/skin-nexus migrate import \
 
 真实数据请按 [`docs/migration.md`](docs/migration.md) 的完整手册执行：分叉 bs schema 的变体预检、目标备份、针对非 bcrypt/argon2 哈希站点的 `SKIN_LEGACY_ENV`、对账断言与回滚。文件名不是内容哈希（`HASH-MISMATCH`）的文件会被拒绝，而不是悄悄复制；预检会在你正式导入前列出它们。Docker 部署在容器内运行同样的命令，例如 `docker compose exec skin-nexus /app/skin-nexus migrate preflight …`，路径换成容器内路径。
 
+## 校外邀请码申请
+
+社团官网或可信转发服务可将校外申请提交到皮肤站，无需 SMTP 发信或验邮，完整契约见 [`docs/invite-applications.md`](docs/invite-applications.md)：
+
+- **提交与查询隔离**：内部服务通过 HMAC-SHA256 签名调用 `POST /internal/v1/invite-applications` 提交申请；申请人凭浏览器本地生成的随机令牌通过 `POST /api/v1/invite-applications/receipt` 查询进度与结果（等候 7 天，决定后保留 48 小时，注册核销即停止展示）。
+- **密钥配置与反代限制**：配置 `SKIN_INVITE_KEY_ID`（1–32 位小写字母、数字或短横线）与 `SKIN_INVITE_SECRET`（独立 32 字节小写 hex 密钥，禁止复用 `SKIN_ADMIN_TOKEN`）；**公网反向代理必须拦掉 `/internal/`**。
+- **站内通知与同事务审计**：新申请会向全部管理员发送站内通知，管理员在「管理 → 校外申请」审核。通过或拒绝与审计日志在同一事务落库（`invite_application_approve` / `invite_application_reject`），拒绝理由记入审计，称呼、邮箱与邀请码不进审计。
+- **数据库迁移**：三套 DDL 树已同步新增 `0041_invite_applications.sql`（MySQL / MariaDB / PostgreSQL / SQLite）。
 ## 配置
 
 快速开始的 Compose 文件只设置了必需项，其余都有默认值。下面 5 个是它的 `.env` 文件携带的变量，另加 3 个最常用的可选项：
@@ -206,9 +238,10 @@ CI（`.github/workflows/ci.yml`）还包含 race 测试、六套数据库的组�
 |---|---|
 | 部署、环境变量、反向代理、备份 | [docs.skin.yimingzhanshen.cn/deploy](https://docs.skin.yimingzhanshen.cn/deploy) |
 | 从 blessing-skin-server 迁移 | [docs.skin.yimingzhanshen.cn/migration](https://docs.skin.yimingzhanshen.cn/migration) · [`docs/migration.md`](docs/migration.md) |
+| 校外邀请码申请接口与私链契约 | [`docs/invite-applications.md`](docs/invite-applications.md) |
 | 从源码构建、理解 CI | [docs.skin.yimingzhanshen.cn/build](https://docs.skin.yimingzhanshen.cn/build) |
 | 查协议兼容情况 | [docs.skin.yimingzhanshen.cn/compat-matrix](https://docs.skin.yimingzhanshen.cn/compat-matrix) |
-| 写插件或主题 | [plugin-spec](https://docs.skin.yimingzhanshen.cn/plugin-spec) · [theme-spec](https://docs.skin.yimingzhanshen.cn/theme-spec) |
+| 写插件或主题，或配置场景合影 | [plugin-spec](https://docs.skin.yimingzhanshen.cn/plugin-spec) · [theme-spec](https://docs.skin.yimingzhanshen.cn/theme-spec) · [`docs/theme-spec.md`](docs/theme-spec.md) |
 | 发布与签名扩展 | [docs.skin.yimingzhanshen.cn/plugin-publishing](https://docs.skin.yimingzhanshen.cn/plugin-publishing) |
 | 对接启动器 | [docs.skin.yimingzhanshen.cn/launcher-api](https://docs.skin.yimingzhanshen.cn/launcher-api) |
 | 使用可选的按服接入模块 | [`docs/server-access.md`](docs/server-access.md) |
@@ -216,7 +249,7 @@ CI（`.github/workflows/ci.yml`）还包含 race 测试、六套数据库的组�
 | 看改了什么、何时改的 | [`docs/CHANGELOG.md`](docs/CHANGELOG.md) |
 | 翻知识手册 | [docs.skin.yimingzhanshen.cn/handbook](https://docs.skin.yimingzhanshen.cn/handbook/) |
 
-当前版本：v0.7.0。最近一次变更（2026-12-31）：合并后端加固分支并同步上游功能；完整历史见 [docs/CHANGELOG.md](docs/CHANGELOG.md)。
+当前版本：v0.7.0。最近一次变更（2027-01-02）：合并 V4 界面改版（四种天色、零抖动导航、更衣间、皮肤库、场景合影、插件天色跟随）与校外邀请码申请；完整历史见 [docs/CHANGELOG.md](docs/CHANGELOG.md)。
 
 ## 贡献与许可
 

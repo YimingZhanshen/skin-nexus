@@ -26,6 +26,8 @@ func TestPlayerViewCarriesTheTextureIdentity(t *testing.T) {
 		CapeTID:  8,
 		SkinHash: "deadbeef",
 		CapeHash: "cafebabe",
+
+		SkinPreviewURL: "/preview/7?v=1",
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -39,6 +41,7 @@ func TestPlayerViewCarriesTheTextureIdentity(t *testing.T) {
 		"SkinURL": "https://cdn.example/skin.png", "SkinModel": "slim",
 		"SkinTID": float64(7), "CapeTID": float64(8),
 		"SkinHash": "deadbeef", "CapeHash": "cafebabe",
+		"SkinPreviewURL": "/preview/7?v=1",
 	} {
 		if v, ok := got[key]; !ok || v != want {
 			t.Errorf("%s = %#v (present=%v), want %#v — the payload reached by the SPA changed", key, v, ok, want)

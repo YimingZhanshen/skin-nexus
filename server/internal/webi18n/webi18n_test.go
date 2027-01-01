@@ -12,14 +12,14 @@ import (
 )
 
 func TestTLookupAndFallback(t *testing.T) {
-	if got := T(ZhCN, "detail.download"); got != "下载材质 PNG" {
+	if got := T(ZhCN, "detail.download"); got != "下载 PNG" {
 		t.Errorf("zh download = %q", got)
 	}
 	if got := T(En, "detail.download"); got != "Download the PNG" {
 		t.Errorf("en download = %q", got)
 	}
 	// An unknown language falls back to the site language, not to nothing.
-	if got := T("de-DE", "detail.download"); got != "下载材质 PNG" {
+	if got := T("de-DE", "detail.download"); got != "下载 PNG" {
 		t.Errorf("unknown lang fell back to %q", got)
 	}
 	// A missing key comes back as itself so the gap is visible in the page.
@@ -44,7 +44,7 @@ func TestFSubstitutesPlaceholders(t *testing.T) {
 	if left := F(En, "detail.imgAlt", "name", "X"); !strings.Contains(left, "{kind}") {
 		t.Errorf("unfilled placeholder vanished: %q", left)
 	}
-	if got := F(ZhCN, "detail.untitled", "tid", "42"); got != "材质 #42" {
+	if got := F(ZhCN, "detail.untitled", "tid", "42"); got != "作品 #42" {
 		t.Errorf("untitled = %q", got)
 	}
 }

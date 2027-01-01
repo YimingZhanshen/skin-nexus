@@ -4,17 +4,36 @@
   <meta charset="utf-8" />
   <title>Hello UI</title>
   <style>
-    body { font-family: system-ui, sans-serif; margin: 0; padding: 12px; color: #333; }
+    :root { --plugin-text: #333; }
+    body { font-family: system-ui, sans-serif; margin: 0; padding: 12px; color: var(--plugin-text); }
   </style>
 </head>
 <body>
   <p>Hello from a sandboxed plugin iframe.</p>
   <script>
-    window.parent.postMessage({ v: 1, type: 'ready' }, '*')
+    var host = null // { origin, nonce } from the handshake
+    function paint(theme) {
+      var root = document.documentElement
+      if (!theme || !theme.text) return
+      root.style.setProperty('--plugin-text', theme.text)
+      root.style.colorScheme = theme.dark ? 'dark' : 'light'
+      root.dataset.sky = theme.sky || ''
+    }
     window.addEventListener('message', function (e) {
       var m = e.data
-      if (m && m.v === 1 && m.type === 'init') document.body.dataset.ready = '1'
+      if (e.source !== window.parent || !m || m.v !== 1) return
+      if (m.type === 'init') {
+        // The browser vouches for e.origin; the payload has to agree with it.
+        if (m.payload.origin !== e.origin) return
+        host = { origin: e.origin, nonce: m.nonce }
+        paint(m.payload.theme)
+        document.body.dataset.ready = '1'
+        return
+      }
+      if (!host || e.origin !== host.origin || m.nonce !== host.nonce) return
+      if (m.type === 'theme') paint(m.payload) // the visitor changed the sky
     })
+    window.parent.postMessage({ v: 1, type: 'ready' }, '*')
   </script>
 </body>
 </html>

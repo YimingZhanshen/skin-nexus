@@ -2,12 +2,14 @@ package adminapi
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"regexp"
 	"strconv"
 	"strings"
 	"unicode/utf8"
 
+	"skin-nexus/server/internal/appearance"
 	"skin-nexus/server/internal/captcha"
 	"skin-nexus/server/internal/i18n"
 	"skin-nexus/server/internal/siteurl"
@@ -76,6 +78,9 @@ var settingsWhitelist = []settingSpec{
 	{"player_name_length_min", false, "texture", false},
 	{"player_name_length_max", false, "texture", false},
 	{"texture_name_regexp", false, "texture", false},
+	// 场景合影：独立开关，默认关；场景一行一张图，也可以由主题包的 photo_scenes 提供。
+	{"group_photo_enabled", false, "photo", false},
+	{"group_photo_scenes", false, "photo", false},
 	{"rate_limit_auth", true, "security", false},
 	{"login_fail_limit", true, "security", false},
 	{"cdn_enabled", false, "security", false},
@@ -142,6 +147,7 @@ var boolSettingKeys = map[string]bool{
 	"maintenance_block_protocols": true,
 	"captcha_recaptcha_invisible": true,
 	"passkey_enabled":             true,
+	"group_photo_enabled":         true,
 }
 
 func (b *Backend) settingValue(ctx context.Context, key, def string) string {
@@ -338,6 +344,19 @@ func (b *Backend) handleSettingsPut(w http.ResponseWriter, r *http.Request) {
 		// mostly Chinese.
 		if utf8.RuneCountInString(val) > 2000 {
 			writeErrCode(w, http.StatusBadRequest, "maintenance message is limited to 2000 characters", i18n.MsgTooLong)
+			return
+		}
+	case "group_photo_scenes":
+		if len(val) > 8000 {
+			writeErrCode(w, http.StatusBadRequest, "the scene list is limited to 8000 bytes", i18n.MsgTooLong)
+			return
+		}
+		// The text as typed, not val: trimming drops leading blank lines, and the
+		// line number has to match what the operator sees in the box.
+		_, err := appearance.ParsePhotoScenes(req.Value)
+		var bad *appearance.SceneLineError
+		if errors.As(err, &bad) {
+			writeErrBody(w, http.StatusBadRequest, i18n.MsgPhotoSceneLine, bad, map[string]any{"line": bad.Line})
 			return
 		}
 	case "log_max_file_mb":

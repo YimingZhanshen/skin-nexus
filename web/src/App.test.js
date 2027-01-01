@@ -68,6 +68,7 @@ const vite = await createServer({
       if (source === './errors.js' || source === '../errors.js') return '\0app-errors'
       if (source === './pluginUI.js' || source === '../pluginUI.js') return '\0app-plugin-ui'
       if (source === './i18n.js') return '\0app-i18n'
+      if (source === './roomNav.js') return fileURLToPath(new URL('./src/roomNav.js', pathToFileURL(root)))
       if (source === './routes.js') return fileURLToPath(new URL('./src/routes.js', pathToFileURL(root)))
       if (source === './session.js' || source === '../session.js') return fileURLToPath(new URL('./src/session.js', pathToFileURL(root)))
       if (source === '../adminApi.js') return fileURLToPath(new URL('./src/adminApi.js', pathToFileURL(root)))
@@ -83,7 +84,7 @@ const vite = await createServer({
       if (compiled.has(id)) return compiled.get(id)
       if (id === '\0app-use-session') return `import { useSession as base } from ${JSON.stringify(pathToFileURL(fileURLToPath(new URL('./src/composables/useSession.js', pathToFileURL(root)))).href)}; export function useSession(){ const session = base(); globalThis.__appSession = session; return session }`
       if (id === '\0app-use-goto') return `import { useGoto as base } from ${JSON.stringify(pathToFileURL(fileURLToPath(new URL('./src/composables/useGoto.js', pathToFileURL(root)))).href)}; export function useGoto(args){ const goto = base(args); globalThis.__appGoto = goto; return goto }`
-      if (id === '\0app-use-site-config') return `import { ref, computed } from 'vue'; export function useSiteConfig(){ const siteConf=ref({serveraccess_enabled:true}); return { siteConf, confLoaded:ref(true), normalizeFooter:(v)=>v, siteFooter:computed(()=>''), siteName:computed(()=>'SkinNexus'), inviteFieldShown:ref(false), inviteIsRequired:ref(false), mailEnabled:ref(true), verifyGateEnabled:ref(false), emailFieldShown:ref(true), unionEnabled:ref(false), oidcEnabled:ref(false), serverAccessEnabled:computed(()=>siteConf.value.serveraccess_enabled) } }`
+      if (id === '\0app-use-site-config') return `import { ref, computed } from 'vue'; export function useSiteConfig(){ const siteConf=ref({serveraccess_enabled:true}); return { siteConf, confLoaded:ref(true), normalizeFooter:(v)=>v, siteFooter:computed(()=>''), siteName:computed(()=>'SkinNexus'), inviteFieldShown:ref(false), inviteIsRequired:ref(false), mailEnabled:ref(true), verifyGateEnabled:ref(false), emailFieldShown:ref(true), unionEnabled:ref(false), oidcEnabled:ref(false), serverAccessEnabled:computed(()=>siteConf.value.serveraccess_enabled), groupPhotoOn:ref(false) } }`
       if (id === '\0app-api') return 'export const api = new Proxy({}, { get: (_target,key) => key === "me" ? () => globalThis.__appMe() : key === "logout" ? () => globalThis.__appLogout() : async () => ({}) }); export const gateWatch = {}'
       if (id === '\0app-errors') return 'export function transportError(){return "network"}; export function describe(data,status){return data.message || `HTTP ${status}`}'
       if (id === '\0app-plugin-ui') return `export async function loadPluginUI(){}; export function navPages(){return []}; export function pageByPath(){return null}; export function pluginLabel(_plugin,_key,fallback){return fallback || 'Plugin'}`
@@ -93,6 +94,7 @@ const vite = await createServer({
         if (source.includes('TopBar.vue')) return 'import { h } from "vue"; export default { emits:["logout"], setup(_p,{emit}){return ()=>h("button",{class:"test-logout",onClick:()=>emit("logout")},"Log out")} }'
         if (source.includes('AdminPanel.vue')) return 'import { h } from "vue"; export default { props:["user"], setup(props){return ()=>h("section",{class:"admin-surface",permission:props.user?.permission},"Admin controls")} }'
         if (source.includes('LoginCard.vue')) return 'import { h } from "vue"; export default { setup(){return ()=>h("section",{class:"login-surface"},"Login")} }'
+        if (source.includes('InviteApplicationsView.vue')) return 'import { h } from "vue"; export default { setup(){return ()=>h("div",{class:"review-surface",search:location.search},"Review")} }'
         if (source.includes('DashboardView.vue')) return 'import { h } from "vue"; export default { setup(){return ()=>h("div",{class:"admin-dashboard"},"Admin dashboard")} }'
         return 'import { h } from "vue"; export default { setup(){return ()=>h("div",{class:"stub-view"},"Stub")} }'
       }
@@ -101,7 +103,7 @@ const vite = await createServer({
 })
 const { default: AdminPanel } = await vite.ssrLoadModule('/src/components/AdminPanel.test-compiled.js')
 globalThis.__appRealAdminPanel = AdminPanel
-const pageNames = ['AdminPanel', 'DevicePage', 'AuthorizedAppsPage', 'NotificationsPage', 'MyReportsPage', 'UnionBindPage', 'ServersPage', 'SetupPage', 'DashboardPage', 'ClosetPage', 'SkinlibPage', 'PlayersPage', 'ProfilePage', 'HelpPage', 'PluginPage']
+const pageNames = ['AdminPanel', 'DevicePage', 'AuthorizedAppsPage', 'NotificationsPage', 'MyReportsPage', 'UnionBindPage', 'ServersPage', 'SetupPage', 'DashboardPage', 'ClosetPage', 'SkinlibPage', 'PlayersPage', 'UploadPage', 'AccessPage', 'ProfilePage', 'HelpPage', 'PhotoPage', 'PluginPage']
 const ServerPageStub = {
   setup() {
     const lifecycle = globalThis.__appServerLifecycle = { disposed: false, actions: 0 }
@@ -158,10 +160,10 @@ async function settle() {
   await new Promise((resolve) => setImmediate(resolve))
   await nextTick()
 }
-async function mountApp(me = async () => ({ id: 1, nickname: 'Administrator', permission: 1 }), path = '/admin/users', { realAdminPanel = false } = {}) {
+async function mountApp(me = async () => ({ id: 1, nickname: 'Administrator', permission: 1 }), path = '/admin/users', { realAdminPanel = false, search = '' } = {}) {
   globalThis.__appMe = me
   globalThis.location.pathname = path
-  globalThis.location.search = ''
+  globalThis.location.search = search
   stored.set('admin_token', 'legacy-machine-token')
   const app = renderer.createApp(realAdminPanel ? RealAdminApp : App)
   const errors = []
@@ -260,6 +262,39 @@ test('App logout clears the user, route residue, and legacy token even if logout
     assert.equal(globalThis.location.pathname, '/')
   } finally {
     globalThis.__appLogout = async () => ({ ok: true })
+    disposeApp(app)
+  }
+})
+
+const unauthorized = async () => { throw Object.assign(new Error('unauthorized'), { status: 401 }) }
+const reviewURL = '/admin/invite-applications'
+const reviewQuery = '?ref=0123456789abcdef'
+
+test('a signed-out review link survives boot and resumes on the same application after login', async () => {
+  const { app, container } = await mountApp(unauthorized, reviewURL, { realAdminPanel: true, search: reviewQuery })
+  try {
+    assert.ok(find(container, (node) => node.props.class === 'login-surface'))
+    assert.equal(globalThis.location.pathname + globalThis.location.search, reviewURL + reviewQuery)
+    globalThis.__appSession.setSessionUser({ id: 1, nickname: 'Administrator', permission: 1 })
+    globalThis.__appGoto.finishAuth()
+    await settle()
+    assert.equal(find(container, (node) => node.props.class === 'review-surface')?.props.search, reviewQuery)
+    assert.equal(globalThis.location.pathname + globalThis.location.search, reviewURL + reviewQuery)
+  } finally {
+    disposeApp(app)
+  }
+})
+
+test('a review link opens its own tab, and an expired session keeps the address for the next login', async () => {
+  const { app, container } = await mountApp(undefined, reviewURL, { realAdminPanel: true, search: reviewQuery })
+  try {
+    assert.ok(find(container, (node) => node.props.class === 'review-surface'), text(container))
+    notifyUnauthorized()
+    await settle()
+    assert.equal(globalThis.__appSession.user.value, null)
+    assert.equal(globalThis.__appGoto.view.value, 'login')
+    assert.equal(globalThis.location.pathname + globalThis.location.search, reviewURL + reviewQuery)
+  } finally {
     disposeApp(app)
   }
 })

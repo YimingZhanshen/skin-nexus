@@ -50,6 +50,7 @@ const vite = await createServer({
       if (compiled.has(source)) return source
       if (source === '../api.js') return '\0page-session-api'
       if (source === '../session.js') return sessionPath
+      if (source === '../composables/useWardrobe.js') return fileURLToPath(new URL('./src/composables/useWardrobe.js', pathToFileURL(root)))
       if (source === '../dialog.js') return '\0page-session-dialog'
       if (source === '../skinModel.js') return '\0page-session-skin-model'
       if (source === '../textureLabel.js') return '\0page-session-texture-label'

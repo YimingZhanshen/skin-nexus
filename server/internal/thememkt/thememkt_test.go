@@ -2,9 +2,11 @@ package thememkt
 
 import (
 	"archive/zip"
+	"bytes"
 	"crypto/ed25519"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -193,6 +195,53 @@ func TestUploadRejectsBadPacks(t *testing.T) {
 	}
 	if _, err := s.UploadInstall(tampered, true, ""); err == nil {
 		t.Fatal("tampered pack must not install")
+	}
+}
+
+// A scene whose picture was left out of the zip is refused before anything is
+// installed, and the report says which file and where theme.json names it.
+func TestUploadRefusesAMissingScenePicture(t *testing.T) {
+	s, reg, _ := newSvc(t, newKeys(t))
+	const man = "{\n  \"id\": \"yard\", \"name\": \"Yard\", \"version\": \"1.0.0\",\n  \"photo_scenes\": [\n" +
+		"    { \"name\": \"Yard\", \"images\": {\n      \"day\": \"day.webp\",\n      \"night\": \"night.webp\"\n    } }\n  ]\n}"
+	pack := func(names ...string) []byte {
+		var buf bytes.Buffer
+		zw := zip.NewWriter(&buf)
+		for _, name := range append([]string{"theme.json"}, names...) {
+			w, err := zw.Create(name)
+			if err != nil {
+				t.Fatal(err)
+			}
+			body := "x"
+			if name == "theme.json" {
+				body = man
+			}
+			if !strings.HasSuffix(name, "/") {
+				if _, err := w.Write([]byte(body)); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+		if err := zw.Close(); err != nil {
+			t.Fatal(err)
+		}
+		return buf.Bytes()
+	}
+
+	for _, raw := range [][]byte{pack("day.webp"), pack("day.webp", "night.webp/"), pack("day.webp", "photos/night.webp")} {
+		insp := s.Inspect(raw)
+		if insp.Status != "invalid" || !strings.Contains(insp.Error, "theme.json line 6:") || !strings.Contains(insp.Error, "night.webp") {
+			t.Errorf("inspect = %s %q, want night.webp refused with line 6", insp.Status, insp.Error)
+		}
+		if _, err := s.UploadInstall(raw, true, ""); !errors.Is(err, ErrBadThemePkg) {
+			t.Errorf("install = %v, want ErrBadThemePkg", err)
+		}
+	}
+	if _, err := reg.Get("yard"); err == nil {
+		t.Fatal("a refused pack was installed")
+	}
+	if _, err := s.UploadInstall(pack("day.webp", "night.webp"), true, ""); err != nil {
+		t.Fatalf("the complete pack was refused: %v", err)
 	}
 }
 

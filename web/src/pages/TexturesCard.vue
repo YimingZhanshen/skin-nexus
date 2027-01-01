@@ -188,7 +188,7 @@ defineExpose({ reload })
           </select>
           <span v-else>{{ tx.model || '—' }}</span>
         </td>
-        <td><img :src="tx.previewURL || tx.url" :alt="t('dashboard.colPreview')" :title="tx.type === 'cape' ? t('common.capeFlat') : ''" style="height: 48px; image-rendering: pixelated;" loading="lazy" decoding="async" /></td>
+        <td><span class="fig tx-thumb" :class="{ flat: tx.type === 'cape' }"><img :src="tx.previewURL || tx.url" :alt="t('dashboard.colPreview')" :title="tx.type === 'cape' ? t('common.capeFlat') : ''" loading="lazy" decoding="async" /></span></td>
         <td>
           <div class="row" style="gap: 8px; flex-wrap: wrap;">
             <button class="secondary" :disabled="rowBusy.has(tx.id)" v-if="!tx.inCloset" @click="addToCloset(tx)">{{ t('dashboard.closetAdd') }}</button>
@@ -205,3 +205,8 @@ defineExpose({ reload })
     <Pager :page="texPage" :pages="texPages" :total="texTotal" @update:page="goTexPage" />
   </div>
 </template>
+
+<style scoped>
+.tx-thumb { --fh: 48px; }
+.tx-thumb.flat { margin-left: 0; }
+</style>

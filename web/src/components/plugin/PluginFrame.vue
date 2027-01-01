@@ -31,6 +31,10 @@ let readyTimer = null
 // One `init` per frame document: a second init made append-style plugin UIs
 // (e.g. a player <select>) render every entry twice.
 let inited = false
+// The init of *this* document went out. A theme update is only meaningful after
+// it: before that the frame has no nonce to check against, and init itself
+// carries the current colours anyway.
+let greeted = false
 
 function cssVar(name, fallback) {
   const v = getComputedStyle(document.documentElement).getPropertyValue(name).trim()
@@ -67,6 +71,8 @@ function themePayload() {
     danger: cssVar('--danger', '#d9564c'),
     ok: cssVar('--ok', '#6fbf7d'),
     dark: isDarkColor(bg),
+    // day | dusk | rain | night, or '' when a theme pack owns the colours.
+    sky: document.documentElement.getAttribute('data-sky') || '',
   }
 }
 
@@ -95,12 +101,21 @@ function send(type, payload, id) {
 async function init() {
   if (!frame.value || inited) return
   inited = true
+  greeted = false
   await loadContext()
   send('init', {
     plugin: props.plugin, src: props.src, origin: location.origin,
     path: location.pathname + location.search,
     locale: document.documentElement.lang || 'zh-CN', user: plain(user), theme: themePayload(),
   })
+  greeted = true
+}
+
+// The visitor picked another sky (sky-boot.js has already repainted the host by
+// the time this event fires). Only the colours travel: a second `init` would
+// make append-style plugin pages build their lists twice.
+function onSky() {
+  if (greeted) send('theme', themePayload())
 }
 
 // Fallback only: a child that announces itself owns the handshake.
@@ -223,6 +238,7 @@ function armReadyTimeout() {
 function retry() {
   ready = false
   inited = false
+  greeted = false
   state.value = 'loading'
   frameKey.value++
   armReadyTimeout()
@@ -230,10 +246,12 @@ function retry() {
 
 onMounted(() => {
   window.addEventListener('message', onMessage)
+  window.addEventListener('skin:sky', onSky)
   armReadyTimeout()
 })
 onBeforeUnmount(() => {
   window.removeEventListener('message', onMessage)
+  window.removeEventListener('skin:sky', onSky)
   if (readyTimer) clearTimeout(readyTimer)
 })
 </script>

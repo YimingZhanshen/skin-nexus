@@ -10,6 +10,7 @@ import { useI18n } from 'vue-i18n'
 import { api } from '../api.js'
 import { guard401 } from '../session.js'
 import { formatWhen } from '../format.js'
+import { applicationLink } from '../inviteApplication.js'
 import EmptyState from '../components/EmptyState.vue'
 import Pager from '../components/Pager.vue'
 
@@ -53,7 +54,12 @@ async function markAllRead() {
   } catch (e) { if (!guard401(e)) error.value = e.message } finally { busy.value = false }
 }
 
+// Reading a notice and deciding an application are separate acts; the page says
+// so whenever one of these rows is on screen.
+const hasApplications = computed(() => rows.value.some((n) => n.kind === 'invite.application'))
+
 function text(n) {
+  if (n.kind === 'invite.application') return t('notifications.kinds.invite.application', { name: n.ref || '—' })
   // The texture may have been hard-deleted since; the row then carries an empty
   // snapshot and the notice still has to read as a sentence.
   return t('notifications.kinds.' + n.kind, { name: n.ref || t('notifications.deletedTexture') })
@@ -82,6 +88,7 @@ onMounted(load)
     </div>
     <div class="error" role="alert" v-if="error">{{ error }}</div>
     <p class="muted">{{ t('notifications.hint') }}</p>
+    <p class="review-note" v-if="hasApplications">{{ t('notifications.reviewNote') }}</p>
 
     <div class="table-scroll" v-if="rows.length">
     <table>
@@ -94,7 +101,8 @@ onMounted(load)
       <tr v-for="n in rows" :key="n.id" :class="{ unread: !n.read }">
         <td>
           <span class="dot" :class="{ on: !n.read }" :aria-label="n.read ? '' : t('notifications.unread')"></span>
-          <a v-if="n.tid" :href="`/skinlib/${n.tid}`">{{ text(n) }}</a>
+          <a v-if="applicationLink(n)" :href="applicationLink(n)">{{ text(n) }}</a>
+          <a v-else-if="n.tid" :href="`/skinlib/${n.tid}`">{{ text(n) }}</a>
           <span v-else>{{ text(n) }}</span>
         </td>
         <td class="muted">{{ when(n.createdAt) }}</td>
@@ -109,7 +117,17 @@ onMounted(load)
 
 <style scoped>
 .filter { display: inline-flex; align-items: center; gap: 8px; font-size: var(--fs-s); color: var(--moon-2); }
+.review-note { margin: 0 0 12px; padding: 8px 12px; border: 1px solid var(--line); border-radius: var(--r-m); background: var(--accent-wash); font-size: var(--fs-s); }
 .unread td { font-weight: 600; }
 .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 8px; background: transparent; border: 1px solid var(--line); }
 .dot.on { background: var(--cinnabar); border-color: var(--cinnabar); }
+td button { white-space: nowrap; }
+/* Three columns do not fit a phone: the sentence takes the full row, the time
+   and the action share the line below it. */
+@media (max-width: 640px) {
+  tr { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; border-bottom: 1px solid var(--line); }
+  tr:has(th) { display: none; }
+  td { border-bottom: 0; }
+  td:first-child { grid-column: 1 / -1; padding-bottom: 0; overflow-wrap: anywhere; }
+}
 </style>

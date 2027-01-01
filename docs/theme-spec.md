@@ -65,11 +65,62 @@ data/themes/<id>/
 | `id` | ✅ | 与目录名一致（不一致整个包被跳过并记日志） |
 | `name` | ✅ | 展示名 |
 | `version` | ✅ | `x.y[.z]` 版本号（可带 `v` 前缀，不接受 `-beta` 之类预发布后缀——解析不了整包被跳过）；同时用作 CSS/JS 链接的 `?v=` 缓存破除号（改样式请升版本号） |
-| `inject.css` / `inject.js` | ✅ | 按序注入的包内文件列表（css 与 js 至少各有一个列表非空） |
+| `inject.css` / `inject.js` | ✅ | 按序注入的包内文件列表（两者至少一个非空；包里有 `photo_scenes`、`landing_backgrounds` 或 `brand_logo` 时可以都为空） |
+| `photo_scenes` | | 「场景合影」的背景与站位，见下 |
+| `landing_backgrounds` | | 首页首屏的背景图，按天色各一张，见下 |
+| `brand_logo` | | 顶栏的站点标志，见下 |
 | `author` / `description` | | 展示用 |
 | `requires.skin_nexus` | | 版本约束，**加载器真实校验**：仅支持 `>=x.y`（可带 patch）；不满足则跳过该包并记日志；约束写错（如 `~1`）按不满足处理 |
 | `palette` | | 声明式色板（文档/预览用） |
 | `extends` / `slots` | | **预留字段**（解析但当前不生效，见 §5） |
+
+### 场景合影的背景（`photo_scenes`）
+
+站点打开「场景合影」后（见 `docs/deploy.md`），启用中的主题包可以自带场景，排在站长在设置里填的场景后面：
+
+```json
+"photo_scenes": [
+  {
+    "name": "操场",
+    "note": "看台边",
+    "images": { "day": "field-day.webp", "night": "field-night.webp" },
+    "spots": [ { "x": 0.32, "y": 0.8, "h": 0.24 } ],
+    "zoom": 0.92
+  }
+]
+```
+
+| 字段 | 说明 |
+|---|---|
+| `name` | 必填，最多 40 字；`note` 选填，最多 80 字 |
+| `images` | 必填，至少一张。键是 `day` / `dusk` / `rain` / `night` / `any`，值是**包内文件名**（不接受外链）。缺某种天色时先用 `any`，再用现有的一张，页面会说明用的是哪一张 |
+| `spots` | 选填，最多 3 个站位。`x`、`y` 是脚底在图上的位置，`h` 是人的身高，都按图宽、图高的比例写（`h` 不小于 0.05）；不写就用默认的三个站位 |
+| `zoom` | 选填，0.3–1：从图片底边往上取多少高度，用来裁掉过多的天空 |
+
+每包最多 12 个场景。不合格的场景、或 `images` 里写了包内没有的文件，都会让整包被拒；上传、`skin-plugin pack-theme` 与启动扫描用的是同一套检查，
+报错写明 `theme.json` 的行号。
+
+画面上有几个站位，访客就只能请几个人。取景会把整排人从头到脚（含举手）都留在框内；图片裁不出这么大一块时
+（比如横图里两人站在两端、又选了方形），上下或左右用同一张图的模糊底色补齐。站位靠拢些、别贴边，就不会出现补边。
+只放图片、`inject` 留空的包不改任何配色，四种天色照常可用；样例是 `examples/themes/wzbc-campus/`。
+
+### 首页背景与顶栏标志（`landing_backgrounds` / `brand_logo`）
+
+```json
+"landing_backgrounds": { "day": "field-day.webp", "night": "field-night.webp" },
+"brand_logo": "club-logo.png"
+```
+
+| 字段 | 说明 |
+|---|---|
+| `landing_backgrounds` | 键是 `day` / `dusk` / `rain` / `night`（没有 `any`），值是包内文件名，单张不超过 2 MiB。图片铺满首页首屏，贴底居中裁切，人物和文字在它前面。没给图的天色、没有脚本、或图片加载失败时，显示原来的远山布景 |
+| `brand_logo` | 包内文件名，不超过 512 KiB。顶栏里按 32×32 完整显示，建议用方图；站名照常保留并作为替代文本，加载失败时换回默认的 N 牌。只换顶栏这一处：浏览器图标、登录页与启动器看到的标志不变 |
+
+- 两项都只收 `png` / `jpg` / `jpeg` / `webp`，文件名全小写。写错键名、扩展名、大小写，文件不在包里或超出大小，
+  整包被拒并报出 `theme.json` 的行号；上传、`skin-plugin pack-theme` 与启动扫描用同一套检查。
+- 首页背景跟着天色走。包里只要有 `inject.css`，或站点自定义 CSS 改了 `--bg`，天色就整套让位（见 §11），背景图也不显示。
+- 图片上会盖一层当前天色的底色：文字一侧 68%，其余 32%（手机上整张 68%），保证任何图片上文字对比度不低于 4.5:1，
+  由 `scripts/check-sky-contrast.mjs` 核对。选图时把主体放在右侧。
 
 > `name`/`version`/`inject` 是硬性必需——缺任何一个包会被跳过，日志（`docker compose logs skin-nexus`）
 > 里有 `theme: skip ...` 原因；id≠目录名、JSON 坏、约束不满足同样只在日志可见。
@@ -126,10 +177,13 @@ CSS **之后**（同特异性后定义者胜）——所以平实的 `:root { --
   `.card`、`.badge`、`.muted`、`.error`、`.success`、
   `.container`、`.container.wide`、`.row`、`.crumb`、
   `.site-footer`、`.site-footer-links`、`.site-footer-text`、`.site-footer-credit`
-- 组件类（注意下方特异性说明）：`.nav-item`、`.nav-title`、`.nav-group`、`.user-shell`、`.user-side`、
+- 组件类（注意下方特异性说明）：`.nav-item`、`.nav-title`、`.nav-group`、`.user-shell`、`.rooms`、`.room-tab`、`.rooms-ink`、`.dock`、`.dock-item`、`.topnav`、`.seg`、
   `.user-main`、`.admin-nav`、`.tab`、`.md`（公告 Markdown，内含 `:deep(a)` / `:deep(code)` 风格）、
   `.ali`、`.avatar-box`、`.avatar-empty`、`.danger-text`、`.cell-input`、`.uploader`、`.stat-card`、`.stat-label`、`.like-btn`
 
+> `.user-side` 与 `.user-chip`（旧用户中心左侧栏）2026-12-31 起不再存在：后台导航改成页面标题位置的一排
+> 标签（`.rooms`）。包里写给这两个类的规则是死块，可以删掉；`.nav-title` / `.nav-group` 只剩管理后台侧栏在用。
+>
 > 管理后台侧栏的条目本身就是全局 `.nav-item`（`web/src/components/AdminPanel.vue` 渲染
 > `class="nav-item"`，容器才是 `.admin-nav`）。这里曾经列过一个 `.admin-nav-item`——宿主代码里
 > 没有这个类，照它写的规则是死块，2026-11-09 已移除。
@@ -340,9 +394,41 @@ SPA 经 `web/src/style.css` `@import` 引入，SSR 两页 `//go:embed` 注入 `<
 
 **新结构类（布局契约，主题可覆盖）**：`.topbar`（sticky 玻璃顶栏，高 `--topbar-h`）、
 `.auth-split/.auth-scene/.auth-pane`（登录/注册/找回/重置的分栏场景布局，≤860px 塌缩）、
-`.user-chip`（侧栏底部用户卡）、`.nav-item .nav-ico`（图标导航，活动态朱砂左条）、
-`.page-head`（页面标题行）。已适配主题：azure-glass / ember-forge / verdigris-atelier
+`.rooms`（我的后台的标题导航）、`.nav-item .nav-ico`（图标导航，活动态朱砂左条）、
+`.page-head`（页面标题行）。已适配主题：azure-glass 4.1.0 / ember-forge 1.1.0 / verdigris-atelier 1.1.0（V4 适配层给 `.room-tab`、`.rooms-ink`、`.dock`、`.dock-item` 与 `.topnav a::after` 上了各自的主题色，房间标签选中前后同为 600 字重；azure-glass 4.1.0 另移除了旧版「管理面板顶部 dock」覆盖，`.admin-shell`/`.admin-side` 交还 V4 自带的 210px 侧栏，侧栏按钮继续用 `.nav-item`）
 （源码在分发仓库 themes/&lt;id&gt;/）。
+
+### 四种天色与玻璃（2026-12-31）
+
+默认外观有四种天色：晴日湖蓝、傍晚陶土、雨天灰蓝、晴夜灯笼琥珀。令牌在
+`server/cmd/skin-nexus/theme-sky.css`，由 `sky-boot.js` 在首帧前把 `data-sky="day|dusk|rain|night"`
+写到 `<html>` 上。「自动」按访客设备的钟点选晴日、傍晚或晴夜，雨天只能手选；选择存在访客自己的浏览器里。
+
+**主题包注入了 CSS（`inject.css` 非空），或自定义 CSS 里改了 `--bg`，天色整套让位**：不写 `data-sky`，也不显示选择器，站点回到
+`theme-base.css` 的底色加你的覆盖。主题作者不用为四种天色各写一份。
+
+新增的令牌都从契约键派生，不覆盖也会跟着变色：
+
+| 键 | 用途 |
+|---|---|
+| `--glass` / `--glass-solid` / `--glass-blur` | 玻璃底（透 / 近实）与磨砂 |
+| `--rim` / `--rim-hi` / `--cast` | 玻璃描边、上沿高光、下方软影 |
+| `--spot` | 选中的衣服脚下那团光 |
+| `--scene-top` / `--scene-low` / `--scene-ground` / `--scene-deco` | 布景的天顶、天边、地面、叠加层 |
+| `--btn-sheen` | 主按钮上的高光（是 `background-image`，覆盖按钮底色请写 `background-color`） |
+| `--shell-w` | 顶栏、标题导航、内容共用的最大宽度。三者必须同宽，否则切页会左右跳 |
+
+新增的结构类：`.skies`（天色选择）、`.sky-scene`（布景）、`.fig`（从 `/preview` 图里裁出正面人像，
+`.fig.flat` 裁披风朝外的一面）、`.nameplate`（头顶名牌）、`.seg`（分段按钮）。
+
+`.rooms` 的约束：标签的字号、字重、内外边距在选中前后必须一样，选中只靠颜色和滑动短线表达；
+角标绝对定位、不占位。给选中项加粗或加宽，整排就会在切页时移位。
+
+`.dock`（2026-12-31 起）是手机上的底部快捷栏：视口 ≤760px、登录后、在「我的后台」里才出现，五格等宽，
+选中项同样只变颜色。它 `position: sticky; bottom: 0`，自己占位，不会盖住页脚；消息提示与滚动留白按 72px 让位，
+主题改它的高度时请一起覆盖。
+
+四种天色的对比度由 `scripts/check-sky-contrast.mjs` 把关（文字对底色都不低于 4.5:1）。
 
 **红线不变**：logo（N 字牌）为品牌资产，任何主题不得改其配色；变色须全品牌资产统一并由站主终审。
 
@@ -379,7 +465,7 @@ azure-glass 3.3.0，默认亮色、一条中性阶加一个蓝主色、实面卡
 3. **注入锚点**：`<!--skin-seo-->` / `<!--skin-theme-->` / `<!--skin-custom-head-->` / `<!--skin-custom-body-->` 结构不动；
 4. **可访问性底线**：`:focus-visible` 可见、正文对比度 ≥4.5:1、`prefers-reduced-motion` 被尊重、不引入仅装饰性 emoji 图标。
 
-**共存契约（改结构时的三条工程纪律）**：① sticky 元素为 v3 顶栏让位——`top: calc(var(--topbar-h, 56px) + 间距)`，z 层级低于顶栏（50）；② v3 新结构类（`.user-chip/.nav-ico/.auth-split/.drop-zone` 等）在主题布局里要有合理位置，不得遗留半吊状态；③ 与全站样式对撞时**修共存、不砍结构**（逐点修高度/z/间距/换行），不撤销对方的设计意图。
+**共存契约（改结构时的三条工程纪律）**：① sticky 元素为 v3 顶栏让位——`top: calc(var(--topbar-h, 56px) + 间距)`，z 层级低于顶栏（50）；② v3 新结构类（`.rooms/.nav-ico/.auth-split/.drop-zone` 等）在主题布局里要有合理位置，不得遗留半吊状态；③ 与全站样式对撞时**修共存、不砍结构**（逐点修高度/z/间距/换行），不撤销对方的设计意图。
 
 ## 邮件只消费 accent（2026-11-11）
 

@@ -56,6 +56,7 @@ var tmplFuncs = template.FuncMap{
 
 // texDetailData feeds the detail template.
 type texDetailData struct {
+	shellSkin
 	Lang          string // resolved per request: "zh-CN" | "en"
 	SiteName      string
 	TID           int64
@@ -80,6 +81,7 @@ type texDetailData struct {
 	DetailRaw     string
 	CanEdit       bool
 	LoggedIn      bool
+	Photo         bool // 场景合影开着时顶栏多一项
 	// Unread: 站内通知未读数，SSR 顶栏角标与 SPA 侧栏同一来源（2026-11-02）
 	Unread     int
 	Year       int
@@ -94,7 +96,7 @@ type texDetailData struct {
 	PluginSlot  template.HTML
 }
 
-var texDetailTmpl = template.Must(template.New("texdetail").Funcs(tmplFuncs).Parse(`<!DOCTYPE html>
+var texDetailTmpl = newShellTemplate("texdetail", `<!DOCTYPE html>
 <html lang="{{.Lang}}">
 <head>
 <meta charset="UTF-8" />
@@ -106,9 +108,12 @@ var texDetailTmpl = template.Must(template.New("texdetail").Funcs(tmplFuncs).Par
 <meta name="theme-color" content="#101825" />
 {{.HeadAnchors}}
 <style>
-  /* 详情页设计语言 v3「月下仙山」（与落地页同 token 命名空间；令牌单一真源
-     theme-base.css 注入，主题/custom CSS 在其后注入仍可整体覆盖，见 theme-spec） */
+  /* 详情页：左边舞台，右边资料，第一屏就能穿、能收、能下载。令牌与外壳样式和应用同源
+     （theme-base / theme-sky / shell），主题包与自定义 CSS 在其后注入仍可整体覆盖。 */
   {{.ThemeBase}}
+  {{.SkyCSS}}
+  {{.ShellCSS}}
+  html { -webkit-text-size-adjust: 100%; scrollbar-gutter: stable; }
   * { box-sizing: border-box; }
   body { margin: 0; min-height: 100vh; display: flex; flex-direction: column;
          font-family: var(--font-sans);
@@ -123,52 +128,34 @@ var texDetailTmpl = template.Must(template.New("texdetail").Funcs(tmplFuncs).Par
                border-radius: var(--r-m); padding: 8px 16px; }
   .skip-link:focus { left: 12px; }
   .wrap:focus { outline: none; }
-  .topbar { position: sticky; top: 0; z-index: var(--z-topbar); flex: none; height: var(--topbar-h, 56px);
-            background: color-mix(in srgb, var(--bg) 82%, transparent);
-            -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px);
-            border-bottom: 1px solid var(--line); }
-  .topbar-inner { width: 100%; max-width: 940px; margin: 0 auto; padding: 0 24px; height: 100%;
-                  display: flex; align-items: center; justify-content: space-between; gap: 16px; }
-  .topbar .brand { display: flex; align-items: center; gap: 8px; min-width: 0; color: var(--moon); }
-  .topbar .brand:hover { text-decoration: none; }
-  .topbar .brand img { width: 24px; height: 24px; display: block; flex: none; }
-  .topbar .brand span { font-family: var(--font-serif); font-size: var(--fs-l); font-weight: 600; letter-spacing: .06em;
-                        white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .topnav { display: flex; align-items: center; gap: 4px; flex: none; }
-  .topnav a { padding: 4px 8px; border-radius: var(--r-s); color: var(--jade); font-size: var(--fs-s); }
-  .topnav a:hover { background: var(--hover-wash); color: var(--jade-hi); text-decoration: none; }
-  .topnav a.primary { background: var(--cinnabar); color: var(--on-cinnabar); font-weight: 600; }
-  .topnav a.primary:hover { background: var(--cinnabar-hi); color: var(--on-cinnabar); }
-  .langsw { display: flex; gap: 8px; align-items: center; margin-left: auto; font-size: var(--fs-s); }
-  .langsw a { color: var(--muted); text-decoration: none; padding: 4px 8px; border-radius: var(--r-s); }
-  .langsw a:hover { color: var(--text); text-decoration: underline; }
-  .langsw a[aria-current="true"] { color: var(--text); font-weight: 600; text-decoration: none; }
-  /* 与 SPA 侧栏的 .nav-badge 同一形态（同宽同高同字号），SSR 与面板不再各写一套 */
-  .unread-badge { display: inline-block; min-width: 20px; margin-left: 8px; padding: 0 8px; border-radius: 10px; background: var(--cinnabar); color: var(--on-cinnabar); font-size: var(--fs-xs); line-height: 20px; text-align: center; font-weight: 600; }
-  .wrap { flex: 1 0 auto; width: 100%; max-width: 940px; margin: 0 auto; padding: 32px 24px 56px; }
+  .wrap { flex: 1 0 auto; width: 100%; max-width: var(--shell-w); margin: 0 auto; padding: 16px 32px 32px; }
   .crumb { font-size: var(--fs-s); color: var(--muted); margin: 0 0 16px; }
   .crumb .sep { color: var(--muted); }
-  .card { background: var(--panel); border: 1px solid var(--line);
-          border-radius: var(--r-l); padding: 32px;
-          box-shadow: var(--shadow); }
-  h1 { margin: 0 0 8px; font-family: var(--font-serif); font-size: var(--fs-2xl); font-weight: 600;
-       letter-spacing: .03em; overflow-wrap: anywhere; }
-  .sub { color: var(--moon-2); font-size: var(--fs-m); margin: 0 0 24px; }
-  .viewer { display: flex; justify-content: center; align-items: center;
-            min-height: 340px; margin: 0 0 24px; position: relative; }
-  .viewer img.static { max-height: 320px; image-rendering: pixelated; }
-  .viewer canvas { display: none; }
+  .detail { display: grid; grid-template-columns: minmax(0, 7fr) minmax(0, 5fr); gap: 24px; align-items: start; }
+  .stage { position: sticky; top: calc(var(--topbar-h) + 16px); height: min(calc(100svh - var(--topbar-h) - 88px), 680px); min-height: 440px;
+           overflow: hidden; border-radius: var(--r-l); corner-shape: squircle; background: var(--panel); box-shadow: var(--shadow); }
+  .viewer { position: absolute; inset: 0; z-index: 1; display: flex; justify-content: center; align-items: center; }
+  .viewer img.static { max-width: 90%; height: 68%; object-fit: contain; image-rendering: pixelated; }
+  .viewer canvas { display: none; cursor: grab; touch-action: pan-y; }
+  .viewer canvas:active { cursor: grabbing; }
   .viewer.ready img.static { display: none; }
   .viewer.ready canvas { display: block; }
-  .meta { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
-          gap: 12px; margin: 0 0 24px; }
-  .meta div { position: relative; background: var(--ink-3); border: 1px solid var(--line);
-              border-radius: var(--r-m); padding: 12px; }
-  /* 赭石回纹角饰（与落地页统计卡同款小音量） */
-  .meta div::before, .meta div::after { content: ""; position: absolute; width: 8px; height: 8px;
-              border: 1.5px solid var(--gold); opacity: .55; }
-  .meta div::before { top: 4px; left: 4px; border-right: none; border-bottom: none; }
-  .meta div::after { bottom: 4px; right: 4px; border-left: none; border-top: none; }
+  /* 试穿的开关只在 3D 起来之后出现：没有 WebGL 时不摆一排按了没反应的按钮 */
+  .stage-tools { position: absolute; z-index: 2; left: 16px; right: 16px; bottom: 16px; display: none; flex-wrap: wrap; justify-content: center; gap: 8px; }
+  .viewer.ready ~ .stage-tools { display: flex; }
+  .stage-tools > * { display: inline-flex; gap: 2px; padding: 4px; border-radius: var(--r-m); background: var(--glass-solid);
+                     box-shadow: inset 0 0 0 1px var(--rim), inset 0 1px 0 var(--rim-hi); }
+  .stage-tools button, .stage-tools select { min-height: 36px; padding: 0 12px; border: 0; border-radius: var(--r-s); background: none;
+                     color: var(--moon); font: inherit; font-size: var(--fs-s); font-weight: 600; cursor: pointer; }
+  .stage-tools select { max-width: 176px; }
+  .stage-tools option { background: var(--panel); color: var(--text); }
+  .stage-tools button:hover { background: var(--hover-wash); }
+  .stage-tools button[aria-pressed="true"] { background-color: var(--cinnabar); background-image: var(--btn-sheen); color: var(--on-cinnabar); }
+  .info { min-width: 0; }
+  h1 { margin: 0 0 4px; font-size: var(--fs-2xl); font-weight: 700; line-height: 1.3; overflow-wrap: anywhere; }
+  .sub { color: var(--moon-2); font-size: var(--fs-m); margin: 0 0 20px; }
+  .meta { display: grid; grid-template-columns: repeat(auto-fill, minmax(144px, 1fr)); gap: 8px; margin: 24px 0 0; }
+  .meta div { padding: 12px 16px; border-radius: var(--r-s); background: var(--hover-wash); }
   .meta dt { font-size: var(--fs-xs); color: var(--moon-2); margin: 0 0 2px; }
   .meta dd { margin: 0; font-size: var(--fs-s); font-weight: 600; overflow-wrap: anywhere;
              font-variant-numeric: tabular-nums; }
@@ -176,28 +163,28 @@ var texDetailTmpl = template.Must(template.New("texdetail").Funcs(tmplFuncs).Par
   .meta .hash-plate { font-family: var(--mono, ui-monospace, monospace);
              font-size: var(--fs-xs); font-weight: 500; letter-spacing: .04em; }
   .actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
-  .actions a, .actions button { display: inline-block; padding: 8px 20px; border-radius: var(--r-s);
-        font-size: var(--fs-s); font-weight: 600; text-decoration: none; cursor: pointer;
-        font-family: inherit; transition: background var(--t-fast) var(--ease),
-        border-color var(--t-fast) var(--ease),
-        box-shadow var(--t-fast) var(--ease); }
-  .actions .primary { background: var(--cinnabar); color: var(--on-cinnabar); border: none; }
-  /* 与 SPA 按钮同一 hover：底色走一步 + 一层中性抬升，不再上浮 1px、不再打彩晕 */
-  .actions .primary:hover { background: var(--cinnabar-hi);
-        box-shadow: 0 4px 12px -8px var(--glow-cinnabar); text-decoration: none; }
-  .actions .alt { border: 1px solid var(--line-strong); color: var(--moon);
-                  background: transparent; }
-  .actions .alt:hover { background: var(--ink-3); border-color: var(--gold);
-                  color: var(--moon); text-decoration: none; }
-  .like-btn.liked { color: var(--danger); border-color: var(--danger); }
+  .actions a, .actions button, .report-actions button { display: inline-block; padding: 12px 20px; border-radius: var(--r-s);
+        font-size: var(--fs-s); line-height: 20px; font-weight: 600; text-decoration: none; cursor: pointer; border: 0;
+        font-family: inherit; transition: background var(--t-fast) var(--ease); }
+  .actions .primary, .report-actions button { background-color: var(--cinnabar); background-image: var(--btn-sheen); color: var(--on-cinnabar); }
+  .actions .primary { padding: 12px 32px; font-size: var(--fs-m); line-height: 24px; }
+  .actions .primary:hover, .report-actions button:hover { background-color: var(--cinnabar-hi); text-decoration: none; }
+  .actions .alt, .report-actions .alt { background: none; box-shadow: inset 0 0 0 1px var(--line-strong); color: var(--moon); }
+  .actions .alt:hover, .report-actions .alt:hover { background: var(--hover-wash); color: var(--moon); text-decoration: none; }
+  .actions.minor { margin-top: 24px; }
+  .actions.minor button { padding: 8px 12px; color: var(--muted); background: none; box-shadow: none; }
+  .actions.minor button:hover { background: var(--hover-wash); color: var(--moon); }
+  .actions .like-btn.liked { color: var(--danger-ink); box-shadow: inset 0 0 0 1px var(--danger); }
+  #like-tip { color: var(--danger-ink); font-size: var(--fs-s); }
   footer.site-footer { position: relative; flex: none; margin-top: 32px; padding: 16px 24px 24px;
            text-align: center; font-size: var(--fs-xs); color: var(--muted); border-top: 1px solid var(--line); }
+  footer.site-footer .skies { margin: 0 0 12px; }
   footer.site-footer a { color: var(--jade); }
   footer.site-footer a:hover { color: var(--jade-hi); }
   .site-footer-links { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px 16px; margin: 0 0 8px; }
   .site-footer-text { margin: 0 0 8px; white-space: pre-line; }
   .site-footer-credit { margin: 0; }
-  .detail-block { margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--border); }
+  .detail-block { margin-top: 24px; padding-top: 16px; border-top: 1px solid var(--border); }
   .detail-block h2 { font-size: var(--fs-m); margin: 0 0 8px; }
   .md.md.md-wide p, .md.md.md-wide li { max-width: none; }
   .source-line { margin: 0 0 8px; color: var(--muted); font-size: var(--fs-s); }
@@ -217,41 +204,53 @@ var texDetailTmpl = template.Must(template.New("texdetail").Funcs(tmplFuncs).Par
   .report-actions { display: flex; gap: 8px; justify-content: flex-end; margin-top: 16px; }
   .report-error { color: var(--danger-ink, var(--danger)); font-size: var(--fs-s); }
   @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
-  @media (max-width: 560px) {
-    .topbar-inner { padding: 0 16px; }
-    .topbar .brand span { display: none; }
-    .wrap { padding: 20px 16px 40px; }
-    .card { padding: 20px; }
-    h1 { font-size: 24px; }
-    .viewer { min-height: 240px; }
+  @media (max-width: 1023px) {
+    .detail { grid-template-columns: minmax(0, 1fr); gap: 16px; }
+    .stage { position: relative; top: 0; height: 440px; min-height: 0; }
   }
+  @media (max-width: 760px) {
+    .wrap { padding: 12px 16px 24px; }
+    .stage { height: 460px; }
+    .viewer.ready { bottom: 112px; } /* 两排开关占掉的高度，人物站在它们上面 */
+    .stage-tools { left: 8px; right: 8px; bottom: 8px; gap: 4px; }
+    .stage-tools button, .stage-tools select { padding: 0 8px; }
+    .stage-tools select { max-width: 128px; }
+    h1 { font-size: 24px; }
+    .actions .primary { flex: 1 1 100%; text-align: center; }
+  }
+  @media (pointer: coarse) { .stage-tools button, .stage-tools select { min-height: 44px; } }
 </style>
 <!--skin-theme-->
 <!--skin-custom-head-->
 </head>
 <body>
+  {{.SkyBoot}}
   <a class="skip-link" href="#main-content">{{t .Lang "page.skip"}}</a>
-  <header class="topbar">
-    <div class="topbar-inner">
-      <a class="brand" href="/">
-        <img src="/favicon.svg" alt="{{.SiteName}}" />
-        <span>{{.SiteName}}</span>
-      </a>
-      <nav class="topnav" aria-label="{{t .Lang "page.topnav"}}">
-        <a href="/skinlib">{{t .Lang "page.skinlib"}}</a>
-        {{if .LoggedIn}}<a href="/user/dashboard">{{t .Lang "page.userCenter"}}{{if .Unread}}<span class="unread-badge">{{.Unread}}</span>{{end}}</a>{{else}}<a href="/login">{{t .Lang "page.login"}}</a><a class="primary" href="/register">{{t .Lang "page.register"}}</a>{{end}}
-      </nav>
+  {{template "topbar-start" .}}
       {{.LangSwitch}}
-    </div>
-  </header>
+      {{template "topbar-end" .}}
   <div class="wrap" id="main-content" tabindex="-1">
     <nav class="crumb" aria-label="{{t .Lang "page.breadcrumb"}}"><a href="/">{{t .Lang "page.home"}}</a><span class="sep" aria-hidden="true"> › </span><a href="/skinlib">{{t .Lang "page.skinlib"}}</a><span class="sep" aria-hidden="true"> › </span><span aria-current="page">{{.Name}}</span></nav>
-    <article class="card" itemscope itemtype="https://schema.org/CreativeWork">
+    <article class="detail" itemscope itemtype="https://schema.org/CreativeWork">
+      <div class="stage">
+        <div class="sky-scene" aria-hidden="true">{{template "scenery" .}}</div>
+        <div class="viewer" id="tex-viewer">
+          <img class="static" src="{{.PreviewURL}}" alt="{{f .Lang "detail.imgAlt" "name" .Name "kind" (kind .Lang .Type)}}" itemprop="image" />
+          {{if eq .Type "skin"}}<canvas data-skinview3d data-texture="{{.ViewerURL}}" data-model="{{.Model}}" width="320" height="420" role="img" aria-label="{{f .Lang "detail.imgAlt" "name" .Name "kind" (kind .Lang .Type)}}"></canvas>{{end}}
+        </div>
+        {{if eq .Type "skin"}}<div class="stage-tools">
+          <div role="group" aria-label="{{t .Lang "detail.pose"}}"><button type="button" data-pose="idle" aria-pressed="true">{{t .Lang "detail.poseIdle"}}</button><button type="button" data-pose="walk" aria-pressed="false">{{t .Lang "detail.poseWalk"}}</button><button type="button" data-pose="run" aria-pressed="false">{{t .Lang "detail.poseRun"}}</button></div>
+          <div role="group" aria-label="{{t .Lang "detail.view"}}"><button type="button" data-switch="outer" aria-pressed="true">{{t .Lang "detail.outer"}}</button><button type="button" data-switch="spin" aria-pressed="true">{{t .Lang "detail.spin"}}</button></div>
+          <span><select data-capes aria-label="{{t .Lang "detail.tryCape"}}"><option value="">{{t .Lang "detail.noCape"}}</option></select></span>
+        </div>{{end}}
+      </div>
+      <div class="info">
       <h1 itemprop="name">{{.Name}}</h1>
       <p class="sub">Minecraft {{kind .Lang .Type}} · {{t .Lang "detail.uploadedBy"}} <span itemprop="author">{{.Nickname}}</span></p>
-      <div class="viewer" id="tex-viewer">
-        <img class="static" src="{{.PreviewURL}}" alt="{{f .Lang "detail.imgAlt" "name" .Name "kind" (kind .Lang .Type)}}" itemprop="image" />
-        {{if eq .Type "skin"}}<canvas data-skinview3d data-texture="{{.ViewerURL}}" data-model="{{.Model}}" width="320" height="420"></canvas>{{end}}
+      <div class="actions">
+        {{if .LoggedIn}}<a class="primary" href="/skinlib#wear-{{.TID}}-{{.Type}}">{{t .Lang "detail.wear"}}</a>{{else}}<a class="primary" href="/login?next=%2Fskinlib%23wear-{{.TID}}-{{.Type}}">{{t .Lang "detail.loginToWear"}}</a>{{end}}
+        <button class="alt like-btn{{if .Liked}} liked{{end}}" data-like="{{.TID}}" data-liked="{{if .Liked}}1{{else}}0{{end}}">♥ <span>{{t .Lang "detail.likeLabel"}}</span></button>
+        <a class="alt" href="{{.TextureURL}}" download>{{t .Lang "detail.download"}}</a>
       </div>
       <dl class="meta">
         <div><dt>{{t .Lang "detail.metaType"}}</dt><dd>{{if eq .Type "cape"}}{{t .Lang "detail.kindCape"}}{{else if eq .Model "slim"}}{{t .Lang "detail.typeSkinSlim"}}{{else}}{{t .Lang "detail.typeSkinDefault"}}{{end}}</dd></div>
@@ -268,17 +267,15 @@ var texDetailTmpl = template.Must(template.New("texdetail").Funcs(tmplFuncs).Par
         {{if .DetailHTML}}<div class="md md-wide">{{.DetailHTML}}</div>{{end}}
       </section>
       {{end}}
-      <div class="actions">
-        <button class="alt like-btn{{if .Liked}} liked{{end}}" data-like="{{.TID}}" data-liked="{{if .Liked}}1{{else}}0{{end}}">♥ <span>{{t .Lang "detail.likeLabel"}}</span></button>
-        <a class="primary" href="{{.TextureURL}}" download>{{t .Lang "detail.download"}}</a>
-        {{if .LoggedIn}}<a class="alt" href="/skinlib#wear-{{.TID}}-{{.Type}}">{{t .Lang "detail.wear"}}</a>{{else}}<a class="alt" href="/register">{{t .Lang "detail.registerToUse"}}</a>{{end}}
-        {{if .CanEdit}}<button class="alt" id="edit-btn">{{t .Lang "detail.edit"}}</button>{{end}}
-        {{if .Public}}<button class="alt report-btn" id="report-btn" data-tid="{{.TID}}">{{t .Lang "detail.report"}}</button>{{end}}
+      <div class="actions minor">
+        {{if .CanEdit}}<button id="edit-btn">{{t .Lang "detail.edit"}}</button>{{end}}
+        {{if .Public}}<button class="report-btn" id="report-btn" data-tid="{{.TID}}">{{t .Lang "detail.report"}}</button>{{end}}
+      </div>
       </div>
     </article>
     {{.PluginSlot}}
   </div>
-  {{if .FooterHTML}}<footer class="site-footer">{{.FooterHTML}}</footer>{{end}}
+  <footer class="site-footer">{{template "skies" .}}{{.FooterHTML}}</footer>
   {{if .CanEdit}}
   <dialog id="edit-dialog" class="report-dialog">
     <form id="edit-form" method="dialog">
@@ -331,7 +328,7 @@ var texDetailTmpl = template.Must(template.New("texdetail").Funcs(tmplFuncs).Par
   {{.BodyAnchor}}
 </body>
 </html>
-`))
+`)
 
 // texNotFoundTmpl is the minimal branded 404 for missing/private textures —
 // a plain http.NotFound would drop the theme and look like a server fault.
@@ -343,17 +340,17 @@ var texNotFoundTmpl = template.Must(template.New("tex404").Funcs(tmplFuncs).Pars
 <title>{{.Title}}</title>
 <meta name="robots" content="noindex, nofollow" />
 <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
-<style>{{.ThemeBase}}
+<style>{{.ThemeBase}}{{if .Sky}}{{.Sky}}{{end}}
   body { margin: 0; font-family: var(--font-sans);
          background: var(--bg); color: var(--text); display: grid; place-items: center; min-height: 100vh; }
   .box { text-align: center; }
-  .box h1 { font-family: var(--font-serif); font-size: var(--fs-2xl); margin: 0 0 8px; }
+  .box h1 {  font-size: var(--fs-2xl); margin: 0 0 8px; }
   a { color: var(--jade); }
 </style>
 <!--skin-theme-->
 <!--skin-custom-head-->
 </head>
-<body><div class="box"><h1>404</h1><p>{{.Msg}}</p><p><a href="/">{{t .Lang "notfound.back"}}</a></p></div></body>
+<body>{{if .SkyBoot}}{{.SkyBoot}}{{end}}<div class="box"><h1>404</h1><p>{{.Msg}}</p><p><a href="/">{{t .Lang "notfound.back"}}</a></p></div></body>
 </html>
 `))
 
@@ -420,6 +417,7 @@ func texturePageHandler(st *store.Mysql, seoEng *seo.Engine, appearEng *appearan
 		}
 
 		d := texDetailData{
+			shellSkin:   shellSkin{BrandLogo: appearEng.BrandLogo(r.Context())},
 			Lang:        lang,
 			SiteName:    siteName,
 			TID:         row.TID,
@@ -439,6 +437,7 @@ func texturePageHandler(st *store.Mysql, seoEng *seo.Engine, appearEng *appearan
 			DetailRaw:   row.DetailMD,
 			CanEdit:     uid != 0 && (uid == row.UID || admin),
 			LoggedIn:    uid != 0,
+			Photo:       appearEng != nil && appearEng.GroupPhotoEnabled(r.Context()),
 		}
 		if uid != 0 {
 			// Same source as the SPA sidebar badge; a count failure just hides the badge.
@@ -556,6 +555,8 @@ func writeTexNotFound(ctx context.Context, w http.ResponseWriter, siteName strin
 		// The token block, not a copy of it: this page had its own --ink/--moon/
 		// --jade literals and they were already stale.
 		"ThemeBase": themeBaseCSS,
+		"Sky":       themeSkyCSS,
+		"SkyBoot":   skyBootTag,
 	})
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(http.StatusNotFound)

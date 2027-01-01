@@ -1,21 +1,26 @@
 <script setup>
-// ClosetPage (A 级批次): blessing 衣柜 parity —— 皮肤/披风分 tab、即输即搜、
-// 每目操作（设为头像 / 改名 / 移出）。数据自取自管（挂载即拉）。
-import { ref, computed, onMounted, inject } from 'vue'
+// ClosetPage — 整理衣柜：陈列架。点一件就穿到选中的角色上，其余操作收在每格右上角。
+//
+// 只有一个角色的账号不用选人；有几个角色时，选谁和更衣间记的是同一个人。
+// 格子只用服务端缩略图，不建 WebGL；指纹不单独占一列，只在一件衣服什么名字都没有时
+// 顶替名字，否则几件无名的分不清。
+import { computed, inject, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { api } from '../api.js'
 import { guard401 } from '../session.js'
 import { confirmDialog, promptDialog } from '../dialog.js'
+import { recallRole, rememberRole, useWardrobe, wornTid } from '../composables/useWardrobe.js'
 import EmptyState from '../components/EmptyState.vue'
 import Pager from '../components/Pager.vue'
-import WearTargetPicker from '../components/WearTargetPicker.vue'
+import TileMenu from '../components/TileMenu.vue'
 import { shortHash } from '../textureLabel.js'
 
 const { t } = useI18n()
-// "I have this texture, put it on my character" is asked from the closet, but
-// the answer lives on the players page. Handing the player over is better than
-// duplicating the picker here.
 const goto = inject('gotoView', null)
+const {
+  players, ready, player, playerId, saving, failure, undo, loadError,
+  load: loadRoles, choose, wear, takeBack, dismiss,
+} = useWardrobe({ api, onSessionLoss: guard401, remember: rememberRole, recall: recallRole })
 
 const closet = ref([])
 const tab = ref('all') // all | skin | cape
@@ -24,18 +29,15 @@ const err = ref('')
 const ok = ref('')
 const page = ref(1)
 const total = ref(0)
-const PAGE_SIZE = 50
+const PAGE_SIZE = 48
 let searchTimer = null
 const loading = ref(false)
-// Tab + search + paging all trigger the same fetch; without a sequence stamp a
-// slow response can land after a fast one and repaint the old list.
+// 切标签、搜索、翻页都走同一次读取；没有序号的话，慢的旧响应会盖掉新列表。
 let reqSeq = 0
-const busyId = ref(0) // one row in flight at a time (avatar / rename / remove)
+const busyId = ref(0) // 同一时刻只改一条（头像 / 改名 / 移出）
 
 const totalPages = computed(() => Math.max(1, Math.ceil(total.value / PAGE_SIZE)))
-// A search that matches nothing and a closet with nothing in it are different
-// news, so the headline changes — but the way out (upload / collect) is the
-// same, and a type tab that hides every entry needs it just as much.
+// 「搜不到」和「柜子是空的」是两件事，标题不同；出路一样，都是上传或收藏。
 const searched = computed(() => !!query.value.trim())
 
 async function load() {
@@ -54,9 +56,7 @@ async function load() {
   }
 }
 
-// Filtering and paging are the server's job now: uploads auto-collect, so a
-// busy account's closet is as long as its texture list and a client-side
-// filter over one page would silently hide matches.
+// 筛选和分页归服务端：上传会自动入柜，柜子和材质列表一样长，在一页里过滤会漏。
 function setTab(v) { tab.value = v; page.value = 1; load() }
 function onQuery() {
   clearTimeout(searchTimer)
@@ -68,9 +68,23 @@ function goPage(p) {
   load()
 }
 
-// 设为头像: the closet texture must still exist (hash present); orphan
-// legacy rows (missing texture) cannot become an avatar — server would
-// reject the ownership check anyway.
+// 备注名是自己起的，材质名是大家共用的；都没有时才露指纹。
+const caption = (c) => c.itemName || c.description || shortHash(c.hash)
+const kindOf = (c) => (c.type === 'cape' ? 'cape' : 'skin')
+const worn = (c) => !!c.textureId && !!player.value && wornTid(player.value, kindOf(c)) === Number(c.textureId)
+
+function wearIt(c) {
+  ok.value = ''
+  return wear(kindOf(c), { id: c.textureId, url: c.url, hash: c.hash, previewURL: c.previewURL, model: c.model, label: caption(c) })
+}
+
+const noteText = computed(() => {
+  if (failure.value) return t('room.wearFailed', { reason: failure.value.reason })
+  const u = undo.value
+  return u && !saving.value ? t('room.wore', { name: u.label, role: u.before.Name }) : ''
+})
+
+// 材质已经删掉的旧条目没法做头像，服务端也会拒绝。
 async function setAsAvatar(c) {
   err.value = ''; ok.value = ''
   if (!c.textureId) { err.value = t('closet.orphanNoAvatar'); return }
@@ -86,7 +100,7 @@ async function renameEntry(c) {
   if (busyId.value) return
   const next = await promptDialog(t('closet.renamePrompt'), c.itemName || '')
   if (next === null) return
-  err.value = ''
+  err.value = ''; ok.value = ''
   busyId.value = c.id
   try {
     await api.closetRename(c.id, next)
@@ -96,110 +110,127 @@ async function renameEntry(c) {
 
 async function removeEntry(c) {
   if (busyId.value) return
-  const okToRemove = await confirmDialog(t('closet.removeConfirm', { name: c.itemName || c.hash?.slice(0, 10) || '?' }))
-  if (!okToRemove) return
-  err.value = ''
+  if (!(await confirmDialog(t('closet.removeConfirm', { name: caption(c) })))) return
+  err.value = ''; ok.value = ''
   busyId.value = c.id
   try {
     await api.closetRemove(c.id)
-    await load() // the page shifted; refetch rather than splice the row out
+    // 移出这一页的最后一件时退回上一页，不留在空页上
+    if (closet.value.length === 1 && page.value > 1) page.value -= 1
+    await load()
   } catch (e) { if (!guard401(e)) err.value = e.message } finally { busyId.value = 0 }
 }
 
-// The wear dialog is state on the page rather than a route: opening it must not
-// lose the closet's filters or the row the player was looking at.
-const wear = ref(null)
-const wearOpen = ref(false)
-function openWear(c) {
-  wear.value = c
-  wearOpen.value = true
-}
-async function onWorn(info) {
-  ok.value = t('wear.done', { texture: info.textureName || info.type, player: info.name })
-  await load()
-}
-
-onMounted(load)
+onMounted(() => { load(); loadRoles() })
+onBeforeUnmount(() => { clearTimeout(searchTimer); reqSeq++ })
 </script>
 
 <template>
-  <div class="card">
-    <h2 style="margin-top: 0;">{{ t('closet.title', { count: total }) }}</h2>
-    <div class="row">
-      <div class="tabs">
-        <button class="tab" :class="{ active: tab === 'all' }" @click="setTab('all')">{{ t('closet.tabAll') }}</button>
-        <button class="tab" :class="{ active: tab === 'skin' }" @click="setTab('skin')">{{ t('dashboard.typeSkin') }}</button>
-        <button class="tab" :class="{ active: tab === 'cape' }" @click="setTab('cape')">{{ t('dashboard.typeCape') }}</button>
-      </div>      <input :value="query" @input="query = $event.target.value; onQuery()" :placeholder="t('closet.searchPlaceholder')" style="max-width: 240px;" />
+  <section class="rack" :aria-label="t('closet.title', { count: total })">
+    <div class="rack-head">
+      <h2>{{ t('closet.title', { count: total }) }}</h2>
+      <div class="seg" role="group" :aria-label="t('dashboard.colType')">
+        <button :aria-pressed="tab === 'all' ? 'true' : 'false'" @click="setTab('all')">{{ t('closet.tabAll') }}</button>
+        <button :aria-pressed="tab === 'skin' ? 'true' : 'false'" @click="setTab('skin')">{{ t('dashboard.typeSkin') }}</button>
+        <button :aria-pressed="tab === 'cape' ? 'true' : 'false'" @click="setTab('cape')">{{ t('dashboard.typeCape') }}</button>
+      </div>
+      <input class="rack-search" type="search" :value="query" :placeholder="t('closet.searchPlaceholder')" :aria-label="t('closet.searchPlaceholder')"
+             @input="query = $event.target.value; onQuery()" />
     </div>
-    <div class="error" role="alert" v-if="err">{{ err }}</div>
-    <div class="success" role="status" v-if="ok">{{ ok }}</div>
+    <div class="rack-who">
+      <template v-if="players.length > 1">
+        <span class="muted">{{ t('closet.wearTo') }}</span>
+        <div class="seg roles" role="group" :aria-label="t('room.roles')">
+          <button v-for="p in players" :key="p.ID" :aria-pressed="p.ID === playerId ? 'true' : 'false'" @click="choose(p.ID)">{{ p.Name }}</button>
+        </div>
+      </template>
+      <span v-else-if="player" class="muted">{{ t('closet.wearOnly', { role: player.Name }) }}</span>
+      <template v-else-if="ready">
+        <span class="muted">{{ t('wear.noPlayers') }}</span>
+        <button class="secondary" @click="goto('players')">{{ t('room.makeRole') }}</button>
+      </template>
+      <span class="rack-note" :class="{ bad: failure }" role="status">
+        <template v-if="noteText">
+          <span>{{ noteText }}</span>
+          <button v-if="undo && !failure" class="ghost" @click="takeBack">{{ t('room.undo') }}</button>
+          <button class="ghost" :aria-label="t('common.close')" @click="dismiss">×</button>
+        </template>
+        <span v-else-if="ok" class="good">{{ ok }}</span>
+      </span>
+    </div>
+    <div class="error" role="alert" v-if="err || loadError">{{ err || loadError }}</div>
     <p class="muted" v-if="tab === 'cape'">{{ t('common.capeFlat') }}</p>
-    <!-- First paint has nothing to show rows against, so it gets the same
-         skeleton the skin library uses; later fetches keep the old rows rather
-         than blanking the page under the cursor. -->
-    <div class="table-scroll" v-if="loading && !closet.length" aria-hidden="true">
-      <table aria-hidden="true">
-        <tr v-for="n in 4" :key="n">
-          <td><span class="skeleton" style="display:block; width:48px; height:48px;"></span></td>
-          <td colspan="5"><span class="skeleton" style="display:block; height:16px;"></span></td>
-        </tr>
-      </table>
-    </div>
-    <div class="table-scroll" v-else-if="closet.length">
-    <table style="margin-top: 12px;">
-      <caption class="sr-only">{{ t('closet.title', { count: total }) }}</caption>
-      <tr>
-        <th scope="col">{{ t('dashboard.colPreview') }}</th>
-        <th scope="col">{{ t('dashboard.colType') }}</th>
-        <th scope="col">{{ t('closet.colName') }}</th>
-        <th scope="col">{{ t('dashboard.materialName') }}</th>
-        <th scope="col"></th>
-      </tr>
-      <tr v-for="c in closet" :key="c.id">
-        <td><img v-if="c.previewURL || c.url" :src="c.previewURL || c.url" class="thumb" alt="" loading="lazy" decoding="async" /><span v-else class="muted">—</span></td>
-        <td>{{ c.type === 'skin' ? t('dashboard.typeSkin') : c.type === 'cape' ? t('dashboard.typeCape') : '—' }}</td>
-        <td>{{ c.itemName || '—' }}</td>
-        <!-- Two different names, deliberately shown side by side: the alias is
-             this user's own label, the texture name is shared by everyone. An
-             empty alias used to leave the row with no readable name at all. -->
-        <td class="tx-name">{{ c.description || shortHash(c.hash) }}</td>
-        <td class="nowrap">
-          <!-- The avatar endpoint rejects capes (422); offering the button on a
-               cape row was a dead click. -->
-          <button class="secondary" v-if="c.type === 'skin'" :disabled="busyId === c.id" @click="setAsAvatar(c)">{{ t('closet.setAvatar') }}</button>
-          <button class="secondary" style="margin-left: 8px;" :disabled="busyId === c.id" @click="openWear(c)">{{ t('wear.button') }}</button>
-          <button class="secondary" style="margin-left: 8px;" :disabled="busyId === c.id" @click="renameEntry(c)">{{ t('closet.rename') }}</button>
-          <button class="secondary danger-outline" style="margin-left: 8px;" :disabled="busyId === c.id" @click="removeEntry(c)">{{ t('closet.remove') }}</button>
-        </td>
-      </tr>
-    </table>
-    </div>
+
+    <div class="closet-grid" v-if="loading && !closet.length" aria-hidden="true"><span v-for="n in 12" :key="n" class="hanger skeleton"></span></div>
+    <ul class="closet-grid" v-else-if="closet.length" :aria-busy="loading ? 'true' : 'false'">
+      <li v-for="c in closet" :key="c.id" class="hanger" :class="{ on: worn(c) }">
+        <button class="hanger-wear" :disabled="!c.textureId || !player || !!saving" :aria-pressed="worn(c) ? 'true' : 'false'"
+                :title="c.textureId ? caption(c) : t('closet.orphan')" @click="wearIt(c)">
+          <span class="hanger-pic">
+            <span v-if="c.previewURL || c.url" class="fig" :class="{ flat: !c.previewURL }"><img :src="c.previewURL || c.url" alt="" loading="lazy" decoding="async" /></span>
+            <span v-else class="muted">{{ t('closet.orphan') }}</span>
+          </span>
+          <span class="hanger-name">{{ caption(c) }}</span>
+          <span class="hanger-sub">{{ worn(c) ? t('room.on') : t(c.type === 'cape' ? 'dashboard.typeCape' : 'dashboard.typeSkin') }}</span>
+        </button>
+        <TileMenu :label="t('closet.more', { name: caption(c) })">
+          <!-- 头像接口不收披风（422），披风格子不给这个按钮 -->
+          <button v-if="c.type === 'skin' && c.textureId" :disabled="busyId === c.id" @click="setAsAvatar(c)">{{ t('closet.setAvatar') }}</button>
+          <button :disabled="busyId === c.id" @click="renameEntry(c)">{{ t('closet.rename') }}</button>
+          <button class="danger-ink" :disabled="busyId === c.id" @click="removeEntry(c)">{{ t('closet.remove') }}</button>
+        </TileMenu>
+      </li>
+    </ul>
     <EmptyState
-      v-else
+      v-else-if="!err"
       :text="tab === 'all' && !searched ? t('closet.empty') : t('closet.emptyFiltered')"
       :hint="t('closet.emptyHint')">
-      <div class="row" v-if="goto">
-        <button @click="goto('dashboard')">{{ t('closet.goUpload') }}</button>
+      <div class="row">
+        <button @click="goto('upload')">{{ t('closet.goUpload') }}</button>
         <button class="secondary" @click="goto('skinlib')">{{ t('closet.goSkinlib') }}</button>
       </div>
     </EmptyState>
     <Pager :page="page" :pages="totalPages" :total="total" @update:page="goPage" />
-  </div>
-
-  <WearTargetPicker
-    :open="wearOpen"
-    :type="wear ? wear.type : 'skin'"
-    :texture-id="wear ? (wear.textureId || 0) : 0"
-    :texture-name="wear ? (wear.itemName || wear.description || '') : ''"
-    @close="wearOpen = false"
-    @worn="onWorn"
-    @need-player="wearOpen = false; goto && goto('players')"
-  />
+  </section>
 </template>
 
 <style scoped>
-.thumb { height: 48px; image-rendering: pixelated; vertical-align: middle; border-radius: 4px; }
-.tx-name { max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.nowrap { white-space: nowrap; }
+.rack-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; }
+.rack-head h2 { margin: 0 auto 0 0; font-size: var(--fs-l); }
+.rack-search { flex: 0 1 280px; min-height: 40px; }
+/* 这一行的高度一直留着，换装提示出现时架子不往下跳 */
+.rack-who { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; min-height: 56px; }
+.roles { max-width: 100%; overflow-x: auto; scrollbar-width: none; }
+.roles button { flex: none; }
+.rack-note { display: flex; align-items: center; gap: 4px; margin-left: auto; font-size: var(--fs-s); font-weight: 600; }
+.rack-note.bad { color: var(--danger-ink); }
+.rack-note .good { color: var(--ok); }
+.rack-note .ghost { flex: none; color: var(--jade); font-weight: 600; }
+.closet-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(136px, 1fr)); gap: 12px; margin: 0; padding: 0; list-style: none; }
+.hanger {
+  position: relative; min-width: 0; min-height: 212px; border-radius: var(--r-m); corner-shape: squircle;
+  background: var(--panel); box-shadow: inset 0 0 0 1px var(--line), var(--shadow);
+}
+.hanger.on { background: radial-gradient(70% 60% at 50% 40%, var(--spot), transparent), var(--panel); box-shadow: inset 0 0 0 2px var(--jade); }
+.hanger-wear {
+  width: 100%; height: 100%; display: flex; flex-direction: column; padding: 12px 8px 8px; border: 0; border-radius: inherit;
+  background: none; color: var(--moon); text-align: center;
+}
+.hanger-wear:hover { background: var(--hover-wash); color: var(--moon); box-shadow: none; }
+.hanger-wear:disabled { opacity: 1; cursor: default; }
+.hanger-wear:disabled:hover { background: none; }
+.hanger-pic { flex: 1; display: grid; place-items: center; min-height: 144px; }
+.hanger-pic .fig { --fh: 144px; }
+.hanger-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-s); line-height: 24px; }
+.hanger-sub { color: var(--muted); font-size: var(--fs-xs); font-weight: 400; line-height: 20px; }
+.hanger.on .hanger-sub { color: var(--jade); font-weight: 700; }
+@media (max-width: 760px) {
+  .rack-head h2 { flex-basis: 100%; }
+  .rack-search { flex: 1 1 140px; min-width: 0; }
+  .rack-note { margin-left: 0; }
+  .closet-grid { gap: 8px; }
+  .hanger-pic { min-height: 128px; }
+  .hanger-pic .fig { --fh: 128px; }
+  .hanger { min-height: 196px; }
+}
 </style>

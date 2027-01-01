@@ -7,6 +7,17 @@ import (
 	"testing"
 )
 
+const logoManifest = `{"id":"campus","name":"C","version":"1.0.0","inject":{},"brand_logo":"logo.png"}`
+
+func scan(t *testing.T, root string) *Registry {
+	t.Helper()
+	reg, err := NewRegistry(root, "0.7.0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return reg
+}
+
 func symlink(t *testing.T, target, link string) {
 	t.Helper()
 	if err := os.Symlink(target, link); err != nil {
@@ -27,6 +38,12 @@ func TestPackFileNamesMatchExactly(t *testing.T) {
 	}
 	if _, err := reg.ResolveAsset("dark", "style.css"); err != nil {
 		t.Fatalf("an exact asset name was refused: %v", err)
+	}
+
+	// The brand logo is held to the same rule.
+	writePack(t, root, "campus", logoManifest, map[string]string{"Logo.png": "x"})
+	if _, err := scan(t, root).Get("campus"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("a pack whose logo differs in case: %v, want ErrNotFound", err)
 	}
 
 	dir := filepath.Join(root, "caps")
@@ -50,12 +67,20 @@ func TestPackDirectoryIsNotAFile(t *testing.T) {
 	if err := os.Mkdir(filepath.Join(root, "dark", "preview.png"), 0o755); err != nil {
 		t.Fatal(err)
 	}
+	// A directory standing where the brand logo belongs is not a logo.
+	writePack(t, root, "campus", logoManifest, nil)
+	if err := os.Mkdir(filepath.Join(root, "campus", "logo.png"), 0o755); err != nil {
+		t.Fatal(err)
+	}
 	reg, err := NewRegistry(root, "0.7.0")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err := reg.ResolveAsset("dark", "preview.png"); !errors.Is(err, ErrNotFound) {
 		t.Errorf("a directory passed as an asset: %v", err)
+	}
+	if _, err := reg.Get("campus"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("a directory passed for the logo: %v", err)
 	}
 	// The manifest points at style.css; a directory with that name must not be
 	// parsed as a stylesheet either.
@@ -78,11 +103,20 @@ func TestPackSymlinksAreRefused(t *testing.T) {
 	if err := os.WriteFile(outside, []byte(":root{--bg:#123456}"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-
-	writePack(t, root, "dark", okManifest, map[string]string{"style.css": "body{}"})
-	reg, err := NewRegistry(root, "0.7.0")
-	if err != nil {
+	outsideLogo := filepath.Join(t.TempDir(), "secret.png")
+	if err := os.WriteFile(outsideLogo, []byte("png"), 0o644); err != nil {
 		t.Fatal(err)
+	}
+
+	// A brand logo that is a link out of the pack must not load on scan.
+	writePack(t, root, "campus", logoManifest, nil)
+	symlink(t, outsideLogo, filepath.Join(root, "campus", "logo.png"))
+
+	// Links that appear after the scan are refused when they are asked for.
+	writePack(t, root, "dark", okManifest, map[string]string{"style.css": "body{}"})
+	reg := scan(t, root)
+	if _, err := reg.Get("campus"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("a linked logo loaded: %v", err)
 	}
 	style := filepath.Join(root, "dark", "style.css")
 	if err := os.Remove(style); err != nil {

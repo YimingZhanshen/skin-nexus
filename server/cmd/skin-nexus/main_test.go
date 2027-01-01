@@ -188,7 +188,7 @@ func TestSpaHandlerServesLandingAtRoot(t *testing.T) {
 		"skin-custom-css",      // appearance injection still applies
 		"<title>", "canonical", // SEO head block must survive html/template
 		"/favicon.svg", "manifest.webmanifest", // site logo / PWA links on the landing head too
-		"brandmark", "p2m-stage", "p2m-wipe", // hero logo reveal choreography is wired
+		`class="brand-n"`, "sky-scene", `class="cast"`, // topbar mark, scenery and figures (V4 hero)
 		"site-footer", "友链", "https://example.com", // configured footer
 	} {
 		if !strings.Contains(body, want) {

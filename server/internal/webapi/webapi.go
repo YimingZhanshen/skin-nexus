@@ -718,6 +718,17 @@ func (b *Backend) handleSiteConfig(w http.ResponseWriter, r *http.Request) {
 			},
 			"footer": footer,
 		}
+		// Absent while the switch is off, so an off site neither shows the entry
+		// nor tells anyone which pictures it has prepared.
+		if b.Appearance != nil {
+			if gp := b.Appearance.GroupPhoto(r.Context()); gp != nil {
+				resp["group_photo"] = gp
+			}
+			// The topbar logo of the active pack; absent means the built-in mark.
+			if logo := b.Appearance.BrandLogo(r.Context()); logo != "" {
+				resp["brand_logo"] = logo
+			}
+		}
 		// Captcha is exposed only while it is enabled: the frontend must not
 		// load a provider script for a half-filled or switched-off config.
 		if c := b.publicCaptcha(r.Context()); c != nil {
@@ -1286,6 +1297,10 @@ type playerView struct {
 	CapeTID  int64  `json:"CapeTID"`
 	SkinHash string `json:"SkinHash"`
 	CapeHash string `json:"CapeHash"`
+	// The server-rendered thumbnail of the mounted skin (left half back, right
+	// half front), empty when nothing is mounted. Lists draw it instead of
+	// opening one WebGL context per character.
+	SkinPreviewURL string `json:"SkinPreviewURL"`
 }
 
 func (b *Backend) handleListPlayers(w http.ResponseWriter, r *http.Request) {
@@ -1338,12 +1353,18 @@ func (b *Backend) handleListPlayers(w http.ResponseWriter, r *http.Request) {
 	// the projection can pair the launcher-shaped view with the store-side ids.
 	views := make([]playerView, 0, len(players))
 	for i := range players {
+		preview := ""
+		if rows[i].SkinTID != 0 && rows[i].SkinHash != "" {
+			preview = previewThumbURL(rows[i].SkinTID)
+		}
 		views = append(views, playerView{
 			Player:   players[i],
 			SkinTID:  rows[i].SkinTID,
 			CapeTID:  rows[i].CapeTID,
 			SkinHash: rows[i].SkinHash,
 			CapeHash: rows[i].CapeHash,
+
+			SkinPreviewURL: preview,
 		})
 	}
 	writeJSON(w, http.StatusOK, map[string]interface{}{"players": views})
