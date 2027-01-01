@@ -35,8 +35,7 @@ func buildTokenMap(t *Theme) map[string]string {
 		if !strings.HasPrefix(full, t.BaseDir+string(os.PathSeparator)) {
 			continue
 		}
-		st, err := os.Stat(full)
-		if err != nil || st.IsDir() || st.Size() > maxTokenSourceBytes {
+		if n, ok := packFile(t.BaseDir, f); !ok || n > maxTokenSourceBytes {
 			continue
 		}
 		src, err := os.ReadFile(full)
