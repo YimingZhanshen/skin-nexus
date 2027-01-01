@@ -11,7 +11,7 @@
 // Face UV layout is the standard 64×64 skin sheet (head 0..32×0..16, body
 // 16..40×16..32, limbs per net [outer/inner, front, inner/outer, back] +
 // top/bottom); 64×32 legacy skins mirror the left limbs from the right and
-// have no helmet layer. Slim ("alex") arms are 3px wide with shifted UVs.
+// have no overlay layer at all. Slim ("alex") arms are 3px wide with shifted UVs.
 // Limb top faces sample u=x-width/v=z-depth consistently; slim top strips
 // are stored 4×3 by vanilla (known minor deviation: 3×4 read → at most a
 // sub-pixel smear on a 3×4-texel strip at steep angles).
@@ -42,8 +42,9 @@ import (
 // serving stale renders — 2026-10-25: v2 downscaled HD (lost detail), v3
 // keeps the sheet native and maps UVs onto it (halo layer detection fixed),
 // v4 drops the legacy background color (white overlay layers); v5 fixes the
-// body back-face UV (36→32, was sampling the left-arm sheet).
-const RenderVersion = "5"
+// body back-face UV (36→32, was sampling the left-arm sheet); v6 draws the
+// jacket, sleeve and trouser overlays on 64×64 skins, not only the helmet.
+const RenderVersion = "6"
 
 // PreviewThumb is the small server-rendered skin preview (front+back body).
 // The renderer version rides in the URL because previews are immutable-cached
@@ -162,6 +163,47 @@ func modelParts(slim, hasLayer2 bool) []box {
 	return parts
 }
 
+// bodyOverlayInflate is how far the jacket, sleeves and trousers stand off the
+// base layer, per side: half the helmet's 0.5, as the game draws them.
+const bodyOverlayInflate = 0.25
+
+// bodyOverlayParts returns the jacket, sleeves and trouser legs that actually
+// have something painted on them. Skipping an empty one is not only cheaper:
+// an invisible box would still widen the projected frame, and every skin
+// without an outer layer would come out shifted by a pixel or two.
+//
+// Each overlay shares its base part's centre, so the painter's order puts it
+// directly after the part it covers. Only call this for sheets with a second
+// layer: a 64×32 sheet ends above these rows.
+func bodyOverlayParts(slim bool, visible func(uvRect) bool) []box {
+	base := modelParts(slim, true)
+	var out []box
+	for _, o := range [5]struct{ part, du, dv int }{
+		{0, 0, 16},  // right trouser leg, below the right leg on the sheet
+		{1, 0, 16},  // right sleeve
+		{2, 0, 16},  // jacket
+		{4, -16, 0}, // left trouser leg, beside the left leg
+		{5, 16, 0},  // left sleeve
+	} {
+		b := base[o.part]
+		painted := false
+		for i := range b.faces {
+			b.faces[i].u += o.du
+			b.faces[i].v += o.dv
+			painted = painted || visible(b.faces[i])
+		}
+		if !painted {
+			continue
+		}
+		for i := range b.min {
+			b.min[i] -= bodyOverlayInflate
+			b.max[i] += bodyOverlayInflate
+		}
+		out = append(out, b)
+	}
+	return out
+}
+
 // headOnlyParts returns just the head (+helmet) for avatar rendering.
 func headOnlyParts(hasLayer2 bool) []box {
 	head := box{min: [3]float64{-4, -4, -4}, max: [3]float64{4, 4, 4}, faces: [6]uvRect{
@@ -247,35 +289,7 @@ func (f frame) render(canvas, skin *image.NRGBA, parts []box, ratio float64) {
 
 	offX, offY := float64(pad)-f.x*ratio, float64(pad)-f.y*ratio
 
-	// HD sheets keep their full resolution: the UV tables are 64-space, so
-	// canonical texel coords are mapped onto the sheet's pixel grid (1024×1024
-	// = 16×; legacy-ratio sheets are 2:1). Sampling each output pixel at
-	// sub-texel precision preserves HD detail at the preview's 10 px per skin
-	// pixel, where a downscale to 64 would have thrown the detail away.
-	sbx := skin.Bounds()
-	sxf := float64(sbx.Dx()) / 64
-	syf := sxf
-	if sbx.Dy()*2 == sbx.Dx() { // 64×32 legacy ratio (incl. its HD upscales)
-		syf = float64(sbx.Dy()) / 32
-	}
-	key, keyed := backgroundKey(skin)
-	sample := func(fu, fv float64) color.NRGBA {
-		u, v := int(fu*sxf), int(fv*syf)
-		if u < 0 || v < 0 || u >= sbx.Dx() || v >= sbx.Dy() {
-			return color.NRGBA{}
-		}
-		c := skin.NRGBAAt(u, v)
-		// Legacy renderer parity: an opaque uniform corner marks the sheet's
-		// background color; pixels of that color outside the base UV regions
-		// are dropped. This removes white 1.8 overlay layers from skins saved
-		// without alpha (e.g. littleskin #594824) without eating white pixels
-		// that belong to the base head/body.
-		if keyed && c.A == 255 && c.R == key.R && c.G == key.G && c.B == key.B &&
-			!baseOpaqueTexel(int(fu), int(fv)) {
-			return color.NRGBA{}
-		}
-		return c
-	}
+	sample := newSheet(skin).at
 	over := func(x, y int, cl color.NRGBA) {
 		if cl.A == 0 {
 			return
@@ -332,6 +346,69 @@ func (f frame) render(canvas, skin *image.NRGBA, parts []box, ratio float64) {
 			}
 		}
 	}
+}
+
+// sheet reads a skin through the 64-space UV tables.
+//
+// HD sheets keep their full resolution: canonical texel coords are mapped onto
+// the sheet's pixel grid (1024×1024 = 16×; legacy-ratio sheets are 2:1).
+// Sampling each output pixel at sub-texel precision preserves HD detail at the
+// preview's 10 px per skin pixel, where a downscale to 64 would have thrown the
+// detail away.
+type sheet struct {
+	skin   *image.NRGBA
+	size   image.Point
+	sx, sy float64
+	key    color.NRGBA
+	keyed  bool
+}
+
+func newSheet(skin *image.NRGBA) sheet {
+	s := sheet{skin: skin, size: skin.Bounds().Size()}
+	s.sx = float64(s.size.X) / 64
+	s.sy = s.sx
+	if s.size.Y*2 == s.size.X { // 64×32 legacy ratio (incl. its HD upscales)
+		s.sy = float64(s.size.Y) / 32
+	}
+	s.key, s.keyed = backgroundKey(skin)
+	return s
+}
+
+// at returns the texel at a 64-space coordinate; anything off the sheet is
+// transparent.
+func (s sheet) at(fu, fv float64) color.NRGBA {
+	return s.texel(int(fu*s.sx), int(fv*s.sy), int(fu), int(fv))
+}
+
+// texel reads sheet pixel (x, y), which belongs to canonical texel (u, v).
+func (s sheet) texel(x, y, u, v int) color.NRGBA {
+	if x < 0 || y < 0 || x >= s.size.X || y >= s.size.Y {
+		return color.NRGBA{}
+	}
+	c := s.skin.NRGBAAt(x, y)
+	// Legacy renderer parity: an opaque uniform corner marks the sheet's
+	// background color; pixels of that color outside the base UV regions
+	// are dropped. This removes white 1.8 overlay layers from skins saved
+	// without alpha (e.g. littleskin #594824) without eating white pixels
+	// that belong to the base head/body.
+	if s.keyed && c.A == 255 && c.R == s.key.R && c.G == s.key.G && c.B == s.key.B &&
+		!baseOpaqueTexel(u, v) {
+		return color.NRGBA{}
+	}
+	return c
+}
+
+// visible reports whether any pixel of r would be drawn.
+func (s sheet) visible(r uvRect) bool {
+	x1, y1 := int(float64(r.u+r.w)*s.sx), int(float64(r.v+r.h)*s.sy)
+	for y := int(float64(r.v) * s.sy); y < y1; y++ {
+		for x := int(float64(r.u) * s.sx); x < x1; x++ {
+			if s.texel(x, y, int(float64(x)/s.sx), int(float64(y)/s.sy)).A != 0 {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // backgroundKey mirrors the legacy renderer's "fix for weird rendering
@@ -509,7 +586,11 @@ func RenderPreviewAt(skin *image.NRGBA, slim bool, ratio float64) *image.NRGBA {
 	if ratio <= 0 {
 		ratio = 10
 	}
-	parts := modelParts(slim, HasLayer2(skin))
+	layer2 := HasLayer2(skin)
+	parts := modelParts(slim, layer2)
+	if layer2 {
+		parts = append(parts, bodyOverlayParts(slim, newSheet(skin).visible)...)
+	}
 	back, front := project(newCam(135, 10), parts), project(newCam(-45, 10), parts)
 	left, right := back.size(ratio), front.size(ratio)
 	hp, vp, ip := int(3*ratio), int(1.5*ratio), int(1.5*ratio)
