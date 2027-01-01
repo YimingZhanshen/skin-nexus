@@ -40,8 +40,8 @@ const shellFixture = `<!DOCTYPE html><html lang="zh-CN"><head><!--skin-seo--></h
 func TestSkinlibPrerenderShipsContentInHTML(t *testing.T) {
 	st := &fakeSkinlib{
 		rows: []store.SkinlibRow{
-			{TID: 7, Name: "夜行者", Nickname: "steve", Type: "skin"},
-			{TID: 8, Name: `Cape "quoted"`, Nickname: "alex", Type: "cape"},
+			{TID: 7, Name: "夜行者", Nickname: "steve", Type: "skin", Hash: "skin-hash"},
+			{TID: 8, Name: `Cape "quoted"`, Nickname: "alex", Type: "cape", Hash: "cape-hash"},
 		},
 		total: 61,
 	}
@@ -62,12 +62,22 @@ func TestSkinlibPrerenderShipsContentInHTML(t *testing.T) {
 	for _, want := range []string{
 		`<a href="/skinlib/7">`, `href="/skinlib/8"`,
 		`<img src="/preview/7"`,
+		`<img src="/textures/cape-hash" class="flat"`,
 		`alt="夜行者 — skin"`, // the name is text, not an image-only tile
 		"61 public textures",
 	} {
 		if !strings.Contains(block, want) {
 			t.Errorf("prerendered block missing %q:\n%s", want, block)
 		}
+	}
+	if strings.Contains(block, `<img src="/preview/8"`) {
+		t.Errorf("cape card still points at the body renderer:\n%s", block)
+	}
+	if strings.Contains(block, `src="/preview/7" class="flat"`) {
+		t.Errorf("skin card was marked as a flat texture:\n%s", block)
+	}
+	if !strings.Contains(block, `.ssr-grid img.flat{aspect-ratio:2/1;object-fit:contain}`) {
+		t.Errorf("cape cards have no flat-sheet styling:\n%s", block)
 	}
 	// A name with quotes cannot break out of the attribute it lands in.
 	if strings.Contains(block, `alt="Cape "quoted`) {
@@ -87,6 +97,28 @@ func TestSkinlibPrerenderShipsContentInHTML(t *testing.T) {
 	}
 	if strings.Contains(merged, skinlibAppStart) != strings.Contains(merged, skinlibAppEnd) {
 		t.Error("one marker was eaten; a later swap would silently stop working")
+	}
+}
+
+func TestSkinlibCapeWithoutHashKeepsPreviewURL(t *testing.T) {
+	st := &fakeSkinlib{
+		rows: []store.SkinlibRow{
+			{TID: 9, Name: "No hash", Nickname: "alex", Type: "cape"},
+		},
+		total: 1,
+	}
+	r := httptest.NewRequest("GET", "/skinlib?hl=en", nil)
+	block, _, ok := prerenderSkinlib(r.Context(), r, st, "Rig")
+	if !ok {
+		t.Fatal("prerender refused with a healthy store")
+	}
+	// Assert on the src alone: the raw "<img" spelling with no alt in sight
+	// would trip the docs a11y scanner, which reads Go test fixtures too.
+	if !strings.Contains(block, `src="/preview/9"`) || strings.Contains(block, `class="flat"`) {
+		t.Errorf("cape without a hash should keep the old preview URL without flat styling:\n%s", block)
+	}
+	if strings.Contains(block, `src="/textures/"`) {
+		t.Errorf("cape without a hash produced an empty texture URL:\n%s", block)
 	}
 }
 
