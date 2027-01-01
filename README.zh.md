@@ -77,23 +77,23 @@ SkinNexus 是一个自托管皮肤站，把缺的那一半内置了进来：兼�
 - **四种天色与零抖动导航**：内置晴日、傍晚、雨天、晴夜四种天色与圆角玻璃风格，首帧前定型，服务端页面与 SPA 共用令牌与顶栏；固定顶栏与后台标题标签在 360–1920px 间切换位移 0px，手机端（≤760px）底部提供五格常用快捷栏。
 - **更衣间与衣柜**：`/user/dashboard` 采用左 3D 角色、右衣柜布局，点选皮肤或披风即穿并保存；保存失败自动回滚并提示原因，成功后支持一键「换回来」撤回。衣柜使用静态缩略图网格，单角色自动免选人；上传在 `/user/upload`，启动器接入在 `/user/access`。
 - **皮肤库、双栏详情页与外层缩略图**：皮肤库去掉冗余外框、提高陈列密度，披风缩略图只裁朝外一面；详情页改为双栏，左侧 3D 舞台支持切动作、开关外层、自转和试穿站内公开披风，离屏暂停绘制并在 WebGL 丢失时自动恢复。服务端缩略图已补画衣服、袖子与裤腿外层（64×32 旧皮不变，`RenderVersion` 为 6）。
-- **场景合影（`/photo`，默认关闭）**：最多邀请三名角色或皮肤同框并导出 PNG，支持移走与撤回，按站位数自动取景补边。由后台设置 `group_photo_enabled` / `group_photo_scenes` 或主题包 `photo_scenes` 控制；仓库自带不改配色的校园场景主题包 [`examples/themes/wzbc-campus/`](examples/themes/wzbc-campus/)，主程序本身不含校园素材。
+- **场景合影（`/photo`，默认关闭）**：最多邀请三名角色或皮肤同框并导出 PNG，支持移走与撤回，按站位数自动取景补边。由后台设置 `group_photo_enabled` / `group_photo_scenes` 或主题包 `photo_scenes` 控制；仓库自带的样例主题包 [`examples/themes/sample-gallery/`](examples/themes/sample-gallery/) 只含程序绘制的虚构插画，主程序本身不含任何图片素材，站长可照它改写或换成自己的场景。
 - **插件 iframe 天色实时跟随**：切换天色时宿主通过 `postMessage` 推送带 `sky` 字段的 `theme` 消息，插件页实时换色而不重载（示例见 [`examples/plugins/hello-ui/`](examples/plugins/hello-ui/)）。
 
-#### 场景合影与四种天色预览
+#### 样例场景：四种天色预览
 
-以下机位来自可选主题包 [`examples/themes/wzbc-campus/`](examples/themes/wzbc-campus/)（`/photo` 默认关闭；启用后另带首页背景与顶栏标志，不改动站点配色，四种天色照常切换）。
+以下四种天色背景与合影机位来自可选样例主题包 [`examples/themes/sample-gallery/`](examples/themes/sample-gallery/)，全部是程序绘制的虚构插画（灯塔岬角、湖畔木屋、林间小径、街角灯下），不含任何实景照片、校名或社团标识（`/photo` 默认关闭；启用后另带首页背景与顶栏标志，不改动站点配色，四种天色照常切换）。
 
 <table>
   <tr><th width="50%">晴日</th><th width="50%">傍晚</th></tr>
   <tr>
-    <td><img src="examples/themes/wzbc-campus/field-day.webp" alt="南校区操场晴日场景"></td>
-    <td><img src="examples/themes/wzbc-campus/field-dusk.webp" alt="南校区操场傍晚场景"></td>
+    <td><img src="examples/themes/sample-gallery/lighthouse-day.webp" alt="灯塔岬角晴日场景"></td>
+    <td><img src="examples/themes/sample-gallery/lighthouse-dusk.webp" alt="灯塔岬角傍晚场景"></td>
   </tr>
   <tr><th>晴夜</th><th>雨天</th></tr>
   <tr>
-    <td><img src="examples/themes/wzbc-campus/field-night.webp" alt="南校区操场晴夜场景"></td>
-    <td><img src="examples/themes/wzbc-campus/field-rain.webp" alt="南校区操场雨天场景"></td>
+    <td><img src="examples/themes/sample-gallery/lighthouse-night.webp" alt="灯塔岬角晴夜场景"></td>
+    <td><img src="examples/themes/sample-gallery/lighthouse-rain.webp" alt="灯塔岬角雨天场景"></td>
   </tr>
 </table>
 ## 快速开始
@@ -240,7 +240,7 @@ CI（`.github/workflows/ci.yml`）还包含 race 测试、六套数据库的组�
 | 看改了什么、何时改的 | [`docs/CHANGELOG.md`](docs/CHANGELOG.md) |
 | 翻知识手册 | [docs.skin.yimingzhanshen.cn/handbook](https://docs.skin.yimingzhanshen.cn/handbook/) |
 
-当前版本：v0.7.0。最近一次变更（2027-01-02）：合并 V4 界面改版（四种天色、零抖动导航、更衣间、皮肤库、场景合影、插件天色跟随），并恢复通用中文首页标语；完整历史见 [docs/CHANGELOG.md](docs/CHANGELOG.md)。
+当前版本：v0.7.0。最近一次变更（2027-01-02）：合并 V4 界面改版（四种天色、零抖动导航、更衣间、皮肤库、场景合影、插件天色跟随），恢复通用中文首页标语，样例主题包换成虚构插画；完整历史见 [docs/CHANGELOG.md](docs/CHANGELOG.md)。
 
 ## 贡献与许可
 

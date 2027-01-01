@@ -9,6 +9,13 @@ description: "SkinNexus 变更日志：按日期倒序的迭代历史，只记�
 > 相称——只记「改了什么 / 为什么 / 行为变化」，验证过程一句话。开发细节见对应 commit；
 > README 状态行只留一句话摘要。
 
+## 2027-01-02 · 样例主题包改为虚构插画，移出校园素材
+
+- 删除 `examples/themes/wzbc-campus/`：原来的校园场景样例包含社团徽标与学校实景照片，是下游专属素材，不适合随上游通用发行版分发（素材仍在下游仓库保留）。
+- 新增 `examples/themes/sample-gallery/`（`sample-gallery` 1.0.0）：全部图片为程序绘制的虚构插画——首页四种天色背景与「灯塔岬角」镜像同图、以及湖畔木屋、林间小径、街角灯下共四个合影机位，外加一枚自绘顶栏标志；`inject` 留空，不改配色，四种天色照常可用。可当模板改写或替换为自己的场景。
+- 同步更新 README（中英）的场景说明与四张预览图、`docs/deploy.md`、`docs/theme-spec.md`、`CONTRIBUTING.md` 与 `pictures_test.go` 的样例包加载断言。历史条目里提到的旧样例包名称保留原样，指代当时的改动。
+- 主题契约与解析代码（`photo_scenes`、`landing_backgrounds`、`brand_logo` 与相关校验）零改动。验证：`go test ./internal/theme` 通过（含样例包经真实扫描路径加载的断言）。
+
 ## 2027-01-02 · 首页中文标语恢复通用表述
 
 - `landing.tag` 的中文恢复为「自托管的 Minecraft 皮肤站：账号、皮肤与签名密钥均由本站自主保管」，与英文 `landing.tag` 的自托管定位一致。此前下游把首页标语改成了特定社团的名称与口号，不适合随上游通用发行版分发；`landing_hero_test.go` 同步恢复为要求中文标语以自托管主张开头。

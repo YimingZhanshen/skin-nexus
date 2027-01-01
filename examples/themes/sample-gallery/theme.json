@@ -1,0 +1,128 @@
+{
+  "id": "sample-gallery",
+  "name": "样例场景",
+  "version": "1.0.0",
+  "author": "SkinNexus",
+  "description": "一组虚构的插画场景：首页四种天色背景、顶栏标志，和「场景合影」用的四个机位。不改任何配色，四种天色照常可用。",
+  "inject": {
+    "css": [],
+    "js": []
+  },
+  "landing_backgrounds": {
+    "day": "lighthouse-day.webp",
+    "dusk": "lighthouse-dusk.webp",
+    "rain": "lighthouse-rain.webp",
+    "night": "lighthouse-night.webp"
+  },
+  "brand_logo": "mark.png",
+  "photo_scenes": [
+    {
+      "name": "灯塔岬角",
+      "note": "站在崖顶草地上，看远处的海",
+      "images": {
+        "day": "lighthouse-day.webp",
+        "dusk": "lighthouse-dusk.webp",
+        "rain": "lighthouse-rain.webp",
+        "night": "lighthouse-night.webp"
+      },
+      "spots": [
+        {
+          "x": 0.34,
+          "y": 0.93,
+          "h": 0.215
+        },
+        {
+          "x": 0.45,
+          "y": 0.95,
+          "h": 0.225
+        },
+        {
+          "x": 0.56,
+          "y": 0.925,
+          "h": 0.22
+        }
+      ],
+      "zoom": 0.95
+    },
+    {
+      "name": "湖畔木屋",
+      "note": "站在湖边，身后亮着灯",
+      "images": {
+        "day": "cabin-day.webp",
+        "night": "cabin-night.webp"
+      },
+      "spots": [
+        {
+          "x": 0.35,
+          "y": 0.94,
+          "h": 0.22
+        },
+        {
+          "x": 0.46,
+          "y": 0.95,
+          "h": 0.23
+        },
+        {
+          "x": 0.57,
+          "y": 0.935,
+          "h": 0.22
+        }
+      ],
+      "zoom": 0.95
+    },
+    {
+      "name": "林间小径",
+      "note": "走在树荫下的小路上",
+      "images": {
+        "day": "forest-day.webp"
+      },
+      "spots": [
+        {
+          "x": 0.37,
+          "y": 0.94,
+          "h": 0.22
+        },
+        {
+          "x": 0.47,
+          "y": 0.95,
+          "h": 0.23
+        },
+        {
+          "x": 0.57,
+          "y": 0.935,
+          "h": 0.22
+        }
+      ],
+      "zoom": 0.95
+    },
+    {
+      "name": "街角灯下",
+      "note": "雨夜里，路灯还亮着",
+      "images": {
+        "rain": "corner-rain.webp",
+        "night": "corner-night.webp"
+      },
+      "spots": [
+        {
+          "x": 0.34,
+          "y": 0.94,
+          "h": 0.22
+        },
+        {
+          "x": 0.45,
+          "y": 0.95,
+          "h": 0.23
+        },
+        {
+          "x": 0.56,
+          "y": 0.935,
+          "h": 0.22
+        }
+      ],
+      "zoom": 0.95
+    }
+  ],
+  "requires": {
+    "skin_nexus": ">=0.7"
+  }
+}

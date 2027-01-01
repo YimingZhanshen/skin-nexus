@@ -81,11 +81,11 @@ data/themes/<id>/
 ```json
 "photo_scenes": [
   {
-    "name": "操场",
-    "note": "看台边",
-    "images": { "day": "field-day.webp", "night": "field-night.webp" },
-    "spots": [ { "x": 0.32, "y": 0.8, "h": 0.24 } ],
-    "zoom": 0.92
+    "name": "灯塔岬角",
+    "note": "站在崖顶草地上，看远处的海",
+    "images": { "day": "lighthouse-day.webp", "night": "lighthouse-night.webp" },
+    "spots": [ { "x": 0.34, "y": 0.93, "h": 0.215 } ],
+    "zoom": 0.95
   }
 ]
 ```
@@ -102,13 +102,13 @@ data/themes/<id>/
 
 画面上有几个站位，访客就只能请几个人。取景会把整排人从头到脚（含举手）都留在框内；图片裁不出这么大一块时
 （比如横图里两人站在两端、又选了方形），上下或左右用同一张图的模糊底色补齐。站位靠拢些、别贴边，就不会出现补边。
-只放图片、`inject` 留空的包不改任何配色，四种天色照常可用；样例是 `examples/themes/wzbc-campus/`。
+只放图片、`inject` 留空的包不改任何配色，四种天色照常可用；样例是 `examples/themes/sample-gallery/`（全部为虚构插画）。
 
 ### 首页背景与顶栏标志（`landing_backgrounds` / `brand_logo`）
 
 ```json
-"landing_backgrounds": { "day": "field-day.webp", "night": "field-night.webp" },
-"brand_logo": "club-logo.png"
+"landing_backgrounds": { "day": "lighthouse-day.webp", "night": "lighthouse-night.webp" },
+"brand_logo": "mark.png"
 ```
 
 | 字段 | 说明 |

@@ -61,7 +61,7 @@ func TestPictureFaultsNameTheLine(t *testing.T) {
 }
 
 // The sample pack goes through the same scan a deployment runs.
-func TestCampusSampleLoadsAndKeepsTheSkies(t *testing.T) {
+func TestSampleGalleryLoadsAndKeepsTheSkies(t *testing.T) {
 	const dir = "../../../examples/themes"
 	if _, err := os.Stat(dir); err != nil {
 		t.Skip("examples are not part of this checkout")
@@ -70,7 +70,7 @@ func TestCampusSampleLoadsAndKeepsTheSkies(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	th, err := reg.Get("wzbc-campus")
+	th, err := reg.Get("sample-gallery")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -79,11 +79,11 @@ func TestCampusSampleLoadsAndKeepsTheSkies(t *testing.T) {
 	}
 	bg := th.LandingBackgrounds()
 	for _, sky := range LandingSkies {
-		if want := "/theme-assets/wzbc-campus/1.1.0/field-" + sky + ".webp"; bg[sky] != want {
+		if want := "/theme-assets/sample-gallery/1.0.0/lighthouse-" + sky + ".webp"; bg[sky] != want {
 			t.Errorf("%s = %q, want %q", sky, bg[sky], want)
 		}
 	}
-	if got := th.BrandLogo(); got != "/theme-assets/wzbc-campus/1.1.0/club-logo.png" {
+	if got := th.BrandLogo(); got != "/theme-assets/sample-gallery/1.0.0/mark.png" {
 		t.Errorf("logo = %q", got)
 	}
 	if n := len(th.PhotoScenes()); n != 4 {

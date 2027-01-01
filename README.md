@@ -77,23 +77,23 @@ Full feature tour: [docs site](https://docs.skin.yimingzhanshen.cn/). Under the 
 - **Four skies and zero-shift navigation**: ships with Day, Dusk, Rain and Clear Night sky palettes and rounded frosted surfaces resolved before first paint, sharing tokens and header across SSR pages and the SPA. The fixed header and dashboard tab bar keep 0px layout shift from 360px to 1920px, paired with a five-slot mobile bottom dock (≤760px).
 - **Dressing room and wardrobe**: `/user/dashboard` pairs a 3D player preview on the left with your wardrobe on the right — click a skin or cape to equip and save immediately, with automatic rollback on failure and one-click undo back to the previous outfit. The wardrobe uses a static thumbnail grid (auto-selecting when you have one player), while upload lives at `/user/upload` and launcher setup at `/user/access`.
 - **Skin library, split detail page and outer-layer thumbnails**: a compact, frameless skin library grid with front-cropped cape thumbnails, plus a split detail view with a 3D stage (poses, outer-layer toggle, auto-rotate, public cape try-on, off-screen pause and WebGL loss recovery). Server-rendered thumbnails now include jacket, sleeve and trouser outer layers (64×32 legacy skins unchanged, `RenderVersion` 6).
-- **Group photo (`/photo`, off by default)**: pick a scene, place up to three players or skins, undo or remove, and export PNG with automatic framing. Controlled by `group_photo_enabled`, `group_photo_scenes` or theme `photo_scenes`. An optional campus scene pack lives in [`examples/themes/wzbc-campus/`](examples/themes/wzbc-campus/) without altering site colours; core ships with no campus assets.
+- **Group photo (`/photo`, off by default)**: pick a scene, place up to three players or skins, undo or remove, and export PNG with automatic framing. Controlled by `group_photo_enabled`, `group_photo_scenes` or theme `photo_scenes`. An optional sample pack lives in [`examples/themes/sample-gallery/`](examples/themes/sample-gallery/) without altering site colours; it holds only program-drawn fictional illustrations, and core ships with no image assets — rewrite it or swap in your own scenes.
 - **Live sky sync for plugin iframes**: switching skies pushes a `theme` `postMessage` payload with `sky` so embedded plugin pages recolour live without reloading (see [`examples/plugins/hello-ui/`](examples/plugins/hello-ui/)).
 
-#### Group photo and four skies preview
+#### Sample scenes: four skies preview
 
-The scenes below come from the optional [`examples/themes/wzbc-campus/`](examples/themes/wzbc-campus/) pack (`/photo` is disabled by default; installing it adds photo spots, landing-page backdrops and a topbar logo without changing site colours, and all four skies stay available).
+The backdrops and photo spots below come from the optional [`examples/themes/sample-gallery/`](examples/themes/sample-gallery/) pack. Every picture is a program-drawn fictional illustration (lighthouse cape, lakeside cabin, forest path, lamp-lit corner) with no real photographs, school names or club marks (`/photo` is disabled by default; installing the pack adds photo spots, landing-page backdrops and a topbar logo without changing site colours, and all four skies stay available).
 
 <table>
   <tr><th width="50%">Day</th><th width="50%">Dusk</th></tr>
   <tr>
-    <td><img src="examples/themes/wzbc-campus/field-day.webp" alt="South Campus Field in daylight"></td>
-    <td><img src="examples/themes/wzbc-campus/field-dusk.webp" alt="South Campus Field at dusk"></td>
+    <td><img src="examples/themes/sample-gallery/lighthouse-day.webp" alt="Lighthouse cape in daylight"></td>
+    <td><img src="examples/themes/sample-gallery/lighthouse-dusk.webp" alt="Lighthouse cape at dusk"></td>
   </tr>
   <tr><th>Clear Night</th><th>Rain</th></tr>
   <tr>
-    <td><img src="examples/themes/wzbc-campus/field-night.webp" alt="South Campus Field on a clear night"></td>
-    <td><img src="examples/themes/wzbc-campus/field-rain.webp" alt="South Campus Field in the rain"></td>
+    <td><img src="examples/themes/sample-gallery/lighthouse-night.webp" alt="Lighthouse cape on a clear night"></td>
+    <td><img src="examples/themes/sample-gallery/lighthouse-rain.webp" alt="Lighthouse cape in the rain"></td>
   </tr>
 </table>
 ## Quick start
@@ -240,7 +240,7 @@ CI (`.github/workflows/ci.yml`) adds race tests, the six-leg database matrix, th
 | See what changed and when | [`docs/CHANGELOG.md`](docs/CHANGELOG.md) |
 | Browse the knowledge handbook | [docs.skin.yimingzhanshen.cn/handbook](https://docs.skin.yimingzhanshen.cn/handbook/) |
 
-Current release: v0.7.0. Latest change (2027-01-02): merged the V4 UI overhaul (four skies, zero-shift navigation, dressing room, skin library, group-photo scenes, plugin sky sync) and restored the generic Chinese landing tagline; full history in [docs/CHANGELOG.md](docs/CHANGELOG.md).
+Current release: v0.7.0. Latest change (2027-01-02): merged the V4 UI overhaul (four skies, zero-shift navigation, dressing room, skin library, group-photo scenes, plugin sky sync), restored the generic Chinese landing tagline and replaced the sample theme pack with fictional illustrations; full history in [docs/CHANGELOG.md](docs/CHANGELOG.md).
 
 ## Contributing and license
 
