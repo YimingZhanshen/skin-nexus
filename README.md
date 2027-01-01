@@ -163,14 +163,6 @@ The target paths above are placeholders; the target site must have been started 
 
 For real data, follow the full runbook in [`docs/migration.md`](docs/migration.md): variant pre-checks for forked bs schemas, target backup, `SKIN_LEGACY_ENV` for sites with non-bcrypt/argon2 hashes, reconciliation assertions and rollback. Files whose name is not the content hash (`HASH-MISMATCH`) are refused rather than silently copied, and preflight lists them before you commit. Docker deployments run the same commands inside the container, e.g. `docker compose exec skin-nexus /app/skin-nexus migrate preflight …` with in-container paths.
 
-## Off-campus invite applications
-
-The club site or a trusted backend can submit off-campus invite requests without SMTP or email verification. Full API contract: [`docs/invite-applications.md`](docs/invite-applications.md).
-
-- **Isolated submit and lookup**: internal callers submit via HMAC-SHA256-signed `POST /internal/v1/invite-applications`; applicants check status with a browser-generated random token via `POST /api/v1/invite-applications/receipt` (pending for 7 days, visible for 48 hours after decision, hidden immediately once redeemed).
-- **Credentials and proxy restriction**: set `SKIN_INVITE_KEY_ID` (1–32 lowercase alphanumeric or hyphen characters) and `SKIN_INVITE_SECRET` (independent 32-byte lowercase hex secret, never reuse `SKIN_ADMIN_TOKEN`); **public reverse proxies must reject `/internal/`**.
-- **Notifications and transactional audit**: every admin receives an in-site notification and reviews requests under **Admin → Invite Applications**. Approval or rejection commits atomically with an audit log entry (`invite_application_approve` / `invite_application_reject`), recording the rejection reason while keeping applicant name, email and invite code out of the audit log.
-- **Migration**: added as `0041_invite_applications.sql` across MySQL / MariaDB, PostgreSQL and SQLite DDL trees.
 ## Configuration
 
 The quick-start Compose file sets only what is required; everything else has a default. Its `.env` file carries the first five variables below; the last three are the most useful knobs to know about:
@@ -238,7 +230,6 @@ CI (`.github/workflows/ci.yml`) adds race tests, the six-leg database matrix, th
 |---|---|
 | Deploy, environment variables, reverse proxy, backups | [docs.skin.yimingzhanshen.cn/deploy](https://docs.skin.yimingzhanshen.cn/deploy) |
 | Migrate from blessing-skin-server | [docs.skin.yimingzhanshen.cn/migration](https://docs.skin.yimingzhanshen.cn/migration) · [`docs/migration.md`](docs/migration.md) |
-| Integrate off-campus invite applications | [`docs/invite-applications.md`](docs/invite-applications.md) |
 | Build from source, understand CI | [docs.skin.yimingzhanshen.cn/build](https://docs.skin.yimingzhanshen.cn/build) |
 | Check protocol compatibility | [docs.skin.yimingzhanshen.cn/compat-matrix](https://docs.skin.yimingzhanshen.cn/compat-matrix) |
 | Write a plugin or theme, or configure group-photo scenes | [plugin-spec](https://docs.skin.yimingzhanshen.cn/plugin-spec) · [theme-spec](https://docs.skin.yimingzhanshen.cn/theme-spec) · [`docs/theme-spec.md`](docs/theme-spec.md) |
@@ -249,7 +240,7 @@ CI (`.github/workflows/ci.yml`) adds race tests, the six-leg database matrix, th
 | See what changed and when | [`docs/CHANGELOG.md`](docs/CHANGELOG.md) |
 | Browse the knowledge handbook | [docs.skin.yimingzhanshen.cn/handbook](https://docs.skin.yimingzhanshen.cn/handbook/) |
 
-Current release: v0.7.0. Latest change (2027-01-02): merged the V4 UI overhaul (four skies, zero-shift navigation, dressing room, skin library, group-photo scenes, plugin sky sync) and off-campus invite applications; full history in [docs/CHANGELOG.md](docs/CHANGELOG.md).
+Current release: v0.7.0. Latest change (2027-01-02): merged the V4 UI overhaul (four skies, zero-shift navigation, dressing room, skin library, group-photo scenes, plugin sky sync); full history in [docs/CHANGELOG.md](docs/CHANGELOG.md).
 
 ## Contributing and license
 

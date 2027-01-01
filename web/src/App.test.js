@@ -94,7 +94,6 @@ const vite = await createServer({
         if (source.includes('TopBar.vue')) return 'import { h } from "vue"; export default { emits:["logout"], setup(_p,{emit}){return ()=>h("button",{class:"test-logout",onClick:()=>emit("logout")},"Log out")} }'
         if (source.includes('AdminPanel.vue')) return 'import { h } from "vue"; export default { props:["user"], setup(props){return ()=>h("section",{class:"admin-surface",permission:props.user?.permission},"Admin controls")} }'
         if (source.includes('LoginCard.vue')) return 'import { h } from "vue"; export default { setup(){return ()=>h("section",{class:"login-surface"},"Login")} }'
-        if (source.includes('InviteApplicationsView.vue')) return 'import { h } from "vue"; export default { setup(){return ()=>h("div",{class:"review-surface",search:location.search},"Review")} }'
         if (source.includes('DashboardView.vue')) return 'import { h } from "vue"; export default { setup(){return ()=>h("div",{class:"admin-dashboard"},"Admin dashboard")} }'
         return 'import { h } from "vue"; export default { setup(){return ()=>h("div",{class:"stub-view"},"Stub")} }'
       }
@@ -160,10 +159,10 @@ async function settle() {
   await new Promise((resolve) => setImmediate(resolve))
   await nextTick()
 }
-async function mountApp(me = async () => ({ id: 1, nickname: 'Administrator', permission: 1 }), path = '/admin/users', { realAdminPanel = false, search = '' } = {}) {
+async function mountApp(me = async () => ({ id: 1, nickname: 'Administrator', permission: 1 }), path = '/admin/users', { realAdminPanel = false } = {}) {
   globalThis.__appMe = me
   globalThis.location.pathname = path
-  globalThis.location.search = search
+  globalThis.location.search = ''
   stored.set('admin_token', 'legacy-machine-token')
   const app = renderer.createApp(realAdminPanel ? RealAdminApp : App)
   const errors = []
@@ -262,39 +261,6 @@ test('App logout clears the user, route residue, and legacy token even if logout
     assert.equal(globalThis.location.pathname, '/')
   } finally {
     globalThis.__appLogout = async () => ({ ok: true })
-    disposeApp(app)
-  }
-})
-
-const unauthorized = async () => { throw Object.assign(new Error('unauthorized'), { status: 401 }) }
-const reviewURL = '/admin/invite-applications'
-const reviewQuery = '?ref=0123456789abcdef'
-
-test('a signed-out review link survives boot and resumes on the same application after login', async () => {
-  const { app, container } = await mountApp(unauthorized, reviewURL, { realAdminPanel: true, search: reviewQuery })
-  try {
-    assert.ok(find(container, (node) => node.props.class === 'login-surface'))
-    assert.equal(globalThis.location.pathname + globalThis.location.search, reviewURL + reviewQuery)
-    globalThis.__appSession.setSessionUser({ id: 1, nickname: 'Administrator', permission: 1 })
-    globalThis.__appGoto.finishAuth()
-    await settle()
-    assert.equal(find(container, (node) => node.props.class === 'review-surface')?.props.search, reviewQuery)
-    assert.equal(globalThis.location.pathname + globalThis.location.search, reviewURL + reviewQuery)
-  } finally {
-    disposeApp(app)
-  }
-})
-
-test('a review link opens its own tab, and an expired session keeps the address for the next login', async () => {
-  const { app, container } = await mountApp(undefined, reviewURL, { realAdminPanel: true, search: reviewQuery })
-  try {
-    assert.ok(find(container, (node) => node.props.class === 'review-surface'), text(container))
-    notifyUnauthorized()
-    await settle()
-    assert.equal(globalThis.__appSession.user.value, null)
-    assert.equal(globalThis.__appGoto.view.value, 'login')
-    assert.equal(globalThis.location.pathname + globalThis.location.search, reviewURL + reviewQuery)
-  } finally {
     disposeApp(app)
   }
 })

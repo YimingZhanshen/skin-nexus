@@ -208,7 +208,7 @@ function onPopState() {
 // Session loss invalidates /me work first, then drops every shell-owned route
 // and verification transient. Admin/tenant views unmount with `user`; the
 // tenant composable also clears its own loaded data when its transport sees 401.
-function clearSessionState({ keepURL = false } = {}) {
+function clearSessionState() {
   setSessionUser(null)
   extPath.value = ''
   pendingExt.value = ''
@@ -231,17 +231,10 @@ function clearSessionState({ keepURL = false } = {}) {
   bootErr.value = ''
   syncingURL = true
   view.value = 'login'
-  if (!keepURL) history.replaceState(null, '', '/')
+  history.replaceState(null, '', '/')
   syncingURL = false
 }
-// The address survives in two cases. During boot a 401 only means "nobody is
-// signed in": applyInitialRoute has not read the deep link yet, and wiping it
-// here dropped every shared link on the way to the login card. And a panel URL
-// is its own resume target (see finishAuth), so an operator whose session
-// expired mid-review signs in and is back on the same application.
-const unregisterUnauthorized = setUnauthorizedHandler(() => clearSessionState({
-  keepURL: booting.value || location.pathname.startsWith('/admin/'),
-}))
+const unregisterUnauthorized = setUnauthorizedHandler(clearSessionState)
 
 // Launcher deep links (blessing route parity): PCL derives the skin-management
 // and profile pages by swapping the API root's yggdrasil path for

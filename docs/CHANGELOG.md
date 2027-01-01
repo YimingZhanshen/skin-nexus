@@ -9,6 +9,12 @@ description: "SkinNexus 变更日志：按日期倒序的迭代历史，只记�
 > 相称——只记「改了什么 / 为什么 / 行为变化」，验证过程一句话。开发细节见对应 commit；
 > README 状态行只留一句话摘要。
 
+## 2027-01-02 · 移除校外邀请码申请
+
+- 该模块依赖下游社团官网转发与独立共享密钥，不属于上游通用发行版的能力；整体移除申请提交、申请人查询、管理员审核、站内通知及相关审计动作，并删除 `docs/invite-applications.md`。邀请码生成、核销与旧名单码仍按原规则工作。
+- 删除三套 DDL 树的 `0041_invite_applications.sql`，不再读取 `SKIN_INVITE_KEY_ID` / `SKIN_INVITE_SECRET`。跑过该迁移的库会留下 `invite_applications` / `invite_nonces` 两张表及迁移标记，程序不再读写，也不自动删表。
+- 同步回退邀请码表中只为申请服务的查询，以及启动深链在 401 时的保留逻辑（随审核页提交引入）；README（中英）、`docs/deploy.md`、`docs/migration.md` 移除相应章节、配置行与说明。V4 界面改版、官方主题适配与主题包字段不受影响。
+
 ## 2027-01-02 · 官方主题适配 V4 外壳（azure-glass 4.1.0 / ember-forge 1.1.0 / verdigris-atelier 1.1.0）
 
 - 三个官方主题包（分发仓库 themes/）补上 V4 外壳的样式：房间标签 `.room-tab` 三主题均 600 字重、选中只换色，滑动短线 `.rooms-ink` 与顶栏选中短线 `.topnav a::after` 换主题色（azure-glass 主色蓝、ember-forge 熔金琥珀渐变、verdigris-atelier 铜绿→铜橙渐变），手机底栏 `.dock` / `.dock-item` 上底、选中条与中格上传键配色（azure 白玻璃+蓝、ember 暗玻璃+熔金、verdigris 面板+铜绿）。旧的 `.user-side` / `.user-chip` / `.nav-group` 死块未动。
@@ -31,7 +37,7 @@ description: "SkinNexus 变更日志：按日期倒序的迭代历史，只记�
 
 - 举报处置接口（resolve / dismiss / hide）接受可选 `reason`：去除首尾空白、超过 500 字截断，随操作者与动作写入同一条审计 detail；hide 同时标注 `moderation: violation`。空理由不写 reason 键，原请求仍可用。验证：`go test ./internal/adminapi` 通过。
 
-## 2027-01-01 · 邀请码申请合并、场景合影修复与主题包图片
+## 2027-01-01 · 场景合影修复与主题包图片
 
 **同日第三轮（主题包的首页背景与顶栏标志）**
 
@@ -41,13 +47,6 @@ description: "SkinNexus 变更日志：按日期倒序的迭代历史，只记�
 - 背景图上盖一层当前天色的底色，`check-sky-contrast.mjs` 按纯黑与纯白两种最坏的图片核对首屏文字与顶栏，均不低于 4.5:1。
 - `GET /api/v1/site-config` 在启用的主题包带标志时多一个 `brand_logo`。
 - 样例包 `examples/themes/wzbc-campus/` 升到 1.1.0，加上四张首页背景与社团标志，四个合影场景不变。
-
-**同日第二轮（合并校外邀请码申请）**
-
-- 合并 `feat/invite-applications`：官网提交的邀请码申请进站内通知，管理员在「管理 → 校外申请」审核。功能本身见 2026-12-26，接口见[申请接口文档](invite-applications.md)。
-- 审核写入审计日志：通过记 `invite_application_approve`，拒绝记 `invite_application_reject` 与拒绝理由。审计与审核在同一事务，写不进审计就不生效。审计里只有申请编号，不含申请人的称呼、邮箱和邀请码；拒绝理由在申请到期清理后仍留在审计里，弹窗会提醒。
-- 迁移文件由 0037 改为 `0041_invite_applications.sql`：0037 已被两步验证占用，重号会让「运行状态」漏报未执行的迁移。跑过旧文件名的库重跑一次即可，已有的表和索引会跳过。
-- 页面文案统一：只说「审核」「拒绝理由」「查询链接」「申请编号」。
 
 **同日第一轮（场景合影复核修复）**
 
@@ -97,17 +96,6 @@ description: "SkinNexus 变更日志：按日期倒序的迭代历史，只记�
 - 冲突处置：`webapi` 站点配置沿用上游全量字段并保留下游 `Union` 原子指针读取与后台任务队列；`store.DeleteUser` 在上游新增表清理（TOTP、恢复码、登录挑战、外部身份/登录态、通行密钥与仪式）之上保留下游的玩家映射、衣橱引用与角色/UUID 锁序；插件卸载保留下游的暂存区原子移入与实例回收，再执行上游的外部登录态清洗；插件运行时以 `withContextTimeout` 统一 VM 准入与调用上下文，`login_provider` 回调改为在其内部导出值；IndexNow 取消时提前退出并把未触及分块记为失败；下游维护循环改名 `runMaintenanceLoop`，避免与上游 CLI `maintenance` 子命令的 `runMaintenance` 重名。
 - 验证：`gofmt -l` 无输出；`go build ./...`、`go vet ./...` 退出码 0；`go test ./...` 退出码 0（52 个包 ok）。
 - README 状态行（中英文）曾补记本次合并的后端加固内容。`docs/package-lock.json` 按安全公告升级 `js-yaml` 3.15.3、`minimatch` 11.0.31、`brace-expansion` 5.1.6、`@isaacs/nonrecursive-glob-match` 1.1.14，`npm audit --audit-level=low` 报 0 漏洞，文档构建与全部 docs 检查脚本通过。
-
-## 2026-12-26 · 校外邀请码申请后端
-
-- 新增[申请接口与私链契约](invite-applications.md)。独立签名提交，事务通知全部管理员，审核仅接受管理会话，首个决定生效。前端与官网转发单独接入。
-- 申请等待 7 天，决定后可查 48 小时。注册核销即时停止展示，到期清理个人资料与未使用的申请码。三库追加迁移（现为 0041，见 2027-01-01），旧名单码继续按原规则核销。
-
-**同日第二轮（站内通知与审核页）**
-
-- 站内通知识别校外申请，短号通过 16 位小写 hex 校验后才给出审核链接，并提示标记已读不代表已审批。窄屏通知改为两行排布，操作按钮不再逐字换行。
-- 管理面板新增「校外申请」，支持状态筛选、翻页、详情与二次确认审批。收到 409 时重新读取最新结果，不重复提交。申请文字与拒绝说明按纯文本展示。
-- 未登录打开深链时，启动阶段的 401 曾把地址改回首页，登录后无法回到目标页。现在启动阶段保留地址，管理面板会话过期后也能回到原页。主动退出仍回到首页。
 
 ## 2026-12-25 · 插件切换与批量更新
 
