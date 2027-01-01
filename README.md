@@ -240,7 +240,7 @@ CI (`.github/workflows/ci.yml`) adds race tests, the six-leg database matrix, th
 | See what changed and when | [`docs/CHANGELOG.md`](docs/CHANGELOG.md) |
 | Browse the knowledge handbook | [docs.skin.yimingzhanshen.cn/handbook](https://docs.skin.yimingzhanshen.cn/handbook/) |
 
-Current release: v0.7.0. Latest change (2027-01-02): merged the V4 UI overhaul (four skies, zero-shift navigation, dressing room, skin library, group-photo scenes, plugin sky sync); full history in [docs/CHANGELOG.md](docs/CHANGELOG.md).
+Current release: v0.7.0. Latest change (2027-01-02): merged the V4 UI overhaul (four skies, zero-shift navigation, dressing room, skin library, group-photo scenes, plugin sky sync) and restored the generic Chinese landing tagline; full history in [docs/CHANGELOG.md](docs/CHANGELOG.md).
 
 ## Contributing and license
 
