@@ -79,7 +79,7 @@
   但必须由超级管理员网页会话显式确认风险，且插件列表会永久标注来源与信任等级
   （`verified` / `unknown-key` / `unsigned` / `invalid`），详见 `docs/plugin-spec.md` §1；
 - 示例插件在 `examples/plugins/`（`hello-world` / `hello-ui`，离线无依赖）；官方插件源码在独立仓库 `skin-nexus-plugins`。改动示例须保持 `go test ./internal/plugin/` 全绿；
-- 示例主题包在 `examples/themes/`（`wzbc-campus` 只带「场景合影」的背景，不改配色）；
+- 示例主题包在 `examples/themes/`（`sample-gallery` 是只带图片的虚构插画包：场景合影的背景、首页四种天色背景与顶栏标志，不改配色，可直接当模板改写）；
 - 插件**不进主仓分发**（与主题包同口径）；对**规范本身**的改进欢迎 PR `docs/plugin-spec.md`。
 
 ## 4. 代码与文档
