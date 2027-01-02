@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -21,6 +22,7 @@ type adminMemStore struct {
 	kvs        map[string]plugin.KVRecord
 	docs       map[string]plugin.DocRecord
 	migrations map[string]int
+	kvMu       sync.Mutex
 }
 
 type pluginSecret struct{ ct, nonce []byte }
@@ -160,14 +162,20 @@ func TestPluginConfigAdminAuthAndSave(t *testing.T) {
 }
 
 func (m *adminMemStore) GetPluginKV(_ context.Context, p, ns, k string) (string, *time.Time, bool, error) {
+	m.kvMu.Lock()
+	defer m.kvMu.Unlock()
 	r, ok := m.kvs[p+"/"+ns+"/"+k]
 	return r.Value, r.ExpiresAt, ok, nil
 }
 func (m *adminMemStore) SetPluginKV(_ context.Context, p, ns, k, v string, exp *time.Time) error {
+	m.kvMu.Lock()
+	defer m.kvMu.Unlock()
 	m.kvs[p+"/"+ns+"/"+k] = plugin.KVRecord{Namespace: ns, Key: k, Value: v, ExpiresAt: exp}
 	return nil
 }
 func (m *adminMemStore) DeletePluginKV(_ context.Context, p, ns, k string) error {
+	m.kvMu.Lock()
+	defer m.kvMu.Unlock()
 	delete(m.kvs, p+"/"+ns+"/"+k)
 	return nil
 }
