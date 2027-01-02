@@ -126,7 +126,7 @@ func validAccessClaims(jti string) map[string]any {
 		"exp":   time.Now().Add(time.Hour).Unix(),
 		"iat":   time.Now().Add(-time.Minute).Unix(),
 		"jti":   jti,
-		"scope": ScopeYggdrasilJoin,
+		"scope": ScopeYggdrasilJoin + " " + ScopeYggdrasilSelect,
 	}
 }
 
@@ -155,7 +155,7 @@ func TestYggTokenResolverRejectsMissingOrWrongAudience(t *testing.T) {
 			}
 			if err := backend.SaveAccessToken(context.Background(), AccessTokenRecord{
 				JTI: claims["jti"].(string), UserID: 42, ClientID: "2",
-				Scopes: []string{ScopeYggdrasilJoin}, ExpiresAt: time.Now().Add(time.Hour),
+				Scopes: []string{ScopeYggdrasilJoin, ScopeYggdrasilSelect}, ExpiresAt: time.Now().Add(time.Hour),
 			}); err != nil {
 				t.Fatal(err)
 			}
@@ -190,7 +190,7 @@ func TestYggTokenResolverEnforcesLedgerClientAllowlist(t *testing.T) {
 			claims["aud"] = []string{policy.Audience, tc.clientID}
 			if err := backend.SaveAccessToken(context.Background(), AccessTokenRecord{
 				JTI: jti, UserID: 42, ClientID: tc.clientID,
-				Scopes: []string{ScopeYggdrasilJoin}, ExpiresAt: time.Now().Add(time.Hour),
+				Scopes: []string{ScopeYggdrasilJoin, ScopeYggdrasilSelect}, ExpiresAt: time.Now().Add(time.Hour),
 			}); err != nil {
 				t.Fatal(err)
 			}
@@ -212,7 +212,7 @@ func TestYggTokenResolverAcceptsSingleStringAudience(t *testing.T) {
 	claims["aud"] = "https://skin.test/api/yggdrasil"
 	if err := backend.SaveAccessToken(context.Background(), AccessTokenRecord{
 		JTI: "jti-string-aud", UserID: 42, ClientID: "2",
-		Scopes: []string{ScopeYggdrasilJoin}, ExpiresAt: time.Now().Add(time.Hour),
+		Scopes: []string{ScopeYggdrasilJoin, ScopeYggdrasilSelect}, ExpiresAt: time.Now().Add(time.Hour),
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -242,7 +242,7 @@ func TestYggTokenResolverRejectsExpiredAndRevokedTokens(t *testing.T) {
 			claims := validAccessClaims(jti)
 			claims["exp"] = time.Now().Add(tc.expOffset).Unix()
 			rec := AccessTokenRecord{
-				JTI: jti, UserID: 42, ClientID: "2", Scopes: []string{ScopeYggdrasilJoin},
+				JTI: jti, UserID: 42, ClientID: "2", Scopes: []string{ScopeYggdrasilJoin, ScopeYggdrasilSelect},
 				ExpiresAt: time.Now().Add(tc.ledgerExp),
 			}
 			if tc.revoked {
@@ -280,7 +280,7 @@ func TestYggTokenResolverFailsClosedWithoutCompletePolicy(t *testing.T) {
 			claims := validAccessClaims("jti-no-policy")
 			if err := backend.SaveAccessToken(context.Background(), AccessTokenRecord{
 				JTI: "jti-no-policy", UserID: 42, ClientID: "2",
-				Scopes: []string{ScopeYggdrasilJoin}, ExpiresAt: time.Now().Add(time.Hour),
+				Scopes: []string{ScopeYggdrasilJoin, ScopeYggdrasilSelect}, ExpiresAt: time.Now().Add(time.Hour),
 			}); err != nil {
 				t.Fatal(err)
 			}

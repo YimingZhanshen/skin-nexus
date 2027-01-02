@@ -156,7 +156,7 @@ const SSR_NONCOPY_LITERALS = new Set([
   'vcs.revision', 'vcs.time', // debug.ReadBuildInfo setting keys
   'favicon.ico', 'manifest.webmanifest', // static file names
   'user.deleted', // plugin event name (internal/plugin/events_bridge.go owns the vocabulary)
-  'oidc.device_approve', 'oidc.device_deny', 'oidc.tokens_revoke_all', 'oidc.token_revoke', // audit actions, labelled by the SPA's audit.action.oidc__* keys
+  'oidc.device_approve', 'oidc.device_deny', 'oidc.tokens_revoke_all', 'oidc.token_revoke', 'oidc.token_rollback_failed', // audit actions, labelled by the SPA's audit.action.oidc__* keys
   'skinlib.detail.sidebar', // plugin slot id (internal/plugin/spec.go owns it)
   'auth.invalid_token', 'auth.account_disabled', // bearer codes written inline, not as const declarations
 ])

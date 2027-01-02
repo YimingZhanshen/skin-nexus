@@ -509,6 +509,10 @@ func main() {
 			}
 			return t, err
 		})
+		// Signout must kill OIDC access/refresh tokens too: the same launcher
+		// may hold a JWT resolved by the hook above, which the opaque-token
+		// invalidation inside ygg.Service cannot see.
+		yggSvc.OnSignOut = oidcProvider.RevokeUserAllTokens
 		oidcDiscoveryURL = cfg.BaseURL + "/api/yggdrasil/.well-known/openid-configuration"
 		slog.Info("oidc: enabled (issuer , shared client )", "oidc_issuer", cfg.OIDCIssuer, "shared_client_id", cfg.SharedClientID)
 	}
@@ -587,6 +591,13 @@ func main() {
 				slog.Warn("passkey_ceremonies: purge failed", "error", err)
 			} else if n > 0 {
 				slog.Info("passkey_ceremonies: purged expired row(s)", "count", n)
+			}
+			// OIDC ledgers (access/refresh/device/auth requests) had no
+			// retention at all; expired rows stayed forever (audit #16).
+			if n, err := st.PurgeExpiredOIDC(bg); err != nil {
+				slog.Warn("oidc: purge failed", "error", err)
+			} else if n > 0 {
+				slog.Info("oidc: purged expired row(s)", "count", n)
 			}
 			// IndexNow ledger keeps accepted rows for 90 days for the panel's
 			// recent list; failed and pending rows stay until reset or retried.
@@ -704,12 +715,14 @@ func main() {
 	backend.BaseURL = cfg.BaseURL
 	backend.SiteName = cfg.SiteName
 	backend.SMTPDefaults = cfg.SMTP.Map()
-	backend.OnPasswordChange = func(uid int64) {
+	backend.OnPasswordChange = func(uid int64) error {
 		if oidcProvider != nil {
 			if err := oidcProvider.RevokeUserAllTokens(context.Background(), uid); err != nil {
 				slog.Info("password change: OIDC revoke", "uid", uid, "error", err)
+				return err
 			}
 		}
+		return nil
 	}
 	// Options panel → request-time join gate (no restart needed).
 	verifyGate := func(ctx context.Context) bool {

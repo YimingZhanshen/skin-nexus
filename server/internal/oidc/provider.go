@@ -312,6 +312,9 @@ func (p *Provider) UserinfoHandler() http.Handler {
 		}
 		out := map[string]any{
 			"sub": strconv.FormatInt(rec.UserID, 10),
+			// WZBC's YggdrasilConnectClaims requires `aud`; userinfo has no JWT
+			// envelope, so expose the same audience as the token here (#22).
+			"aud": p.storage.tokenAudience(rec.ClientID),
 		}
 		for k, v := range claims {
 			out[k] = v
@@ -370,6 +373,7 @@ const code = new URLSearchParams(location.search).get("user_code") || "";
 function esc(s){return String(s).replace(/[&<>"']/g, c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));}
 function submit(decision){
   const sel=document.querySelector('input[name=pid]:checked');
+  if(decision==="approve" && !sel){document.getElementById("app").textContent=fill(L.failed, L.unknown);return;}
   fetch("/api/v1/oidc/device/submit",{method:"POST",credentials:"include",
     headers:{"Content-Type":"application/json"},
     body:JSON.stringify({user_code:code,decision:decision,pid:sel?Number(sel.value):0})})
@@ -519,10 +523,47 @@ func (p *Provider) deviceSubmit(w http.ResponseWriter, r *http.Request) {
 }
 
 // ApproveDevice marks a device authorization as approved (subject + profile).
+// A non-zero pid must belong to the approving user: without this check the
+// verification endpoint stored any player id, and the launcher's tokens then
+// carried no selectedProfile while the grant was burned (audit #5a).
+// pid=0 means "not chosen": single-profile users are bound automatically, while
+// multi-profile and profile-less users must be refused before the row is
+// mutated (audit #21). Launchers require a bound selectedProfile to join.
 func (p *Provider) ApproveDevice(ctx context.Context, uid int64, userCode string, pid int64) error {
 	rec, err := p.backend.GetDeviceAuthByUserCode(ctx, userCode)
 	if err != nil {
 		return err
+	}
+	if rec.Done || rec.Denied {
+		return ErrNotFound
+	}
+	if time.Now().After(rec.ExpiresAt) {
+		return errors.New("oidc: device code expired")
+	}
+	players, err := p.storage.profiles.Players(ctx, uid)
+	if err != nil {
+		return err
+	}
+	if pid == 0 {
+		switch len(players) {
+		case 0:
+			return errors.New("oidc: approving user has no profile to bind")
+		case 1:
+			pid = players[0].ID
+		default:
+			return errors.New("oidc: selected profile is required for multi-profile users")
+		}
+	} else {
+		owned := false
+		for _, pl := range players {
+			if pl.ID == pid {
+				owned = true
+				break
+			}
+		}
+		if !owned {
+			return errors.New("oidc: selected profile does not belong to the approving user")
+		}
 	}
 	rec.Done = true
 	rec.Denied = false
@@ -545,7 +586,7 @@ func (p *Provider) DenyDevice(ctx context.Context, userCode string) error {
 // RevokeUserTokens revokes every ledger token of a user (password change,
 // signout). Refresh tokens are covered by RevokeUserAccessTokens' sibling.
 func (p *Provider) RevokeUserTokens(ctx context.Context, uid int64) error {
-	return p.backend.RevokeUserAccessTokens(ctx, uid)
+	return p.RevokeUserAllTokens(ctx, uid)
 }
 
 // RevokeUserAllTokens kills every access AND refresh token the user holds —
@@ -588,7 +629,12 @@ func (p *Provider) tokenWrapper(next http.Handler) http.Handler {
 		// Let the storage layer flag genuine store faults on this request; see
 		// storeFaultKey in storage.go for why the flag is needed here.
 		fault := &storeFault{}
+		// Journal this request's ledger writes so a response that cannot be
+		// completed (e.g. ID-token claim building failed after rotation) is
+		// compensated instead of eating the launcher's grant (audit #17).
+		txn := &tokenTxn{}
 		r = r.WithContext(context.WithValue(r.Context(), storeFaultKey{}, fault))
+		r = r.WithContext(context.WithValue(r.Context(), tokenTxnKey{}, txn))
 		rec := httptest.NewRecorder()
 		next.ServeHTTP(rec, r)
 		body := rec.Body.Bytes()
@@ -596,7 +642,9 @@ func (p *Provider) tokenWrapper(next http.Handler) http.Handler {
 		var oe struct {
 			Error string `json:"error"`
 		}
+		failed := status < 200 || status >= 300
 		if json.Unmarshal(body, &oe) == nil && oe.Error != "" {
+			failed = true
 			switch oe.Error {
 			case "authorization_pending", "slow_down", "access_denied",
 				"expired_token", "authorization_declined":
@@ -609,6 +657,14 @@ func (p *Provider) tokenWrapper(next http.Handler) http.Handler {
 			if fault.hit && oe.Error == "invalid_grant" {
 				status = http.StatusInternalServerError
 				body, _ = json.Marshal(oidc.ErrServerError())
+			}
+		}
+		if failed {
+			// The client never received a success body, so nothing that was
+			// persisted for it may stay live. WithoutCancel keeps the
+			// compensation running even if the caller already disconnected.
+			if rerr := p.storage.rollbackTokenTxn(context.WithoutCancel(r.Context()), txn); rerr != nil {
+				p.auditEvent("oidc.token_rollback_failed", map[string]any{"error": rerr.Error()})
 			}
 		}
 		for k, vs := range rec.Header() {

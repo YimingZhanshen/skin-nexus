@@ -10,25 +10,29 @@ import (
 	"github.com/dop251/goja"
 )
 
-func (rt *runtime) accountContext(perm string) (AccountService, *SessionIdentity, context.Context) {
+// accountContext resolves the identity and account bridge for one call. An
+// unavailable bridge, missing permission or unauthenticated caller is reported
+// to the plugin as a structured error value ({ok:false,error:{code,message}})
+// instead of a thrown exception, so the plugin can map it with fail().
+func (rt *runtime) accountContext(perm string) (AccountService, *SessionIdentity, context.Context, goja.Value) {
 	if !rt.info.hasPermission(perm) {
-		rt.throw(fmt.Errorf("missing permission %s", perm))
+		return nil, nil, nil, rt.jsFail(&AccountError{Code: "account.forbidden", Message: fmt.Sprintf("missing permission %s", perm)})
 	}
 	id := rt.routeUser
 	if id == nil {
 		id = rt.jobUser
 	}
 	if id == nil || id.ID == 0 || rt.executionCtx == nil {
-		rt.throw(errors.New("account.required: authenticated route required"))
+		return nil, nil, nil, rt.jsFail(&AccountError{Code: "account.required", Message: "authenticated route required"})
 	}
 	var svc AccountService
 	if rt.account != nil {
 		svc = rt.account()
 	}
 	if svc == nil {
-		rt.throw(errors.New("account.unavailable: account bridge is not configured"))
+		return nil, nil, nil, rt.jsFail(&AccountError{Code: "account.unavailable", Message: "account bridge is not configured"})
 	}
-	return svc, id, rt.executionCtx
+	return svc, id, rt.executionCtx, nil
 }
 
 func (rt *runtime) accountMeta(filename string, data map[string]any) AccountCallMeta {
@@ -71,13 +75,22 @@ func (rt *runtime) jsFail(err error) goja.Value {
 		}
 		return rt.vm.ToValue(map[string]any{"ok": false, "error": out})
 	}
-	return rt.vm.ToValue(map[string]any{"ok": false, "error": map[string]any{"code": "internal", "message": err.Error()}})
+	// Unexpected errors can carry SQL, network or host details. Keep them in
+	// the plugin's own log, never in the response a client receives.
+	if err == nil {
+		err = errors.New("unknown account error")
+	}
+	rt.record(err)
+	return rt.vm.ToValue(map[string]any{"ok": false, "error": map[string]any{"code": "internal", "message": "internal error"}})
 }
 
 func pidArg(call goja.FunctionCall) int64 { return call.Argument(0).ToInteger() }
 
 func (rt *runtime) jsAccountGet(call goja.FunctionCall) goja.Value {
-	svc, id, ctx := rt.accountContext(PermAccountRead)
+	svc, id, ctx, fail := rt.accountContext(PermAccountRead)
+	if fail != nil {
+		return fail
+	}
 	v, err := svc.Account(ctx, id.ID)
 	if err != nil {
 		return rt.jsFail(err)
@@ -86,7 +99,10 @@ func (rt *runtime) jsAccountGet(call goja.FunctionCall) goja.Value {
 }
 
 func (rt *runtime) jsAccountLimits(call goja.FunctionCall) goja.Value {
-	svc, _, ctx := rt.accountContext(PermAccountRead)
+	svc, _, ctx, fail := rt.accountContext(PermAccountRead)
+	if fail != nil {
+		return fail
+	}
 	v, err := svc.Limits(ctx)
 	if err != nil {
 		return rt.jsFail(err)
@@ -95,7 +111,10 @@ func (rt *runtime) jsAccountLimits(call goja.FunctionCall) goja.Value {
 }
 
 func (rt *runtime) jsPlayersList(call goja.FunctionCall) goja.Value {
-	svc, id, ctx := rt.accountContext(PermPlayersRead)
+	svc, id, ctx, fail := rt.accountContext(PermPlayersRead)
+	if fail != nil {
+		return fail
+	}
 	v, err := svc.ListPlayers(ctx, id.ID)
 	if err != nil {
 		return rt.jsFail(err)
@@ -104,7 +123,10 @@ func (rt *runtime) jsPlayersList(call goja.FunctionCall) goja.Value {
 }
 
 func (rt *runtime) jsPlayersGet(call goja.FunctionCall) goja.Value {
-	svc, id, ctx := rt.accountContext(PermPlayersRead)
+	svc, id, ctx, fail := rt.accountContext(PermPlayersRead)
+	if fail != nil {
+		return fail
+	}
 	v, err := svc.GetPlayer(ctx, id.ID, pidArg(call))
 	if err != nil {
 		return rt.jsFail(err)
@@ -113,7 +135,10 @@ func (rt *runtime) jsPlayersGet(call goja.FunctionCall) goja.Value {
 }
 
 func (rt *runtime) jsPlayersCreate(call goja.FunctionCall) goja.Value {
-	svc, id, ctx := rt.accountContext(PermPlayersWrite)
+	svc, id, ctx, fail := rt.accountContext(PermPlayersWrite)
+	if fail != nil {
+		return fail
+	}
 	v, created, err := svc.CreatePlayer(ctx, id.ID, call.Argument(0).String(), rt.accountMeta("", nil))
 	if err != nil {
 		return rt.jsFail(err)
@@ -122,7 +147,10 @@ func (rt *runtime) jsPlayersCreate(call goja.FunctionCall) goja.Value {
 }
 
 func (rt *runtime) jsPlayersRename(call goja.FunctionCall) goja.Value {
-	svc, id, ctx := rt.accountContext(PermPlayersWrite)
+	svc, id, ctx, fail := rt.accountContext(PermPlayersWrite)
+	if fail != nil {
+		return fail
+	}
 	pid := pidArg(call)
 	name := call.Argument(1).String()
 	v, invalidated, err := svc.RenamePlayer(ctx, id.ID, pid, name, rt.accountMeta("", nil))
@@ -133,7 +161,10 @@ func (rt *runtime) jsPlayersRename(call goja.FunctionCall) goja.Value {
 }
 
 func (rt *runtime) jsPlayersDelete(call goja.FunctionCall) goja.Value {
-	svc, id, ctx := rt.accountContext(PermPlayersWrite)
+	svc, id, ctx, fail := rt.accountContext(PermPlayersWrite)
+	if fail != nil {
+		return fail
+	}
 	if err := svc.DeletePlayer(ctx, id.ID, pidArg(call), rt.accountMeta("", nil)); err != nil {
 		return rt.jsFail(err)
 	}
@@ -141,7 +172,10 @@ func (rt *runtime) jsPlayersDelete(call goja.FunctionCall) goja.Value {
 }
 
 func (rt *runtime) jsPlayersSetTexture(call goja.FunctionCall) goja.Value {
-	svc, id, ctx := rt.accountContext(PermPlayersWrite)
+	svc, id, ctx, fail := rt.accountContext(PermPlayersWrite)
+	if fail != nil {
+		return fail
+	}
 	pid := pidArg(call)
 	kind := call.Argument(1).String()
 	tid := call.Argument(2).ToInteger()
@@ -153,7 +187,10 @@ func (rt *runtime) jsPlayersSetTexture(call goja.FunctionCall) goja.Value {
 }
 
 func (rt *runtime) jsTexturesList(call goja.FunctionCall) goja.Value {
-	svc, id, ctx := rt.accountContext(PermReadTextures)
+	svc, id, ctx, fail := rt.accountContext(PermReadTextures)
+	if fail != nil {
+		return fail
+	}
 	v, err := svc.ListTextures(ctx, id.ID)
 	if err != nil {
 		return rt.jsFail(err)
@@ -184,7 +221,10 @@ func (rt *runtime) jsUploadMeta(call goja.FunctionCall, desc string, public bool
 }
 
 func (rt *runtime) jsTexturesUpload(call goja.FunctionCall) goja.Value {
-	svc, id, ctx := rt.accountContext(PermEditTextures)
+	svc, id, ctx, fail := rt.accountContext(PermEditTextures)
+	if fail != nil {
+		return fail
+	}
 	typ := call.Argument(0).String()
 	model := call.Argument(1).String()
 	desc := call.Argument(2).String()
@@ -204,7 +244,10 @@ func (rt *runtime) jsTexturesUpload(call goja.FunctionCall) goja.Value {
 }
 
 func (rt *runtime) jsTexturesImport(call goja.FunctionCall) goja.Value {
-	svc, id, ctx := rt.accountContext(PermEditTextures)
+	svc, id, ctx, fail := rt.accountContext(PermEditTextures)
+	if fail != nil {
+		return fail
+	}
 	v, created, err := svc.ImportLibrary(ctx, id.ID, pidArg(call), rt.accountMeta("", nil))
 	if err != nil {
 		return rt.jsFail(err)
@@ -217,7 +260,10 @@ func (rt *runtime) jsTexturesImport(call goja.FunctionCall) goja.Value {
 // bypasses the public-library duplicate rejection so the user can apply an
 // already-public image to their own character.
 func (rt *runtime) jsTexturesImportBase64(call goja.FunctionCall) goja.Value {
-	svc, id, ctx := rt.accountContext(PermEditTextures)
+	svc, id, ctx, fail := rt.accountContext(PermEditTextures)
+	if fail != nil {
+		return fail
+	}
 	typ := call.Argument(0).String()
 	model := call.Argument(1).String()
 	desc := call.Argument(2).String()
@@ -239,7 +285,10 @@ func (rt *runtime) jsTexturesImportBase64(call goja.FunctionCall) goja.Value {
 }
 
 func (rt *runtime) jsLibraryList(call goja.FunctionCall) goja.Value {
-	svc, id, ctx := rt.accountContext(PermReadTextures)
+	svc, id, ctx, fail := rt.accountContext(PermReadTextures)
+	if fail != nil {
+		return fail
+	}
 	q := LibraryQuery{}
 	if opts := call.Argument(0); !goja.IsUndefined(opts) && !goja.IsNull(opts) {
 		q.Type = stringField(rt.vm, opts, "type")
@@ -256,7 +305,10 @@ func (rt *runtime) jsLibraryList(call goja.FunctionCall) goja.Value {
 }
 
 func (rt *runtime) jsLibraryGet(call goja.FunctionCall) goja.Value {
-	svc, id, ctx := rt.accountContext(PermReadTextures)
+	svc, id, ctx, fail := rt.accountContext(PermReadTextures)
+	if fail != nil {
+		return fail
+	}
 	v, err := svc.GetLibrary(ctx, id.ID, pidArg(call))
 	if err != nil {
 		return rt.jsFail(err)

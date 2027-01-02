@@ -37,7 +37,7 @@ func (s *discoveryFault) GetPluginMeta(ctx context.Context, name string) (plugin
 
 func assertAllUnavailable(t *testing.T, m *plugin.Manager) {
 	t.Helper()
-	for _, kind := range []string{"auth.join.check", "auth.login.check", "profile.update.check", "user.registration.check", "player.rename.check", "texture.upload.check", "texture.delete.check"} {
+	for _, kind := range []string{"auth.join.check", "auth.login.check", "profile.update.check", "user.registration.check", "player.rename.check", "player.owner.check", "texture.upload.check", "texture.delete.check"} {
 		var g *plugin.GuardError
 		if err := m.CheckGuard(t.Context(), kind, plugin.EventPayload{}); !errors.As(err, &g) || g.Code != "plugin.guard_unavailable" {
 			t.Fatalf("%s escaped unavailable guards: %v", kind, err)

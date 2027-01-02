@@ -27,6 +27,7 @@ var knownGuards = map[string]bool{
 	"auth.join.check":         true,
 	"profile.update.check":    true,
 	"player.rename.check":     true,
+	"player.owner.check":      true,
 	"texture.upload.check":    true,
 	"texture.delete.check":    true,
 }

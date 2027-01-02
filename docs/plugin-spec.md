@@ -250,6 +250,7 @@ skin.route("GET", "/notes", function (req) {
   原始字节以 base64 字符串传入（JSON 请求仍按 JSON 解析）。响应 1 MiB；
   每路由可声明 `rateLimit`（如 `"60/m"`）与 `timeoutMS`（100–10000，默认宿主 1s；
   二进制上传建议 10000）。
+- 请求体必须是单个完整 JSON 值（`Content-Type: application/json` 时），尾随多余内容会被拒绝：非法或畸形 JSON 返回 `400 plugin.body_invalid`；只有真正超出 `bodyLimit` 才返回 `413 plugin.body_too_large`。
 - CSRF：`GET /api/plugins/<name>/_csrf` 获取 token（同时设置 `skin_csrf` cookie）；
   非 GET 的 session/admin 路由必须带 `X-CSRF-Token`。iframe bridge 会自动处理。
 - 错误体：宿主错误统一 `{error, message, code}`——`error` 与 `code` 同为稳定码（`internal/i18n` 命名空间），`message` 是英文兜底，中文文案由前端 `errors.<code>` 词典承担；插件返回的 JSON 原样透传。
@@ -403,13 +404,15 @@ skin.guards.on("user.registration.check", function (e) {
 - 事件目录：`user.registered`、`user.logged_in`、`user.deleted`、`player.added`、`player.renamed`、
   `player.deleted`、`profile.updated`、`texture.uploaded`、`texture.deleted`。事件异步、有界队列，失败 fail-open。
 - guard 目录：`user.registration.check`、`auth.login.check`、`auth.join.check`、`profile.update.check`、
-  `player.rename.check`、`texture.upload.check`、`texture.delete.check`。
+  `player.rename.check`、`player.owner.check`、`texture.upload.check`、`texture.delete.check`。
   guard 同步执行，必须显式 `onError: "deny"|"allow"`；超时/异常按该策略处理。
   宿主将实际注册的拒绝范围写入数据库清单快照，只有激活事务提交成功才发布。候选包启动或迁移失败时丢弃其注册。目录缺失或实例不可用时按已提交范围返回 `plugin.guard_unavailable`，范围外的操作不受该实例影响。此快照由宿主维护，插件不能在 `plugin.json` 中指定。
   启用清单读取失败时，在重新完成发现前拒绝全部已知守卫操作。启用中的插件激活结果未明、没有可信快照或旧版只声明 `auth:guards` 时也保守拒绝。上一代的空注册表不能解除未决激活的保护。托管切换失败后须核对已提交包的身份、启用状态和拒绝范围才能恢复运行。对账后成功激活按实际注册范围执行，管理员明确停用或卸载可解除该插件的拒绝。紧急旁路开启期间暂停全部守卫。
   角色改名在事务外检查守卫，在事务内锁定角色后逐字节复核 `oldName`。名称已经改变时返回 HTTP 409（`common.conflict`），不写改名审计、不触发成功事件或 Union 通告。重试时重新检查守卫。
+  角色换绑（管理员把角色转移给另一个账号）在写库前检查 `player.owner.check`；角色改名与换绑无论由玩家本人还是管理员发起都执行同一守卫，删除与改名成功后同样发出 `player.renamed` / `player.deleted` 事件（管理员操作的改名事件 `userId` 为角色归属账号，`data.oldName` 为旧名）。
 - guard payload：注册 `{ip,data:{email,nickname,pluginData?}}`；登录 `{ip,data:{identifier}}`；
   资料修改 `{userId,ip,data:{nickname,email}}`；角色改名 `{userId,playerId,playerName,data:{oldName}}`；
+  角色换绑 `{userId(原归属账号),playerId,playerName,ip,data:{fromUID,toUID}}`；
   上传 `{userId,type,ip,data:{filename,pluginData?}}`；
   删除 `{userId(操作者),type,hash,ip,data:{tid,force,reason}}`——`texture.delete.check` 在引用清点之前执行，
   deny 时材质行与文件都不动。

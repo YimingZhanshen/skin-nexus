@@ -123,6 +123,10 @@ type Backend interface {
 	GetRefreshToken(ctx context.Context, token string) (RefreshTokenRecord, error)
 	// RotateRefreshToken revokes old and stores new atomically.
 	RotateRefreshToken(ctx context.Context, old, new RefreshTokenRecord) error
+	// UnrotateRefreshToken compensates a rotation whose token response could
+	// not be completed: it restores the old row to live (only if this
+	// rotation had revoked it) and removes the never-delivered new row.
+	UnrotateRefreshToken(ctx context.Context, oldToken, newToken string) error
 	RevokeRefreshToken(ctx context.Context, token string) error
 	// RevokeUserRefreshTokens revokes every live refresh token of one user
 	// ("sign out everywhere" companion to RevokeUserAccessTokens).
@@ -142,6 +146,10 @@ type Backend interface {
 	// ConsumeDeviceAuth burns an approved device row on first redemption
 	// (single-use device codes); ErrNotFound when missing or not approved.
 	ConsumeDeviceAuth(ctx context.Context, deviceCode string) error
+	// RestoreDeviceAuth re-inserts an approved device row that was consumed
+	// for a token response that could not be completed, so a retry of the
+	// poll can still redeem it.
+	RestoreDeviceAuth(ctx context.Context, rec DeviceAuthRecord) error
 
 	// health probe
 	Health(ctx context.Context) error

@@ -469,6 +469,43 @@ func (m *Mysql) RotateRefreshToken(ctx context.Context, old, new oidc.RefreshTok
 	return tx.Commit()
 }
 
+// UnrotateRefreshToken compensates a rotation whose token response could not
+// be completed (audit #17): the old row becomes live again only when it is
+// still revoked by this rotation (a concurrent user-wide revocation is not
+// undone), and the never-delivered replacement row is removed.
+func (m *Mysql) UnrotateRefreshToken(ctx context.Context, oldToken, newToken string) error {
+	tx, err := m.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	// Lock the replacement row (where supported) so a concurrent user-wide
+	// revocation cannot slip between "is the replacement still live?" and the
+	// restore below. If the replacement is already revoked, the user-wide
+	// revocation won: delete the orphan but do NOT resurrect the old token.
+	q := `SELECT revoked FROM oidc_refresh_tokens WHERE token = ?` + tx.Engine().LockSQL()
+	var newRevoked bool
+	err = tx.QueryRowContext(ctx, q, credentialDigest(newToken)).Scan(&newRevoked)
+	if errors.Is(err, sql.ErrNoRows) {
+		return tx.Commit() // replacement already gone; nothing to compensate
+	}
+	if err != nil {
+		return err
+	}
+	if !newRevoked {
+		if _, err := tx.ExecContext(ctx,
+			`UPDATE oidc_refresh_tokens SET revoked = 0 WHERE token = ? AND revoked = 1`,
+			credentialDigest(oldToken)); err != nil {
+			return err
+		}
+	}
+	if _, err := tx.ExecContext(ctx,
+		`DELETE FROM oidc_refresh_tokens WHERE token = ?`, credentialDigest(newToken)); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
 // RevokeRefreshToken marks one refresh token revoked (idempotent).
 func (m *Mysql) RevokeRefreshToken(ctx context.Context, token string) error {
 	_, err := m.db.ExecContext(ctx,
@@ -597,6 +634,75 @@ func (m *Mysql) ConsumeDeviceAuth(ctx context.Context, deviceCode string) error 
 		return oidc.ErrNotFound
 	}
 	return nil
+}
+
+// RestoreDeviceAuth re-inserts an approved device row that was consumed for a
+// token response that could not be completed (audit #17), so the launcher's
+// retry can still redeem it. Restoring an already-present row is a no-op; a
+// user_code now owned by a newer flow surfaces as an error.
+func (m *Mysql) RestoreDeviceAuth(ctx context.Context, rec oidc.DeviceAuthRecord) error {
+	if _, err := m.GetDeviceAuthByDeviceCode(ctx, rec.DeviceCode); err == nil {
+		return nil
+	} else if !errors.Is(err, oidc.ErrNotFound) {
+		return err
+	}
+	scopes, err := encodeStringList(rec.Scopes)
+	if err != nil {
+		return err
+	}
+	createdAt := rec.CreatedAt
+	if createdAt.IsZero() {
+		createdAt = m.now()
+	}
+	_, err = m.db.ExecContext(ctx,
+		`INSERT INTO oidc_device_auth (`+deviceAuthCols+`) VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
+		rec.DeviceCode, rec.UserCode, rec.ClientID, scopes, rec.ExpiresAt,
+		rec.Done, rec.Denied, rec.UserID, nullableInt(rec.SelectedPID),
+		nullableTime(rec.AuthTime), createdAt)
+	if isDupKey(err) {
+		if _, gerr := m.GetDeviceAuthByDeviceCode(ctx, rec.DeviceCode); gerr == nil {
+			return nil // concurrently restored: idempotent
+		}
+	}
+	return err
+}
+
+// PurgeExpiredOIDC removes OIDC ledger rows that can no longer be used
+// (janitor, audit #16). Before this the four tables only ever grew: expired
+// access/refresh tokens, dead device authorizations and abandoned
+// authorization requests stayed forever.
+//
+// Access and refresh rows are removed only once expired; revoked-but-live
+// rows stay because introspection and refresh replay detection still need to
+// tell "revoked" apart from "never existed". Device rows follow the same
+// expires_at rule (janitor). Authorization requests have no expiry column:
+// an issued code dies after 60 seconds, and an abandoned login request is
+// dropped after a conservative 24h grace period.
+func (m *Mysql) PurgeExpiredOIDC(ctx context.Context) (int64, error) {
+	now := m.now().UTC()
+	stmts := []struct {
+		query string
+		args  []any
+	}{
+		{`DELETE FROM oidc_access_tokens WHERE expires_at < ?`, []any{now}},
+		{`DELETE FROM oidc_refresh_tokens WHERE expires_at < ?`, []any{now}},
+		{`DELETE FROM oidc_device_auth WHERE expires_at < ?`, []any{now}},
+		{`DELETE FROM oidc_auth_requests WHERE (code IS NOT NULL AND code_expires IS NOT NULL AND code_expires < ?) OR created_at < ?`,
+			[]any{now, now.Add(-24 * time.Hour)}},
+	}
+	var total int64
+	var errs []error
+	for _, st := range stmts {
+		res, err := m.db.ExecContext(ctx, st.query, st.args...)
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		if n, nerr := res.RowsAffected(); nerr == nil {
+			total += n
+		}
+	}
+	return total, errors.Join(errs...)
 }
 
 // ---- health probe ----

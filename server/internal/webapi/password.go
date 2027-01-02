@@ -67,11 +67,20 @@ func (b *Backend) handlePasswordChange(w http.ResponseWriter, r *http.Request) {
 		writeErrCode(w, http.StatusBadRequest, "invalid JSON", i18n.MsgBadBody)
 		return
 	}
+	if b.sensitiveLocked(w, "pwchange", uid) {
+		return
+	}
 	ok, err := b.Store.VerifyPassword(r.Context(), uid, req.CurrentPassword)
-	if err != nil || !ok {
+	if err != nil {
+		writeInternal(r, w, err)
+		return
+	}
+	if !ok {
+		b.sensitiveFailed("pwchange", uid)
 		writeErrCode(w, http.StatusUnauthorized, "current password is incorrect", i18n.MsgCurrentPassword)
 		return
 	}
+	b.sensitiveSucceeded("pwchange", uid)
 	// Passwords may legitimately contain spaces — never trim (review P3:
 	// the old TrimSpace silently changed the credential the user typed).
 	if len(req.NewPassword) < 8 {
@@ -95,31 +104,71 @@ func (b *Backend) handlePasswordChange(w http.ResponseWriter, r *http.Request) {
 		writeInternal(r, w, err)
 		return
 	}
-	// Kill every yggdrasil token this user holds (join/validate credentials).
-	// Failure is non-fatal to the login session but must leave a trace
-	// (review P2: silent swallow hid half-done revocations).
-	if err := b.Store.InvalidateUserTokens(r.Context(), uid); err != nil {
-		b.Store.InsertAudit(r.Context(), uid, "password_change_token_revoke_failed", map[string]any{"error": err.Error()})
+	// The new hash is stored; now every old credential must die. If any
+	// revocation step fails the request must not answer 200 (audit #9): the
+	// old launcher grants / sessions would still be alive.
+	if err := b.revokeAfterPasswordChange(r.Context(), r, uid, false); err != nil {
+		slog.Warn("webapi: password changed but revocation incomplete", "uid", uid, "error", err)
+		writeErrExtras(w, http.StatusInternalServerError,
+			"password was changed, but signing out existing sessions failed; sign out on all devices and change the password again",
+			i18n.MsgInternal, map[string]any{"password_changed": true})
+		return
 	}
-	// Launcher/OIDC grants die too (legacy RevokeUserTokens semantics); the
-	// hook is panic-shielded so a bad hook can't cut the response after the
-	// hash already changed.
+	writeJSON(w, http.StatusOK, map[string]interface{}{"ok": true})
+}
+
+// revokeAfterPasswordChange runs every credential-revocation side effect that
+// follows a stored password change or reset: yggdrasil tokens, launcher/OIDC
+// grants (through the OnPasswordChange hook) and other web sessions. Every
+// step is attempted even when an earlier one fails, each failure is audited,
+// and the joined error lets the handler stop claiming success (audit #9).
+// context.WithoutCancel keeps a client disconnect from cutting revocation
+// short after the new password hash is already durable. passwordWasReset only
+// selects the audit action names; the audit literals stay explicit so the
+// locale gate (scripts/check-locales.mjs) can see every action the panel must
+// label.
+func (b *Backend) revokeAfterPasswordChange(parent context.Context, r *http.Request, uid int64, passwordWasReset bool) error {
+	ctx := context.WithoutCancel(parent)
+	var errs []error
+	if err := b.Store.InvalidateUserTokens(ctx, uid); err != nil {
+		if passwordWasReset {
+			b.Store.InsertAudit(ctx, uid, "password_reset_token_revoke_failed", map[string]any{"error": err.Error()})
+		} else {
+			b.Store.InsertAudit(ctx, uid, "password_change_token_revoke_failed", map[string]any{"error": err.Error()})
+		}
+		errs = append(errs, fmt.Errorf("yggdrasil tokens: %w", err))
+	}
 	if b.OnPasswordChange != nil {
 		func() {
 			defer func() {
 				if rec := recover(); rec != nil {
-					b.Store.InsertAudit(r.Context(), uid, "password_change_hook_panic", map[string]any{"panic": fmt.Sprint(rec)})
+					if passwordWasReset {
+						b.Store.InsertAudit(ctx, uid, "password_reset_hook_panic", map[string]any{"panic": fmt.Sprint(rec)})
+					} else {
+						b.Store.InsertAudit(ctx, uid, "password_change_hook_panic", map[string]any{"panic": fmt.Sprint(rec)})
+					}
+					errs = append(errs, fmt.Errorf("launcher grant revocation panic: %v", rec))
 				}
 			}()
-			b.OnPasswordChange(uid)
+			if err := b.OnPasswordChange(uid); err != nil {
+				if passwordWasReset {
+					b.Store.InsertAudit(ctx, uid, "password_reset_oidc_revoke_failed", map[string]any{"error": err.Error()})
+				} else {
+					b.Store.InsertAudit(ctx, uid, "password_change_oidc_revoke_failed", map[string]any{"error": err.Error()})
+				}
+				errs = append(errs, fmt.Errorf("launcher grants: %w", err))
+			}
 		}()
 	}
-	// Other web sessions die too (stolen-session hygiene); the caller's own
-	// session survives by design.
-	if err := b.Store.DeleteUserSessionsExcept(r.Context(), uid, sessionCookieValue(r)); err != nil {
-		b.Store.InsertAudit(r.Context(), uid, "password_change_session_purge_failed", map[string]any{"error": err.Error()})
+	if err := b.Store.DeleteUserSessionsExcept(ctx, uid, sessionCookieValue(r)); err != nil {
+		if passwordWasReset {
+			b.Store.InsertAudit(ctx, uid, "password_reset_session_purge_failed", map[string]any{"error": err.Error()})
+		} else {
+			b.Store.InsertAudit(ctx, uid, "password_change_session_purge_failed", map[string]any{"error": err.Error()})
+		}
+		errs = append(errs, fmt.Errorf("web sessions: %w", err))
 	}
-	writeJSON(w, http.StatusOK, map[string]interface{}{"ok": true})
+	return errors.Join(errs...)
 }
 
 // ---- A1 找回密码 (2026-10-26): forgot / reset pair ----
@@ -275,8 +324,19 @@ func (b *Backend) handleResetPassword(w http.ResponseWriter, r *http.Request) {
 		writeErrCode(w, http.StatusTooManyRequests, "too many requests, please slow down", i18n.MsgRateLimited)
 		return
 	}
+	// Hash BEFORE touching the single-use token (audit #9): a hashing failure
+	// (e.g. memory pressure) must not leave the player with a dead reset link
+	// and an unchanged password. The IP burst limiter above already bounds
+	// the cost an invalid token can impose here.
+	hash, err := auth.HashArgon2id(req.Password)
+	if err != nil {
+		writeInternal(r, w, err)
+		return
+	}
 	digest := sha256.Sum256([]byte(req.Token))
-	uid, err := b.Store.ConsumePasswordResetToken(r.Context(), hex.EncodeToString(digest[:]))
+	// Claiming the token and writing the new hash commit together or not at
+	// all: a failed password write leaves the link usable (audit #9).
+	uid, err := b.Store.ResetPasswordWithToken(r.Context(), hex.EncodeToString(digest[:]), hash)
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			writeErrCode(w, http.StatusBadRequest, badLink, i18n.MsgResetLink)
@@ -285,35 +345,16 @@ func (b *Backend) handleResetPassword(w http.ResponseWriter, r *http.Request) {
 		writeInternal(r, w, err)
 		return
 	}
-	hash, err := auth.HashArgon2id(req.Password)
-	if err != nil {
-		writeInternal(r, w, err)
-		return
-	}
-	// SetPasswordHash writes UNCONDITIONALLY (same P0 guard as change).
-	if err := b.Store.SetPasswordHash(r.Context(), uid, hash); err != nil {
-		writeInternal(r, w, err)
-		return
-	}
 	// Revocation mirrors handlePasswordChange, minus "keep my session": the
 	// reset caller is typically not logged in, and a hijacked password must
 	// not keep a foothold. A session cookie present here still survives
 	// (same hygiene rule as change).
-	if err := b.Store.InvalidateUserTokens(r.Context(), uid); err != nil {
-		b.Store.InsertAudit(r.Context(), uid, "password_reset_token_revoke_failed", map[string]any{"error": err.Error()})
-	}
-	if b.OnPasswordChange != nil {
-		func() {
-			defer func() {
-				if rec := recover(); rec != nil {
-					b.Store.InsertAudit(r.Context(), uid, "password_reset_hook_panic", map[string]any{"panic": fmt.Sprint(rec)})
-				}
-			}()
-			b.OnPasswordChange(uid)
-		}()
-	}
-	if err := b.Store.DeleteUserSessionsExcept(r.Context(), uid, sessionCookieValue(r)); err != nil {
-		b.Store.InsertAudit(r.Context(), uid, "password_reset_session_purge_failed", map[string]any{"error": err.Error()})
+	if err := b.revokeAfterPasswordChange(r.Context(), r, uid, true); err != nil {
+		slog.Warn("webapi: password reset but revocation incomplete", "uid", uid, "error", err)
+		writeErrExtras(w, http.StatusInternalServerError,
+			"password was changed, but signing out existing sessions failed; sign out on all devices and reset the password again",
+			i18n.MsgInternal, map[string]any{"password_changed": true})
+		return
 	}
 	b.Store.InsertAudit(r.Context(), uid, "password_reset", map[string]any{"ip": ygg.ClientIP(r)})
 	writeJSON(w, http.StatusOK, map[string]interface{}{"ok": true})

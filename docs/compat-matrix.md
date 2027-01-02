@@ -23,8 +23,8 @@ description: "SkinNexus 与 blessing / yggdrasil-connect 的兼容矩阵：Yggdr
 | `GET /api/yggdrasil` 与 `/api/yggdrasil/` | meta + `feature.non_email_login` + `feature.openid_configuration_url` + skinDomains + PEM 公钥 | 同形；skinDomains 按旧站公式（深说见下） | 🔧 |
 | `authserver/authenticate` | 单角色自动绑定 `selectedProfile`；token 为 JWT | 同形 | 🔧 |
 | `authserver/validate` / `invalidate` / `signout` | 恒 204 | 同 | ✅ |
-| `authserver/refresh` | 旧 token 立废；支持 `selectedProfile` 选角 | 同（选角解析修复于 2026-10-23） | 🔧 |
-| `sessionserver/join` | `selectedProfile` 为**裸 UUID 字符串**；强制 token↔角色绑定（403 中文错误体） | 双形态容错（字符串/对象、32hex/连字符）+ 同款错误面 | 🔧 |
+| `authserver/refresh` | 旧 token 立废；支持 `selectedProfile` 选角 | 已绑定角色的令牌不可改绑；未绑定的旧令牌首次刷新可选定角色 | 🔧 |
+| `sessionserver/join` | `selectedProfile` 为**裸 UUID 字符串**；强制 token↔角色绑定（403 中文错误体） | 双形态容错（字符串/对象、32hex/连字符）+ 同款错误面；未绑定令牌拒绝进服 | 🔧 |
 | `sessionserver/hasJoined` | 未命中恒 204；命中出签名 profile | 同（含 IP 比对 fork 语义） | ✅ |
 | `sessionserver/profile/{uuid}` | 签名矩阵 | 同 | ✅ |
 | `api/profiles/minecraft`（POST）/ `api/users/profiles/minecraft/{name}` | 200 / 未命中 204 | 同 | ✅ |
@@ -52,10 +52,11 @@ JWT access token 实测形状：`aud="2"（shared_client_id）、sub=uid、scope
 |---|---|---|
 | 发现 | 启动器读 meta `feature.openid_configuration_url` → discovery 取 `shared_client_id`+端点；两者非空才出「OAuth 登录」按钮 | ✅ |
 | discovery | shared_client_id、device/token/jwks 端点、RS256、S256、claims 面 | ✅ |
-| device 流 | RFC 8628 纯净流、`/device` 页、`authorization_pending/slow_down` | ✅ |
-| id_token | RS256 + JWKS keys[0] + aud + `selectedProfile{id,name}`（对象） | ✅ |
-| userinfo | GET+Bearer、`sub`=uid 字符串、scope 分面 claims、401 `Bearer realm="openid"` | ✅ |
-| token 贯通 | OAuth JWT 直通 ygg join/validate（scope 门 + jti 台账） | ✅ |
+| device 流 | RFC 8628 纯净流、`/device` 页、`authorization_pending/slow_down`；多角色须选角色、单角色自动绑定、零角色拒绝 | ✅ |
+| id_token | RS256 + JWKS keys[0] + aud + `selectedProfile{id,name}`（对象，Select scope 下）+ `availableProfiles` | ✅ |
+| userinfo | GET+Bearer、`sub`=uid 字符串、`aud` 数组、scope 分面 claims、401 `Bearer realm="openid"` | ✅ |
+| token 贯通 | OAuth JWT 直通 ygg validate/join：须同时带 `Yggdrasil.Server.Join` + `Yggdrasil.PlayerProfiles.Select`；jti 台账；令牌须绑定角色 | ✅ |
+| 删角吊销 | 删除角色同事务吊销绑定该角色的 OIDC access/refresh 授权；未绑定令牌无进服权限 | ✅ |
 | discovery 挂载 | 根路径 + `/api/yggdrasil/.well-known/...`（启动器截断启发式）双挂载 | 🔧 |
 
 ## 3. 兼容面
@@ -326,10 +327,10 @@ JWT access token 实测形状：`aud="2"（shared_client_id）、sub=uid、scope
 - **通行密钥（Passkey）**：默认关闭（`passkey_enabled=0`），启用要求站点地址为 https 主机名
   （本机调试允许 `http://localhost`，IP 地址站点拒绝）；RP ID 绑定 `site_url` 的主机名，换域名后
   旧凭据失效需重新登记。登记走 `POST /api/v1/me/passkeys/register/begin|finish`（需 10 分钟内密码
-  复核；resident key required、attestation `none`、UV preferred），另提供列表、重命名（PATCH）、
+  复核；resident key required、attestation `none`、UV required），另提供列表、重命名（PATCH）、
   删除（DELETE）；`skin_pk` cookie 绑定 5 分钟单次 ceremony，凭据 ID 全局唯一（冲突 409
   `passkey.duplicate`）。登录走 `POST /api/v1/login/passkey/begin|finish`（匿名，按 IP 限流与失败
-  锁定，discoverable 断言 `userHandle` = uid 8 字节大端）：**跳过 TOTP**，仍过封禁（403
+  锁定，discoverable 断言 `userHandle` = uid 8 字节大端）：登记与登录都要求用户验证（UV），断言通过 UV 后**跳过 TOTP**（不带 UV 的断言被拒、不发会话），仍过封禁（403
   `auth.banned`）与 `auth.login.check` guard；签名计数必须前进，否则拒绝（401
   `passkey.verification_failed`）并写审计 `passkey_clone_detected`。删除最后一个登录方式被拒
   （409 `passkey.last_method`，无密码且无第三方绑定时）；管理员可在用户管理重置（`DELETE

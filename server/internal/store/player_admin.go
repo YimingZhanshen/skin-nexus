@@ -259,10 +259,12 @@ func lockPlayer(ctx context.Context, tx *dbx.Tx, pid int64) error {
 
 // AdminDeletePlayer removes a character and its uuid_map identity in one
 // transaction. Texture rows are KEPT (shared-library semantics, same as
-// DeleteUser). Tokens whose profile selection pointed here are detached
-// (selected_pid -> NULL) instead of deleted — the token itself stays valid
-// and the client falls back to profile selection. Returns the (uuid, name)
-// pair captured BEFORE deletion for the best-effort union hub announcement.
+// DeleteUser). Legacy ygg tokens whose profile selection pointed here are
+// detached (selected_pid -> NULL); OIDC access/refresh grants bound to the
+// deleted profile are revoked in the same transaction. A detached OIDC grant
+// used to stay usable and let the launcher pick another owned profile with the
+// same token, or refresh into a re-bound one. Returns the (uuid, name) pair
+// captured BEFORE deletion for the best-effort union hub announcement.
 func (m *Mysql) AdminDeletePlayer(ctx context.Context, pid int64) (uuid, name string, err error) {
 	return m.deletePlayer(ctx, pid, 0)
 }
@@ -306,13 +308,27 @@ func deletePlayerTx(ctx context.Context, tx *dbx.Tx, pid, owner int64) (string, 
 	if err != nil {
 		return "", "", err
 	}
-	for _, q := range []string{
-		`UPDATE ygg_tokens SET selected_pid = NULL WHERE selected_pid = ?`,
-		`DELETE FROM players WHERE id = ?`,
-	} {
-		if _, err := tx.ExecContext(ctx, q, pid); err != nil {
-			return "", "", err
-		}
+	if _, err := tx.ExecContext(ctx,
+		`UPDATE ygg_tokens SET selected_pid = NULL WHERE selected_pid = ?`, pid); err != nil {
+		return "", "", err
+	}
+	// OIDC grants carry their own profile selection (audit #1): a token bound
+	// to the deleted character must stop working instead of lingering with a
+	// dangling/NULL selection that could join or re-bind to another profile
+	// (#19/#23). Access and refresh are revoked together in this transaction.
+	now := time.Now().UTC()
+	if _, err := tx.ExecContext(ctx,
+		`UPDATE oidc_access_tokens SET revoked_at = ? WHERE selected_pid = ? AND revoked_at IS NULL`,
+		now, pid); err != nil {
+		return "", "", err
+	}
+	if _, err := tx.ExecContext(ctx,
+		`UPDATE oidc_refresh_tokens SET revoked = 1 WHERE selected_pid = ? AND revoked = 0`,
+		pid); err != nil {
+		return "", "", err
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM players WHERE id = ?`, pid); err != nil {
+		return "", "", err
 	}
 	var uuid string
 	if len(retired) > 0 {

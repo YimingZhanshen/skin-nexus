@@ -6,7 +6,9 @@ import (
 	"crypto/rsa"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -133,8 +135,9 @@ type Storage struct {
 }
 
 type pidEntry struct {
-	pid int64
-	at  time.Time
+	pid  int64
+	code string // device_code of the polled authorization row
+	at   time.Time
 }
 
 // NewStorage builds the adapter. kid is the JWK key id echoed in jwks.
@@ -204,6 +207,96 @@ func serverFault(ctx context.Context, err error) error {
 		f.hit = true
 	}
 	return oidc.ErrServerError().WithParent(err)
+}
+
+// tokenTxnKey carries the per-request ledger journal down to the storage
+// methods. /oauth/token persists tokens before the engine builds the ID token
+// (zitadel op.CreateTokenResponse: CreateAccessToken → CreateIDToken), so a
+// failure in claim building used to leave a rotated refresh grant committed
+// and an orphan live token behind (audit #17). The token wrapper rolls the
+// journal back whenever the response is not a success.
+type tokenTxnKey struct{}
+
+type tokenTxn struct {
+	mu            sync.Mutex
+	accessJTIs    []string
+	newRefresh    []string
+	rotatedOld    string
+	rotatedNew    string
+	deviceRestore *DeviceAuthRecord
+}
+
+func txnFrom(ctx context.Context) *tokenTxn {
+	t, _ := ctx.Value(tokenTxnKey{}).(*tokenTxn)
+	return t
+}
+
+func (t *tokenTxn) addAccess(jti string) {
+	t.mu.Lock()
+	t.accessJTIs = append(t.accessJTIs, jti)
+	t.mu.Unlock()
+}
+
+func (t *tokenTxn) addRefresh(token string) {
+	t.mu.Lock()
+	t.newRefresh = append(t.newRefresh, token)
+	t.mu.Unlock()
+}
+
+func (t *tokenTxn) addRotation(oldToken, newToken string) {
+	t.mu.Lock()
+	t.rotatedOld, t.rotatedNew = oldToken, newToken
+	t.mu.Unlock()
+}
+
+func (t *tokenTxn) addDeviceRestore(rec DeviceAuthRecord) {
+	t.mu.Lock()
+	t.deviceRestore = &rec
+	t.mu.Unlock()
+}
+
+// rollbackTokenTxn undoes ledger writes of a token response that was never
+// delivered. It is idempotent: the journal is cleared before any call.
+func (s *Storage) rollbackTokenTxn(ctx context.Context, t *tokenTxn) error {
+	if t == nil {
+		return nil
+	}
+	t.mu.Lock()
+	access := append([]string(nil), t.accessJTIs...)
+	fresh := append([]string(nil), t.newRefresh...)
+	oldRT, newRT, dev := t.rotatedOld, t.rotatedNew, t.deviceRestore
+	t.accessJTIs, t.newRefresh = nil, nil
+	t.rotatedOld, t.rotatedNew, t.deviceRestore = "", "", nil
+	t.mu.Unlock()
+
+	var errs []error
+	// Restore the device grant first so the launcher's retry can redeem it.
+	if dev != nil {
+		if err := s.backend.RestoreDeviceAuth(ctx, *dev); err != nil {
+			errs = append(errs, fmt.Errorf("restore device grant: %w", err))
+		}
+	}
+	if oldRT != "" {
+		if err := s.backend.UnrotateRefreshToken(ctx, oldRT, newRT); err != nil {
+			errs = append(errs, fmt.Errorf("unrotate refresh token: %w", err))
+			// Never leave the undelivered replacement live if the
+			// unrotation failed halfway.
+			if rerr := s.backend.RevokeRefreshToken(ctx, newRT); rerr != nil {
+				errs = append(errs, fmt.Errorf("revoke orphan refresh token: %w", rerr))
+			}
+		}
+	}
+	for _, rt := range fresh {
+		if err := s.backend.RevokeRefreshToken(ctx, rt); err != nil {
+			errs = append(errs, fmt.Errorf("revoke undelivered refresh token: %w", err))
+		}
+	}
+	for _, jti := range access {
+		if err := s.backend.RevokeAccessToken(ctx, jti); err != nil {
+			errs = append(errs, fmt.Errorf("revoke undelivered access token: %w", err))
+		}
+	}
+	return errors.Join(errs...)
 }
 
 // classifyClientLookupErr separates a genuine store fault (→ server_error 500)
@@ -332,6 +425,15 @@ func clientIDFor(request any) string {
 }
 
 func (s *Storage) CreateAccessToken(ctx context.Context, request op.TokenRequest) (string, time.Time, error) {
+	// Device grant: redeem the approved row here, at token issuance. The
+	// engine calls this only after client authentication has passed, whereas
+	// GetDeviceAuthorizatonState runs before it — consuming there let an
+	// unauthenticated poll burn a confidential client's approved grant (#4b).
+	if state, ok := request.(*op.DeviceAuthorizationState); ok {
+		if err := s.claimDeviceGrant(ctx, state); err != nil {
+			return "", time.Time{}, err
+		}
+	}
 	exp := time.Now().Add(time.Hour)
 	jti := newID()
 	rec := AccessTokenRecord{
@@ -346,7 +448,56 @@ func (s *Storage) CreateAccessToken(ctx context.Context, request op.TokenRequest
 	if err := s.backend.SaveAccessToken(ctx, rec); err != nil {
 		return "", time.Time{}, err
 	}
+	if t := txnFrom(ctx); t != nil {
+		t.addAccess(jti)
+	}
 	return jti, exp, nil
+}
+
+// claimDeviceGrant atomically burns the approved device row (single-use) and
+// journals it for compensation if the token response cannot be completed.
+func (s *Storage) claimDeviceGrant(ctx context.Context, state *op.DeviceAuthorizationState) error {
+	s.mu.Lock()
+	e, ok := s.devPID[state]
+	s.mu.Unlock()
+	if !ok || e.code == "" {
+		return oidc.ErrAccessDenied()
+	}
+	rec, err := s.backend.GetDeviceAuthByDeviceCode(ctx, e.code)
+	if err != nil {
+		if errors.Is(err, ErrNotFound) {
+			return oidc.ErrAccessDenied()
+		}
+		return serverFault(ctx, err)
+	}
+	if !rec.Done || rec.Denied || rec.ClientID != state.ClientID || rec.UserID != subjectUID(state.Subject) {
+		return oidc.ErrAccessDenied()
+	}
+	if time.Now().After(rec.ExpiresAt) {
+		return oidc.ErrExpiredDeviceCode()
+	}
+	if err := s.backend.ConsumeDeviceAuth(ctx, e.code); err != nil {
+		if errors.Is(err, ErrNotFound) {
+			return oidc.ErrAccessDenied() // lost the redemption race
+		}
+		return serverFault(ctx, err)
+	}
+	if t := txnFrom(ctx); t != nil {
+		t.addDeviceRestore(rec)
+	}
+	return nil
+}
+
+// authTimeFor preserves the original authentication time across refreshes and
+// device grants. It used to be overwritten with time.Now() on every rotation,
+// so each refresh moved id_token.auth_time forward (#5d).
+func authTimeFor(request op.TokenRequest) time.Time {
+	if r, ok := request.(interface{ GetAuthTime() time.Time }); ok {
+		if at := r.GetAuthTime(); !at.IsZero() {
+			return at
+		}
+	}
+	return time.Now()
 }
 
 func (s *Storage) CreateAccessAndRefreshTokens(ctx context.Context, request op.TokenRequest, currentRefreshToken string) (string, string, time.Time, error) {
@@ -361,7 +512,7 @@ func (s *Storage) CreateAccessAndRefreshTokens(ctx context.Context, request op.T
 		ClientID:    clientIDFor(request),
 		Scopes:      request.GetScopes(),
 		SelectedPID: s.pidFor(request),
-		AuthTime:    time.Now(),
+		AuthTime:    authTimeFor(request),
 		ExpiresAt:   time.Now().Add(30 * 24 * time.Hour),
 		CreatedAt:   time.Now(),
 	}
@@ -383,10 +534,16 @@ func (s *Storage) CreateAccessAndRefreshTokens(ctx context.Context, request op.T
 			}
 			return "", "", time.Time{}, err
 		}
+		if t := txnFrom(ctx); t != nil {
+			t.addRotation(currentRefreshToken, newRT)
+		}
 		return jti, newRT, exp, nil
 	}
 	if err := s.backend.SaveRefreshToken(ctx, rt); err != nil {
 		return "", "", time.Time{}, err
+	}
+	if t := txnFrom(ctx); t != nil {
+		t.addRefresh(newRT)
 	}
 	return jti, newRT, exp, nil
 }
@@ -418,17 +575,43 @@ func (s *Storage) TerminateSession(ctx context.Context, userID string, _ string)
 	return err
 }
 
-func (s *Storage) RevokeToken(ctx context.Context, tokenOrTokenID, userID, _ string) *oidc.Error {
+func (s *Storage) RevokeToken(ctx context.Context, tokenOrTokenID, userID, clientID string) *oidc.Error {
+	// Refresh tokens: zitadel resolves them through GetRefreshTokenInfo and
+	// hands us the raw value with the owner in userID. The refresh ledger
+	// must be consulted first — treating every non-empty userID as "access
+	// token jti" sent refresh revocations to the access table, revoked
+	// nothing and still answered 200 (audit #2).
+	if rec, err := s.backend.GetRefreshToken(ctx, tokenOrTokenID); err == nil {
+		owned := userID == "" || userID == strconv.FormatInt(rec.UserID, 10)
+		sameClient := clientID == "" || clientID == rec.ClientID
+		if owned && sameClient {
+			if err := s.backend.RevokeRefreshToken(ctx, tokenOrTokenID); err != nil {
+				return oidc.ErrServerError().WithParent(err)
+			}
+		}
+		return nil
+	} else if !errors.Is(err, ErrNotFound) {
+		return oidc.ErrServerError().WithParent(err)
+	}
+	// Access tokens: the engine has already decrypted/verified the token and
+	// passes its jti plus the subject it carries.
 	if userID != "" {
-		// access token revocation by jti
-		if err := s.backend.RevokeAccessToken(ctx, tokenOrTokenID); err != nil {
-			return oidc.ErrInvalidRequest().WithParent(err)
+		if rec, err := s.backend.GetAccessToken(ctx, tokenOrTokenID); err == nil {
+			owned := userID == strconv.FormatInt(rec.UserID, 10)
+			sameClient := clientID == "" || clientID == rec.ClientID
+			if owned && sameClient {
+				if err := s.backend.RevokeAccessToken(ctx, tokenOrTokenID); err != nil {
+					return oidc.ErrServerError().WithParent(err)
+				}
+			}
+			return nil
+		} else if !errors.Is(err, ErrNotFound) {
+			return oidc.ErrServerError().WithParent(err)
 		}
 		return nil
 	}
-	if err := s.backend.RevokeRefreshToken(ctx, tokenOrTokenID); err != nil {
-		return oidc.ErrInvalidRequest().WithParent(err)
-	}
+	// Unknown / already-expired token: RFC 7009 says answer 200 and do
+	// nothing; there is no ledger row to touch.
 	return nil
 }
 
@@ -465,7 +648,14 @@ func (s *Storage) SetUserinfoFromToken(ctx context.Context, userinfo *oidc.UserI
 	if !rec.RevokedAt.IsZero() {
 		return errors.New("oidc: token revoked")
 	}
-	return s.fillUserinfo(ctx, userinfo, rec.UserID, rec.SelectedPID, rec.Scopes)
+	if err := s.fillUserinfo(ctx, userinfo, rec.UserID, rec.SelectedPID, rec.Scopes); err != nil {
+		return err
+	}
+	// WZBC Launcher deserializes Yggdrasil Connect userinfo/ID-token into
+	// YggdrasilConnectClaims whose `aud` is required; the userinfo body has no
+	// JWT envelope to supply it, so it is carried as an explicit claim (audit #22).
+	userinfo.Claims["aud"] = s.tokenAudience(rec.ClientID)
+	return nil
 }
 
 func (s *Storage) SetIntrospectionFromToken(ctx context.Context, resp *oidc.IntrospectionResponse, tokenID, subject, clientID string) error {
@@ -473,9 +663,26 @@ func (s *Storage) SetIntrospectionFromToken(ctx context.Context, resp *oidc.Intr
 	if err != nil {
 		return err
 	}
-	resp.Active = rec.RevokedAt.IsZero() && time.Now().Before(rec.ExpiresAt)
-	_ = subject
+	// zitadel's introspection handler forces Active=true whenever this method
+	// returns nil, so an inactive token must return an error (the response is
+	// then sent with the fields set so far, i.e. active:false) — audit #3.
+	if !rec.RevokedAt.IsZero() || !time.Now().Before(rec.ExpiresAt) {
+		return errors.New("oidc: access token is revoked or expired")
+	}
+	if subject != "" && subject != strconv.FormatInt(rec.UserID, 10) {
+		return errors.New("oidc: access token subject mismatch")
+	}
 	_ = clientID
+	resp.Active = true
+	resp.Scope = rec.Scopes
+	resp.ClientID = rec.ClientID
+	resp.TokenType = "Bearer"
+	resp.Expiration = oidc.FromTime(rec.ExpiresAt)
+	resp.IssuedAt = oidc.FromTime(rec.CreatedAt)
+	resp.Subject = strconv.FormatInt(rec.UserID, 10)
+	resp.Audience = oidc.Audience(s.tokenAudience(rec.ClientID))
+	resp.Issuer = s.issuer
+	resp.JWTID = rec.JTI
 	return nil
 }
 
@@ -485,7 +692,15 @@ func (s *Storage) SetUserinfoFromRequest(ctx context.Context, userinfo *oidc.Use
 	if tr, ok := request.(op.TokenRequest); ok {
 		pid = s.pidFor(tr)
 	}
-	return s.fillUserinfo(ctx, userinfo, subjectUID(request.GetSubject()), pid, scopes)
+	if err := s.fillUserinfo(ctx, userinfo, subjectUID(request.GetSubject()), pid, scopes); err != nil {
+		return err
+	}
+	aud := request.GetAudience()
+	if len(aud) == 0 {
+		aud = s.tokenAudience(request.GetClientID())
+	}
+	userinfo.Claims["aud"] = aud
+	return nil
 }
 
 // GetPrivateClaimsFromRequest (op.CanGetPrivateClaimsFromRequest) fills
@@ -502,6 +717,19 @@ func (s *Storage) GetPrivateClaimsFromScopes(context.Context, string, string, []
 }
 
 func (s *Storage) privateClaims(ctx context.Context, uid, pid int64, scopes []string) (map[string]any, error) {
+	// Profile claims follow the granted Yggdrasil profile scopes:
+	//   openid only          -> neither claim
+	//   Read (with or without Select) -> availableProfiles only
+	//   Select               -> availableProfiles + selectedProfile (the real
+	//                           SJMCL/WZBC launchers request Select without Read
+	//                           yet read both, so Select implies availability)
+	// SelectedProfile additionally requires the token's bound pid to match a
+	// profile still owned by the user (audit #20).
+	canSelect := hasAnyScope(scopes, ScopeYggdrasilSelect)
+	canRead := hasAnyScope(scopes, ScopeYggdrasilRead)
+	if !canSelect && !canRead {
+		return map[string]any{}, nil
+	}
 	players, err := s.profiles.Players(ctx, uid)
 	if err != nil {
 		return nil, err
@@ -511,7 +739,7 @@ func (s *Storage) privateClaims(ctx context.Context, uid, pid int64, scopes []st
 	for _, p := range players {
 		entry := map[string]string{"id": p.UUID, "name": p.Name}
 		avail = append(avail, entry)
-		if p.ID == pid {
+		if canSelect && p.ID == pid {
 			sel := map[string]string{"id": p.UUID, "name": p.Name}
 			selected = sel
 		}
@@ -521,6 +749,17 @@ func (s *Storage) privateClaims(ctx context.Context, uid, pid int64, scopes []st
 		claims["selectedProfile"] = selected
 	}
 	return claims, nil
+}
+
+func hasAnyScope(scopes []string, want string) bool {
+	for _, sc := range scopes {
+		for _, field := range strings.Fields(sc) {
+			if field == want {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func (s *Storage) fillUserinfo(ctx context.Context, userinfo *oidc.UserInfo, uid, pid int64, scopes []string) error {
@@ -576,29 +815,30 @@ func (s *Storage) GetDeviceAuthorizatonState(ctx context.Context, clientID, devi
 	if rec.ClientID != clientID {
 		return nil, ErrNotFound
 	}
-	if rec.Done && !rec.Denied {
-		// Single-use redemption (review P2: the code stayed replayable within
-		// its lifetime — each poll minted a fresh access+refresh pair). The
-		// approved row is consumed atomically on first successful read; any
-		// later poll sees not-found and errors as expired/invalid.
-		if err := s.backend.ConsumeDeviceAuth(ctx, deviceCode); err != nil {
-			return nil, err
-		}
-	}
+	// Read-only: this runs before the engine authenticates the client and
+	// before token issuance, so consuming here let an unauthenticated poll
+	// burn the grant (#4b) and let a failed issuance lose it (#17). The
+	// single-use redemption now happens atomically in claimDeviceGrant.
+	//
+	// An approved grant past its expiry must not be redeemable: the engine
+	// checks Done before Expires (zitadel device.go CheckDeviceAuthorization
+	// State), so report it as not-done and let the engine answer
+	// expired_token (#4a).
+	expired := time.Now().After(rec.ExpiresAt)
 	state := &op.DeviceAuthorizationState{
 		ClientID: rec.ClientID,
 		Audience: s.tokenAudience(rec.ClientID),
 		Scopes:   rec.Scopes,
 		Expires:  rec.ExpiresAt,
-		Done:     rec.Done,
+		Done:     rec.Done && !expired,
 		Denied:   rec.Denied,
 	}
-	if rec.Done {
+	if state.Done {
 		state.Subject = strconv.FormatInt(rec.UserID, 10)
 		state.AuthTime = rec.AuthTime
 	}
 	s.mu.Lock()
-	s.devPID[state] = pidEntry{pid: rec.SelectedPID, at: time.Now()}
+	s.devPID[state] = pidEntry{pid: rec.SelectedPID, code: deviceCode, at: time.Now()}
 	s.pruneDevPIDLocked()
 	s.mu.Unlock()
 	return state, nil

@@ -621,10 +621,10 @@ func TestPasskeyRegistrationAndManagement(t *testing.T) {
 	_ = otherUID
 }
 
-// TestPasskeyLoginLifecycle covers discoverable sign-in: options, origin and
-// rate gates, signature/challenge failures, success on a TOTP account (the
-// passkey path skips the code), sign-counter clone refusal, ban and plugin
-// guard checks.
+// TestPasskeyLoginLifecycle covers discoverable sign-in: options (UV
+// required), origin and rate gates, signature/challenge failures, success on
+// a TOTP account (a UV-verified passkey skips the code), sign-counter clone
+// refusal, ban and plugin guard checks.
 func TestPasskeyLoginLifecycle(t *testing.T) {
 	f := newPasskeyFixture(t)
 	ctx := context.Background()
@@ -667,7 +667,7 @@ func TestPasskeyLoginLifecycle(t *testing.T) {
 		t.Fatalf("cross-site finish = %d %s", rec.Code, rec.Body.String())
 	}
 	beginOpts, loginCookie := f.beginPasskeyLogin(t)
-	if beginOpts.PublicKey.RPID != pkRPID || beginOpts.PublicKey.UserVerification != "preferred" || len(beginOpts.PublicKey.AllowCredentials) != 0 {
+	if beginOpts.PublicKey.RPID != pkRPID || beginOpts.PublicKey.UserVerification != "required" || len(beginOpts.PublicKey.AllowCredentials) != 0 {
 		t.Fatalf("assertion options = %+v", beginOpts.PublicKey)
 	}
 	if rec := f.do(http.MethodPost, "/api/v1/login/passkey/finish", string(va.assertionBody(beginOpts.PublicKey.Challenge, 1))); rec.Code != http.StatusUnauthorized || respErrorCode(t, rec) != i18n.MsgPasskeyVerifyFailed {

@@ -58,8 +58,10 @@ type Backend struct {
 	// burned when supplied (legacy live semantics: required + "invitation code is required").
 	RequireInvite bool
 	// OnPasswordChange fires after a successful password change (main wires
-	// OIDC grant revocation — legacy RevokeUserTokens semantics).
-	OnPasswordChange func(uid int64)
+	// OIDC grant revocation — legacy RevokeUserTokens semantics). It returns
+	// an error so a failed revocation is surfaced instead of answered as
+	// success (audit #9).
+	OnPasswordChange func(uid int64) error
 	// Limiter protects login/register from guessing (nil = off; main wires
 	// settings-panel thresholds; IP window + identifier failure lockout).
 	Limiter  *ratelimit.Limiter

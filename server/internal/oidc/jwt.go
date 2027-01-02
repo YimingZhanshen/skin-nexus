@@ -13,10 +13,14 @@ import (
 	"skin-nexus/server/internal/ygg"
 )
 
-// ScopeYggdrasilJoin is the scope that authorises a token to be used as a
-// Yggdrasil session token (game join). Launcher scope set is fixed to
-// openid/offline_access/PlayerProfiles.Select/Server.Join (both launchers).
-const ScopeYggdrasilJoin = "Yggdrasil.Server.Join"
+// Yggdrasil Connect scopes. Real launchers request openid, offline_access,
+// PlayerProfiles.Select and Server.Join; the profile Read scope is part of the
+// published scope list for read-only clients.
+const (
+	ScopeYggdrasilJoin   = "Yggdrasil.Server.Join"
+	ScopeYggdrasilSelect = "Yggdrasil.PlayerProfiles.Select"
+	ScopeYggdrasilRead   = "Yggdrasil.PlayerProfiles.Read"
+)
 
 // TokenPolicy configures access-token audience validation and the Yggdrasil
 // join-client allowlist. Audience is required for both Bearer verification and
@@ -75,8 +79,9 @@ var ErrNotJOSE = errors.New("oidc: not a JWT")
 //     exp within 60s skew;
 //   - jti present in the ledger, not revoked, and its client_id is in the
 //     configured allowlist (revocation covers password change / signout);
-//   - scope contains Yggdrasil.Server.Join (a token without join scope is not
-//     a Yggdrasil credential at all);
+//   - scope contains both Yggdrasil.Server.Join and
+//     Yggdrasil.PlayerProfiles.Select (a token without either is not a
+//     Yggdrasil credential at all);
 //   - the returned ygg.Token uses the normalised key "jti:<jti>" as
 //     AccessToken so join sessions stay short-keyed.
 func NewYggTokenResolver(backend Backend, issuer string, pub *rsa.PublicKey, policy TokenPolicy) func(context.Context, string) (ygg.Token, error) {
@@ -200,14 +205,17 @@ func verifyJWT(ctx context.Context, backend Backend, issuer string, pub *rsa.Pub
 	if forYggdrasil && !policy.allowsClient(rec.ClientID) {
 		return zero, jwtClaims{}, ygg.ErrTokenInvalid
 	}
-	// Join-scope gate. The ledger record is authoritative: zitadel v3 JWT
-	// access tokens may omit the "scope" claim entirely (CreateJWT never sets
-	// Scopes), so the claim is only a fallback.
+	// Yggdrasil scope gate. Both join and profile-select are required: an
+	// access token that was never allowed to pick a player profile must not be
+	// usable against the Yggdrasil API. The ledger record is authoritative:
+	// zitadel v3 JWT access tokens may omit the "scope" claim entirely
+	// (CreateJWT never sets Scopes), so the claim is only a fallback.
 	if forYggdrasil {
-		granted := scopeGranted(claims.Scope, ScopeYggdrasilJoin) ||
-			scopeGranted(strings.Join(rec.Scopes, " "), ScopeYggdrasilJoin)
-		if !granted {
-			return zero, jwtClaims{}, ygg.ErrTokenInvalid
+		ledgerScopes := strings.Join(rec.Scopes, " ")
+		for _, want := range []string{ScopeYggdrasilJoin, ScopeYggdrasilSelect} {
+			if !scopeGranted(claims.Scope, want) && !scopeGranted(ledgerScopes, want) {
+				return zero, jwtClaims{}, ygg.ErrTokenInvalid
+			}
 		}
 	}
 	return rec, claims, nil

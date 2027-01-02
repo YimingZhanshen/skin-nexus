@@ -501,8 +501,12 @@ func (a *API) handleValidate(w http.ResponseWriter, r *http.Request) {
 	}
 	accesslog.MarkCredential(r.Context(), req.AccessToken)
 	if err := a.svc.Validate(r.Context(), req.AccessToken, req.ClientToken); err != nil {
+		detail := "invalid_token"
+		if errors.Is(err, ErrEmailUnverified) {
+			detail = "email_unverified"
+		}
 		a.accessLog(r, accesslog.Entry{Kind: accesslog.YggValidate,
-			Outcome: accesslog.OutcomeFail, Detail: "invalid_token"})
+			Outcome: accesslog.OutcomeFail, Detail: detail})
 		writeError(w, http.StatusForbidden, "ForbiddenOperationException", "Invalid token.")
 		return
 	}

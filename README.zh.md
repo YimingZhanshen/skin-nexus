@@ -240,7 +240,7 @@ CI（`.github/workflows/ci.yml`）还包含 race 测试、六套数据库的组�
 | 看改了什么、何时改的 | [`docs/CHANGELOG.md`](docs/CHANGELOG.md) |
 | 翻知识手册 | [docs.skin.yimingzhanshen.cn/handbook](https://docs.skin.yimingzhanshen.cn/handbook/) |
 
-当前版本：v0.7.0。最近一次变更（2027-01-02）：合并 V4 界面改版（四种天色、零抖动导航、更衣间、皮肤库、场景合影、插件天色跟随），恢复通用中文首页标语，样例主题包换成虚构插画，修复 OIDC 设备码验证链接为相对路径导致启动器无法打开的问题；完整历史见 [docs/CHANGELOG.md](docs/CHANGELOG.md)。
+当前版本：v0.7.0。最近一次变更（2027-01-02）：合并 V4 界面改版（四种天色、零抖动导航、更衣间、皮肤库、场景合影、插件天色跟随），恢复通用中文首页标语，样例主题包换成虚构插画，修复 OIDC 设备码验证链接为相对路径导致启动器无法打开的问题，并完成登录到进服链路与账号安全的全量审计修复（令牌生命周期、通行密钥用户验证、密码与两步验证限流/吊销、插件路由错误契约、启动器插件错误码）；随后按 SJMCL 与 WZBC Launcher 源码对齐 OIDC 作用域、档案 claims、设备审批与删角吊销语义；完整历史见 [docs/CHANGELOG.md](docs/CHANGELOG.md)。
 
 ## 贡献与许可
 

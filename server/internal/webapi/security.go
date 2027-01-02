@@ -92,6 +92,44 @@ func (b *Backend) requireRecentAuth(w http.ResponseWriter, r *http.Request, uid 
 	return false
 }
 
+// Session-scoped endpoints that re-verify a password or a TOTP code are
+// password-guessing surfaces just like /login (audit #8): without the shared
+// limiter a hijacked session could brute-force the account password here
+// while /login was locked. Buckets are per account *and* per action so one
+// locked form does not deny the others to the legitimate owner.
+func sensitiveLimitKey(action string, uid int64) string {
+	return "sec:" + action + ":" + strconv.FormatInt(uid, 10)
+}
+
+// sensitiveLocked answers 429 (with Retry-After) while the (account, action)
+// failure bucket is locked; returns true when the handler must stop.
+func (b *Backend) sensitiveLocked(w http.ResponseWriter, action string, uid int64) bool {
+	if b.Limiter == nil {
+		return false
+	}
+	key := sensitiveLimitKey(action, uid)
+	if !b.Limiter.Locked(key) {
+		return false
+	}
+	ra := int(b.Limiter.RetryAfter(key).Seconds()) + 1
+	w.Header().Set("Retry-After", strconv.Itoa(ra))
+	writeErrExtras(w, http.StatusTooManyRequests, "too many attempts, try again later",
+		i18n.MsgRateLimited, map[string]any{"retry_after_seconds": ra})
+	return true
+}
+
+func (b *Backend) sensitiveFailed(action string, uid int64) {
+	if b.Limiter != nil {
+		b.Limiter.Fail(sensitiveLimitKey(action, uid))
+	}
+}
+
+func (b *Backend) sensitiveSucceeded(action string, uid int64) {
+	if b.Limiter != nil {
+		b.Limiter.Succeed(sensitiveLimitKey(action, uid))
+	}
+}
+
 // POST /api/v1/me/2fa/setup {password} — generate a pending secret (not yet
 // enabled) and return it with the otpauth URI for the QR code.
 func (b *Backend) handleTOTPSetup(w http.ResponseWriter, r *http.Request) {
@@ -107,15 +145,20 @@ func (b *Backend) handleTOTPSetup(w http.ResponseWriter, r *http.Request) {
 		writeErrCode(w, http.StatusBadRequest, "invalid JSON", i18n.MsgBadBody)
 		return
 	}
+	if b.sensitiveLocked(w, "totp-setup", uid) {
+		return
+	}
 	ok, err := b.Store.VerifyPassword(r.Context(), uid, req.Password)
 	if err != nil {
 		writeInternal(r, w, err)
 		return
 	}
 	if !ok {
+		b.sensitiveFailed("totp-setup", uid)
 		writeErrCode(w, http.StatusForbidden, "current password is incorrect", i18n.MsgCurrentPassword)
 		return
 	}
+	b.sensitiveSucceeded("totp-setup", uid)
 	enabled, err := b.Store.TOTPEnabled(r.Context(), uid)
 	if err != nil {
 		writeInternal(r, w, err)
@@ -168,6 +211,9 @@ func (b *Backend) handleTOTPEnable(w http.ResponseWriter, r *http.Request) {
 		writeErrCode(w, http.StatusBadRequest, "invalid JSON", i18n.MsgBadBody)
 		return
 	}
+	if b.sensitiveLocked(w, "totp-enable", uid) {
+		return
+	}
 	enabled, err := b.Store.TOTPEnabled(r.Context(), uid)
 	if err != nil {
 		writeInternal(r, w, err)
@@ -193,6 +239,7 @@ func (b *Backend) handleTOTPEnable(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !ok {
+		b.sensitiveFailed("totp-enable", uid)
 		writeErrCode(w, http.StatusForbidden, "invalid verification code", i18n.MsgTotpInvalid)
 		return
 	}
@@ -207,6 +254,7 @@ func (b *Backend) handleTOTPEnable(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
+	b.sensitiveSucceeded("totp-enable", uid)
 	codes, err := totp.GenerateBackupCodes(totp.BackupCodeCount)
 	if err != nil {
 		_, _ = b.Store.DisableTOTP(r.Context(), uid)
@@ -241,15 +289,20 @@ func (b *Backend) handleTOTPDisable(w http.ResponseWriter, r *http.Request) {
 		writeErrCode(w, http.StatusBadRequest, "invalid JSON", i18n.MsgBadBody)
 		return
 	}
+	if b.sensitiveLocked(w, "totp-disable", uid) {
+		return
+	}
 	ok, err := b.Store.VerifyPassword(r.Context(), uid, req.Password)
 	if err != nil {
 		writeInternal(r, w, err)
 		return
 	}
 	if !ok {
+		b.sensitiveFailed("totp-disable", uid)
 		writeErrCode(w, http.StatusForbidden, "current password is incorrect", i18n.MsgCurrentPassword)
 		return
 	}
+	b.sensitiveSucceeded("totp-disable", uid)
 	enabled, err := b.Store.TOTPEnabled(r.Context(), uid)
 	if err != nil {
 		writeInternal(r, w, err)
@@ -264,6 +317,17 @@ func (b *Backend) handleTOTPDisable(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	_ = b.Store.InsertNotification(r.Context(), uid, store.NotifSecurityTOTPDisabled, 0, "")
+	// Dropping the second factor is a security downgrade: sessions opened on
+	// other devices under the old protection must not keep riding on it.
+	// The caller's own session (which just re-proved the password) stays.
+	if err := b.Store.DeleteUserSessionsExcept(r.Context(), uid, sessionCookieValue(r)); err != nil {
+		b.Store.InsertAudit(r.Context(), uid, "totp_disable_session_purge_failed", map[string]any{"error": err.Error()})
+		slog.Warn("webapi: totp disabled but session purge failed", "uid", uid, "error", err)
+		writeErrExtras(w, http.StatusInternalServerError,
+			"two-factor authentication was disabled, but signing out other sessions failed; sign out and sign in again",
+			i18n.MsgInternal, map[string]any{"totp_disabled": true})
+		return
+	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
@@ -281,15 +345,20 @@ func (b *Backend) handleTOTPBackupCodes(w http.ResponseWriter, r *http.Request) 
 		writeErrCode(w, http.StatusBadRequest, "invalid JSON", i18n.MsgBadBody)
 		return
 	}
+	if b.sensitiveLocked(w, "totp-backup-codes", uid) {
+		return
+	}
 	ok, err := b.Store.VerifyPassword(r.Context(), uid, req.Password)
 	if err != nil {
 		writeInternal(r, w, err)
 		return
 	}
 	if !ok {
+		b.sensitiveFailed("totp-backup-codes", uid)
 		writeErrCode(w, http.StatusForbidden, "current password is incorrect", i18n.MsgCurrentPassword)
 		return
 	}
+	b.sensitiveSucceeded("totp-backup-codes", uid)
 	enabled, err := b.Store.TOTPEnabled(r.Context(), uid)
 	if err != nil {
 		writeInternal(r, w, err)
@@ -332,12 +401,16 @@ func (b *Backend) handleReauth(w http.ResponseWriter, r *http.Request) {
 		writeErrCode(w, http.StatusBadRequest, "invalid JSON", i18n.MsgBadBody)
 		return
 	}
+	if b.sensitiveLocked(w, "reauth", uid) {
+		return
+	}
 	ok, err := b.Store.VerifyPassword(r.Context(), uid, req.Password)
 	if err != nil {
 		writeInternal(r, w, err)
 		return
 	}
 	if !ok {
+		b.sensitiveFailed("reauth", uid)
 		writeErrCode(w, http.StatusForbidden, "current password is incorrect", i18n.MsgCurrentPassword)
 		return
 	}
@@ -358,6 +431,7 @@ func (b *Backend) handleReauth(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if !ok {
+			b.sensitiveFailed("reauth", uid)
 			writeErrCode(w, http.StatusForbidden, "invalid verification code", i18n.MsgTotpInvalid)
 			return
 		}
@@ -366,6 +440,7 @@ func (b *Backend) handleReauth(w http.ResponseWriter, r *http.Request) {
 		writeInternal(r, w, err)
 		return
 	}
+	b.sensitiveSucceeded("reauth", uid)
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 

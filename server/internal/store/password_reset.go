@@ -83,6 +83,52 @@ func (m *Mysql) ConsumePasswordResetToken(ctx context.Context, tokenHash string)
 	return uid, nil
 }
 
+// ResetPasswordWithToken claims a single-use reset token and writes the new
+// password hash in ONE transaction (audit #9): a failure while storing the
+// password rolls the claim back, so the emailed link is not burned while the
+// credential stays unchanged. Conversely a concurrent replay of the same link
+// still finds the token claimed, because the UPDATE ... used_at IS NULL is the
+// serialization point in every engine.
+func (m *Mysql) ResetPasswordWithToken(ctx context.Context, tokenHash, newHash string) (int64, error) {
+	now := m.now().UTC()
+	tx, err := m.db.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback()
+	res, err := tx.ExecContext(ctx,
+		`UPDATE password_reset_tokens SET used_at = ?
+		  WHERE token_hash = ? AND used_at IS NULL AND expires_at > ?`,
+		now, tokenHash, now)
+	if err != nil {
+		return 0, err
+	}
+	if n, _ := res.RowsAffected(); n != 1 {
+		return 0, ErrNotFound
+	}
+	var uid int64
+	if err := tx.QueryRowContext(ctx,
+		`SELECT uid FROM password_reset_tokens WHERE token_hash = ?`, tokenHash).
+		Scan(&uid); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return 0, ErrNotFound
+		}
+		return 0, err
+	}
+	upd, err := tx.ExecContext(ctx,
+		`UPDATE users SET password = ?, password_algo = 'argon2id' WHERE id = ?`, newHash, uid)
+	if err != nil {
+		return 0, err
+	}
+	if n, _ := upd.RowsAffected(); n != 1 {
+		return 0, ErrNotFound
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, err
+	}
+	return uid, nil
+}
+
 // UserByEmail resolves an email address to a uid (case-insensitive). Legacy
 // MySQL folded it through the general_ci column collation; LOWER() keeps the
 // same match on PostgreSQL's case-sensitive default and is a no-op on the

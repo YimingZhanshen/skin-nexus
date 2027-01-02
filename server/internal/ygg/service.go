@@ -132,6 +132,12 @@ type Service struct {
 	// store lookup. Phase-2 dual-state: the OIDC layer injects a resolver
 	// that also accepts signed JWTs (phase-2 dual-state).
 	resolve func(ctx context.Context, access string) (Token, error)
+	// OnSignOut, when set, revokes credentials that live outside the opaque
+	// token store — currently the OIDC access/refresh ledger. Signout is the
+	// launcher's "kill everything for this account" call, so leaving a JWT
+	// minted by the OIDC layer alive would let the same launcher token keep
+	// joining after a successful signout. Nil = OIDC disabled.
+	OnSignOut func(ctx context.Context, uid int64) error
 	// RequireVerification gates join on email_verified (fork's
 	// require_verification setting). Default off: without a verification
 	// mail flow the gate is a dead end for every new user; the P1 mail flow
@@ -518,6 +524,12 @@ func (s *Service) Refresh(ctx context.Context, accessToken, clientToken string, 
 	// Ownership gate (review P2: a token holder could select ANY player UUID
 	// and inherit its pid — foreign-profile binding + existence oracle).
 	if selectPID != 0 {
+		// authlib-injector: selecting a profile on refresh is only allowed when
+		// the original token is not bound to one. A bound token may repeat its
+		// own selection, but must never be rebound to another owned profile.
+		if old.SelectedPID != 0 && selectPID != old.SelectedPID {
+			return Token{}, nil, ErrPlayerMismatch
+		}
 		mine, err := s.store.PlayersByUID(ctx, old.UserID)
 		if err != nil {
 			return Token{}, nil, ErrTokenInvalid
@@ -585,6 +597,20 @@ func (s *Service) Validate(ctx context.Context, accessToken, clientToken string)
 	if !s.accountAccessAllowed(ctx, t.UserID) {
 		return ErrTokenInvalid
 	}
+	// A token can outlive the account's eligibility: issued while the gate
+	// was off / inside the grace window, or through the OIDC device flow.
+	// Validate is what launchers and the server use to ask "may this token
+	// play?", so it must give the same answer Join gives instead of sending
+	// a pending account all the way to the game only to be refused there.
+	if s.requireVerification(ctx) {
+		u, err := s.store.UserByID(ctx, t.UserID)
+		if err != nil {
+			return ErrTokenInvalid
+		}
+		if s.verificationBlocks(ctx, u) {
+			return ErrEmailUnverified
+		}
+	}
 	return nil
 }
 
@@ -600,7 +626,20 @@ func (s *Service) SignOut(ctx context.Context, username, password string) {
 		return
 	}
 	if ok, _, err := s.verifyLauncherPassword(ctx, u.ID, password); err == nil && ok {
-		_ = s.store.InvalidateUserTokens(ctx, u.ID)
+		if err := s.store.InvalidateUserTokens(ctx, u.ID); err != nil {
+			if s.Audit != nil {
+				s.Audit(ctx, u.ID, "ygg_signout_token_revoke_failed", map[string]any{"error": err.Error()})
+			}
+			slog.Warn("ygg signout: revoke tokens", "uid", u.ID, "error", err)
+		}
+		if s.OnSignOut != nil {
+			if err := s.OnSignOut(ctx, u.ID); err != nil {
+				if s.Audit != nil {
+					s.Audit(ctx, u.ID, "ygg_signout_oidc_revoke_failed", map[string]any{"error": err.Error()})
+				}
+				slog.Warn("ygg signout: revoke OIDC tokens", "uid", u.ID, "error", err)
+			}
+		}
 	}
 }
 
@@ -682,7 +721,9 @@ func (s *Service) totpHint(lang string) string {
 // Fork behavior preserved: unverified email may not join (ErrEmailUnverified).
 // Dual-state: the access token may be an OIDC JWT (authlib-injector joins with
 // the OAuth access token). The player must belong to the token owner and match
-// the token's selected profile (legacy player.not-match semantics).
+// the token's selected profile (legacy player.not-match semantics). Every
+// token must be bound to a profile: an unbound legacy or OIDC token is not a
+// join credential (authlib-injector: selectedProfile must match the token).
 func (s *Service) Join(ctx context.Context, accessToken, playerUUID, serverID, serverIP string) error {
 	t, err := s.resolve(ctx, accessToken)
 	if err != nil || t.Invalidated || s.now().After(t.ExpiresAt) {
@@ -702,7 +743,7 @@ func (s *Service) Join(ctx context.Context, accessToken, playerUUID, serverID, s
 	if err != nil || p.UID != t.UserID {
 		return ErrPlayerMismatch // legacy: player.not-match / not owned
 	}
-	if t.SelectedPID != 0 && p.ID != t.SelectedPID {
+	if t.SelectedPID == 0 || p.ID != t.SelectedPID {
 		return ErrPlayerMismatch
 	}
 	if s.JoinGuard != nil {

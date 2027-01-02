@@ -32,7 +32,9 @@ func statFile(p string) (int64, error) {
 // handleProfileUpdate: PUT /api/v1/me/profile {nickname?, email?}
 //   - nickname: nickRe + unique; email: mailRe + unique (dup → 409)
 //   - email change resets email_verified (blessing semantics: a new address
-//     must re-verify before a verification gate lets them join)
+//     must re-verify before a verification gate lets them join); the store
+//     clears the flag atomically in the same UPDATE and only when the address
+//     actually differs, so re-submitting the current address keeps it verified
 func (b *Backend) handleProfileUpdate(w http.ResponseWriter, r *http.Request) {
 	uid, err := b.currentUser(r)
 	if err != nil {
@@ -93,10 +95,6 @@ func (b *Backend) handleProfileUpdate(w http.ResponseWriter, r *http.Request) {
 			}
 			writeInternal(r, w, err)
 			return
-		}
-		// New address = unverified (blessing parity).
-		if err := b.Store.SetEmailVerified(r.Context(), uid, false); err != nil {
-			b.Store.InsertAudit(r.Context(), uid, "profile_email_unverify_failed", map[string]any{"error": err.Error()})
 		}
 	}
 	b.Store.InsertAudit(r.Context(), uid, "profile_update", map[string]any{

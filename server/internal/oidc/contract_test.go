@@ -193,6 +193,17 @@ func (m *memBackend) RotateRefreshToken(_ context.Context, old, newRec RefreshTo
 	return nil
 }
 
+func (m *memBackend) UnrotateRefreshToken(_ context.Context, oldToken, newToken string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if r, ok := m.refresh[oldToken]; ok && r.Revoked {
+		r.Revoked = false
+		m.refresh[oldToken] = r
+	}
+	delete(m.refresh, newToken)
+	return nil
+}
+
 func (m *memBackend) RevokeRefreshToken(_ context.Context, token string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -283,6 +294,20 @@ func (m *memBackend) ConsumeDeviceAuth(_ context.Context, code string) error {
 			break
 		}
 	}
+	return nil
+}
+
+func (m *memBackend) RestoreDeviceAuth(_ context.Context, rec DeviceAuthRecord) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if _, exists := m.devices[rec.DeviceCode]; exists {
+		return nil
+	}
+	if other, taken := m.byUser[rec.UserCode]; taken && other != rec.DeviceCode {
+		return ErrDuplicateUserCode
+	}
+	m.devices[rec.DeviceCode] = rec
+	m.byUser[rec.UserCode] = rec.DeviceCode
 	return nil
 }
 

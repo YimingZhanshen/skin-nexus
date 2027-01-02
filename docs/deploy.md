@@ -263,6 +263,8 @@ app 进程能看到哪些变量，取决于 compose 文件里 `environment:` 段
 
 > 升级提示：本版本对 access token 启用了 audience 校验。升级前签发的 access token 会失效，启动器用 refresh token 换新即可（refresh token 是不透明库表记录，不受影响）；用户无需重新登录。
 
+> OIDC 授权按角色绑定：经 `/api/yggdrasil` 使用的 OAuth access token 必须同时带 `Yggdrasil.Server.Join` 与 `Yggdrasil.PlayerProfiles.Select`，`join` 拒绝未绑定角色或绑定角色已删除的令牌；`refresh` 不能把已绑定令牌改绑到其他角色。设备码审批对多角色账号要求在 `/device` 页选择角色（单角色自动绑定，无角色拒绝）。在面板或玩家自助删除角色，会在同一事务吊销绑定该角色的 OIDC access/refresh 授权，对应启动器需要重新登录选角；其他角色授权不受影响。升级无需数据迁移，legacy Yggdrasil 密码登录与 `ygg_tokens` 行为不变。
+
 **MUA Union 联盟模块**（真源在「管理 → 站点设置」；env 仅作首次初始值 / 面板为空时回退）
 
 | 变量 | 必填性 | 默认（源码 / 镜像内） | 说明 |
@@ -989,12 +991,13 @@ docker compose exec skin-nexus /app/skin-nexus backup --out /data/backups/pre-up
   域名会使已登记的通行密钥全部失效**（凭据绑定原主机名），玩家需在新域名下重新登记。
 - **玩家侧**：个人资料 → 账号安全 → 「通行密钥」可添加、重命名、删除；开启 `passkey_enabled` 且浏览器
   支持 WebAuthn 时，登录卡出现「使用通行密钥登录」。登记要求可发现凭据（resident key）、
-  attestation `none`、UV preferred；每次登记前需 10 分钟内通过密码（开启两步验证时连同验证码）复核。
+  attestation `none`、UV required；每次登记前需 10 分钟内通过密码（开启两步验证时连同验证码）复核。
   删除最后一个通行密钥受「最后登录方式」守卫：账号无密码且无第三方绑定时拒绝（409
   `passkey.last_method`）。
 - **登录**：`POST /api/v1/login/passkey/begin` 与 `/finish`（匿名、按 IP 滑动窗口限流 + 失败锁定，
-  `skin_pk` HttpOnly cookie 绑定 5 分钟单次 ceremony，校验同源）。**通行密钥登录跳过两步验证**
-  （强持有 + 用户验证），但仍过封禁检查与 `auth.login.check` 插件 guard。签名计数必须前进，计数不增
+  `skin_pk` HttpOnly cookie 绑定 5 分钟单次 ceremony，校验同源）。登记与登录仪式都要求用户验证
+  （UV，如指纹、面容、Windows Hello）：**只有断言通过 UV 的通行密钥登录才跳过两步验证**，
+  不带 UV 的断言会被拒绝且不发会话，仍过封禁检查与 `auth.login.check` 插件 guard。签名计数必须前进，计数不增
   按疑似克隆拒绝登录（401 `passkey.verification_failed`，写审计 `passkey_clone_detected`），且不更新
   上次使用时间。Yggdrasil / 启动器登录不受影响。
 - **管理逃生口**：「管理 → 用户管理」新增「通行密钥」列（数量）；玩家丢了设备可在对应行点

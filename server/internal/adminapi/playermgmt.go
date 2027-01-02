@@ -117,6 +117,15 @@ func (b *Backend) handleAdminPlayerRename(w http.ResponseWriter, r *http.Request
 		b.OnPlayerRenamed(after.UUID, after.Name)
 	}
 	published()
+	if b.plugins != nil && b.plugins.Host != nil {
+		// Admin panel renames are the same player.renamed event as the user
+		// path (account.Service.RenamePlayer): plugins must not miss a rename
+		// just because an administrator performed it.
+		b.plugins.Host.EmitEvent(r.Context(), "player.renamed", plugin.EventPayload{
+			UserID: before.UID, PlayerID: pid, PlayerName: after.Name, IP: ygg.ClientIP(r),
+			Data: map[string]any{"oldName": rename.PreviousName},
+		})
+	}
 	b.Store.InsertAudit(r.Context(), actorUID(r), "admin_player_rename",
 		map[string]any{"pid": pid, "from": rename.PreviousName, "to": after.Name, "uuid": after.UUID})
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "uuid": after.UUID})
@@ -153,6 +162,18 @@ func (b *Backend) handleAdminPlayerOwner(w http.ResponseWriter, r *http.Request)
 	if before.UID == req.UID {
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "unchanged": true})
 		return
+	}
+	if b.plugins != nil && b.plugins.Host != nil {
+		// Re-homing a character hands another account its skin, cape and
+		// username across servers; plugins get the same veto they already
+		// have over renames.
+		if err := b.plugins.Host.CheckGuard(r.Context(), "player.owner.check", plugin.EventPayload{
+			UserID: before.UID, PlayerID: pid, PlayerName: before.Name, IP: ygg.ClientIP(r),
+			Data: map[string]any{"fromUID": before.UID, "toUID": req.UID},
+		}); err != nil {
+			writeDomain(w, http.StatusForbidden, err, account.CodeForbidden)
+			return
+		}
 	}
 	if err := b.Store.AdminSetPlayerOwner(r.Context(), pid, req.UID); err != nil {
 		writeErrCode(w, http.StatusInternalServerError, "update failed", i18n.MsgInternal)
@@ -215,6 +236,16 @@ func (b *Backend) handleAdminPlayerDelete(w http.ResponseWriter, r *http.Request
 		writeErrCode(w, http.StatusBadRequest, "bad id", i18n.MsgBadID)
 		return
 	}
+	// Read the owner before the row disappears so player.deleted carries the
+	// same userId the user-initiated delete emits.
+	before, err := b.Store.PlayerByID(r.Context(), pid)
+	if errors.Is(err, store.ErrNotFound) {
+		writeErrCode(w, http.StatusNotFound, "player not found", account.CodeNotFound)
+		return
+	} else if err != nil {
+		writeErrCode(w, http.StatusInternalServerError, "db error", i18n.MsgInternal)
+		return
+	}
 	write, published := store.OrderProfileCommit(r.Context())
 	defer published()
 	uuid, name, err := b.Store.AdminDeletePlayer(write, pid)
@@ -229,6 +260,11 @@ func (b *Backend) handleAdminPlayerDelete(w http.ResponseWriter, r *http.Request
 		b.OnPlayerDeleted(uuid, name)
 	}
 	published()
+	if b.plugins != nil && b.plugins.Host != nil {
+		b.plugins.Host.EmitEvent(r.Context(), "player.deleted", plugin.EventPayload{
+			UserID: before.UID, PlayerID: pid, PlayerName: name, UUID: uuid, IP: ygg.ClientIP(r),
+		})
+	}
 	b.Store.InsertAudit(r.Context(), actorUID(r), "admin_player_delete",
 		map[string]any{"pid": pid, "name": name, "uuid": uuid})
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})

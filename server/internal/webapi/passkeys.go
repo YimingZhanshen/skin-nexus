@@ -6,9 +6,11 @@ package webapi
 // cookies, the single-use ceremony rows, the sign-counter clone check, the
 // last-login-method guard and the login tail.
 //
-// Passkey sign-in skips the TOTP step: the assertion is a strong possession +
-// user-verification proof, so issuing a session directly is the documented
-// behaviour (docs/deploy.md).
+// Passkey sign-in skips the TOTP step, but only because every ceremony
+// requires user verification (UV) in addition to possession of the credential.
+// go-webauthn only enforces the UV flag when the stored ceremony session says
+// VerificationRequired, so both registration and assertion ceremonies request
+// it explicitly; a UV-less authenticator must never yield a session.
 
 import (
 	"context"
@@ -309,7 +311,7 @@ func (b *Backend) handlePasskeyRegisterBegin(w http.ResponseWriter, r *http.Requ
 		webauthn.WithAuthenticatorSelection(protocol.AuthenticatorSelection{
 			ResidentKey:        protocol.ResidentKeyRequirementRequired,
 			RequireResidentKey: protocol.ResidentKeyRequired(),
-			UserVerification:   protocol.VerificationPreferred,
+			UserVerification:   protocol.VerificationRequired,
 		}),
 		webauthn.WithExclusions(webauthn.Credentials(pu.creds).CredentialDescriptors()),
 		webauthn.WithConveyancePreference(protocol.PreferNoAttestation),
@@ -538,7 +540,7 @@ func (b *Backend) handlePasskeyLoginBegin(w http.ResponseWriter, r *http.Request
 			return
 		}
 	}
-	assertion, session, err := wa.BeginDiscoverableLogin(webauthn.WithUserVerification(protocol.VerificationPreferred))
+	assertion, session, err := wa.BeginDiscoverableLogin(webauthn.WithUserVerification(protocol.VerificationRequired))
 	if err != nil {
 		writeInternal(r, w, err)
 		return
@@ -561,7 +563,9 @@ func (b *Backend) handlePasskeyLoginBegin(w http.ResponseWriter, r *http.Request
 // POST /api/v1/login/passkey/finish — verify the assertion against the stored
 // credential, refuse a sign counter that did not advance (clone signal),
 // persist the new counter / last-used time and issue the session. Passkey
-// sign-in intentionally skips the TOTP step.
+// sign-in skips the TOTP step only for UV-verified assertions: the ceremony
+// requires UV, so the library refuses an assertion whose authenticator did
+// not verify the user (no session is issued in that case).
 func (b *Backend) handlePasskeyLoginFinish(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	wa, ok := b.passkeyRP(ctx)

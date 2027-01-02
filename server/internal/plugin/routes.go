@@ -121,7 +121,12 @@ func (m *Manager) Handler() http.Handler {
 
 		body, readErr := readRouteBody(w, r, entry)
 		if readErr != nil {
-			m.writePluginError(w, r, http.StatusRequestEntityTooLarge, "plugin.body_too_large", readErr.Error(), name, string(entry.tier), start)
+			status, code, msg := http.StatusBadRequest, "plugin.body_invalid", "invalid request body"
+			var bodyErr *routeBodyError
+			if errors.As(readErr, &bodyErr) {
+				status, code, msg = bodyErr.status, bodyErr.code, bodyErr.message
+			}
+			m.writePluginError(w, r, status, code, msg, name, string(entry.tier), start)
 			return
 		}
 
@@ -335,6 +340,16 @@ func (m *Manager) allowRoute(r *http.Request, e routeEntry, name string, id *Ses
 	return m.limits.allow(name+":"+e.method+" "+e.path+":"+subject, max, window)
 }
 
+// routeBodyError classifies a rejected request body so the route handler can
+// answer with an honest status: oversize is 413, malformed input is 400.
+type routeBodyError struct {
+	status  int
+	code    string
+	message string
+}
+
+func (e *routeBodyError) Error() string { return e.message }
+
 func readRouteBody(w http.ResponseWriter, r *http.Request, e routeEntry) (any, error) {
 	if r.Method == http.MethodGet || r.Method == http.MethodHead || r.Body == nil {
 		return nil, nil
@@ -353,10 +368,14 @@ func readRouteBody(w http.ResponseWriter, r *http.Request, e routeEntry) (any, e
 	r.Body = http.MaxBytesReader(w, r.Body, int64(limit))
 	raw, err := io.ReadAll(r.Body)
 	if err != nil {
-		return nil, fmt.Errorf("body exceeds %d bytes", limit)
+		var tooLarge *http.MaxBytesError
+		if errors.As(err, &tooLarge) {
+			return nil, &routeBodyError{http.StatusRequestEntityTooLarge, "plugin.body_too_large", fmt.Sprintf("body exceeds %d bytes", limit)}
+		}
+		return nil, &routeBodyError{http.StatusBadRequest, "plugin.body_invalid", "failed to read request body"}
 	}
 	if len(raw) > limit {
-		return nil, fmt.Errorf("body exceeds %d bytes", limit)
+		return nil, &routeBodyError{http.StatusRequestEntityTooLarge, "plugin.body_too_large", fmt.Sprintf("body exceeds %d bytes", limit)}
 	}
 	if len(raw) == 0 {
 		return nil, nil
@@ -367,7 +386,11 @@ func readRouteBody(w http.ResponseWriter, r *http.Request, e routeEntry) (any, e
 		dec := json.NewDecoder(strings.NewReader(string(raw)))
 		dec.UseNumber()
 		if err := dec.Decode(&v); err != nil {
-			return nil, fmt.Errorf("invalid JSON body")
+			return nil, &routeBodyError{http.StatusBadRequest, "plugin.body_invalid", "invalid JSON body"}
+		}
+		var trailing any
+		if err := dec.Decode(&trailing); !errors.Is(err, io.EOF) {
+			return nil, &routeBodyError{http.StatusBadRequest, "plugin.body_invalid", "invalid JSON body"}
 		}
 		return normalizeJSONNumber(v), nil
 	}

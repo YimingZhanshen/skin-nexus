@@ -15,6 +15,23 @@ description: "SkinNexus 变更日志：按日期倒序的迭代历史，只记�
 - `contract_test.go` 的 `TestDeviceFlowEndToEnd` 补断言：`verification_uri` 必须等于 `issuer + /device` 的绝对地址，`verification_uri_complete` 必须是同一地址带 `user_code`。验证：`go test ./internal/oidc` 通过。
 - 回归起始提交 `3977536`（2026-11-13，首次随 v0.7.0 发布）。
 
+**同日2轮（全量审计修复）**：对「启动器登录 → 选角色 → 进服」主链路及周边做了一轮只读审计，逐条实测复现后集中修复；行为变化如下。
+
+- OIDC / 启动链路：删除角色时同步吊销绑定该角色的 OIDC access/refresh 授权（legacy ygg token 仍清空 `selected_pid`），不再把玩家卡在 `player.not-match`，也不让旧令牌落到其他角色；`/oauth/revoke` 支持撤销 refresh token，`/oauth/introspect` 对已撤销或过期的 access token 返回 `active:false`、对有效令牌补齐 claims；设备码不再在客户端认证前被消费，过期的已批准设备码不可再兑换，批准时校验所选角色归属当前用户；refresh 保留原始 `AuthTime`，且新令牌写入与 ID token 签发改为同一补偿事务——签发失败会删除未交付的新 refresh、恢复旧 refresh，不再吃掉授权；密码修改/重置、管理员吊销与网页退出登录会同时吊销 OIDC 授权；`/api/yggdrasil/validate` 在邮箱验证门禁开启时与其他进服路径一致拒绝未验证账号。
+- 网页认证：通行密钥登记与登录要求 UV（`VerificationRequired`），无 UV 的断言不再被接受，也不会跳过已启用的两步验证；仅修改昵称或重复提交当前邮箱不再清除 `email_verified`；关闭两步验证、生成备份码、修改密码接入敏感操作限流，关闭两步验证后清理其余会话；改密/重置后的吊销任一步失败不再返回成功（返回 500 并带 `password_changed:true`，同时逐项写审计），重置密码先哈希再以单事务消费令牌并写入新密码；补齐新增审计动作的中英文面板标签。
+- 插件与管理事件：插件路由请求体不再把非法 JSON/尾随内容误报为 413 `plugin.body_too_large`，现为 400 `plugin.body_invalid`（超限仍 413）；账号桥未认证/无权限/不可用时返回正常 `{ok:false}` 错误信封而非抛出 503，非 `AccountError` 的内部错误不再把 `err.Error()` 原文透传给插件；管理员改名/删除角色会发出 `player.renamed` / `player.deleted` 事件，换绑角色归属前检查 `player.owner.check` 护栏（默认拒绝，放开后可执行）。`docs/plugin-spec.md`、`docs/handbook/事件总线与钩子.md` 同步更新。另在插件市场仓库修复启动器对接插件 1.0.2：业务错误码不再一律映射为 500、保留 `details` 映射、严格校验 `textureId`（缺省/null/非整数不再静默清皮肤）。
+- 数据生命周期：后台维护任务新增 `PurgeExpiredOIDC`，定期清理过期的 access/refresh/device 行以及已失效的授权请求，OIDC 四张账本不再无限增长。
+- 验证：`go build ./...`、`go vet ./...`、`go test ./... -count=1` 全部通过；`node scripts/check-docs.mjs` 与 `node scripts/check-locales.mjs` 通过。新增回归测试覆盖上述各条（`internal/oidc/lifecycle_hardening_test.go`、`internal/store/oidc_lifecycle_test.go`、`internal/webapi/{passkey_uv,profile_email,security_hardening}_test.go`、`internal/ygg/{signout_oidc,validate_gate}_test.go`、`internal/plugin/{route_body,account_error,launcher_errors}_contract_test.go`、`internal/adminapi/playermgmt_events_test.go` 等）。
+
+**同日3轮（SJMCL / WZBC Launcher 契约对齐）**：逐行对照两个玩家侧启动器的 OIDC 实现与 yggdrasil-connect 契约，修复「能登录但进不了服 / 令牌权限过宽 / 审批页与 API 不一致」的偏差。
+
+- 令牌贯通：经 `/api/yggdrasil` 解析的 OAuth access token 现在必须同时带 `Yggdrasil.Server.Join` 与 `Yggdrasil.PlayerProfiles.Select` 两项 scope，只有 `Server.Join` 不再足够；`sessionserver/join` 拒绝未绑定角色（`selectedProfile` 为 0、NULL 或已删除）的令牌，不能再借未绑定的旧令牌顶替任一自有角色；refresh 不允许把已绑定角色改绑到另一角色，未绑定的旧 refresh 仍可在首次刷新时选角，绑定令牌不传 `selectedProfile` 时保持原绑定。
+- 档案 claims：id_token 与 userinfo 的 `selectedProfile` / `availableProfiles` 改为按 scope 输出——仅 `Select`（带可选 `Read`）给 `availableProfiles` + 已绑定的 `selectedProfile`，仅 `Read` 只给 `availableProfiles`，两者皆无则都不给；userinfo 补 `aud`（与 id_token 同源，为 `[站点 Yggdrasil audience, client_id]`），WZBC Launcher 的 `YggdrasilConnectClaims` 可正常反序列化；id_token 的 `aud` 在传入 audience resolver 为空列表时回退到共享 client 的 audience。
+- 设备审批：多角色账号在 `/device` 页面必须选一个所属角色，对应 POST 与 `/api/v1/oidc/device/submit` 同规则；单角色自动绑定；零角色拒绝。所有校验都在把设备码置为已批准之前完成，无 JS 回退页与直接调 API 都无法再批准出没有 `selectedProfile` 的令牌。
+- 删角吊销：管理员删除角色（及用户自助删除自己的角色）在同一个事务里把绑定该角色的 OIDC access 标为已撤销、refresh 标为 `revoked=1`，防止 `selected_pid` 清空后旧授权还能换角或刷新；其他角色的授权不受影响，legacy `ygg_tokens` 行为不变（仍置空 `selected_pid`）。
+- 同步说明：`docs/launcher-api.md`、`docs/compat-matrix.md` §1/§2、`docs/deploy.md`、`README.md`、`README.zh.md` 更新令牌 scope、角色绑定、设备审批与删角吊销语义。回归测试：`internal/oidc/launcher_contract_test.go`、`internal/ygg/join_binding_test.go`，并更新 `internal/oidc/audience_test.go`、`internal/store/oidc_lifecycle_test.go`。
+- 验证：`go build ./...`、`go vet ./...`、`go test ./... -count=1` 全部通过；`node scripts/check-docs.mjs`、`node scripts/check-locales.mjs` 通过；`web` 的 `npm test` 与 `npm run build` 通过。
+
 ## 2027-01-02 · 样例主题包改为虚构插画，移出校园素材
 
 - 删除 `examples/themes/wzbc-campus/`：原来的校园场景样例包含社团徽标与学校实景照片，是下游专属素材，不适合随上游通用发行版分发（素材仍在下游仓库保留）。
