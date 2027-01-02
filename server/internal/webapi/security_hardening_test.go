@@ -43,11 +43,11 @@ func TestSensitiveEndpointsShareLoginLimiter(t *testing.T) {
 	enableTOTPForTest(t, f, uid)
 
 	cases := []struct {
-		name       string
-		path       string
-		body       string
-		badStatus  int
-		goodBody   string
+		name      string
+		path      string
+		body      string
+		badStatus int
+		goodBody  string
 	}{
 		{"totp setup", "/api/v1/me/2fa/setup", `{"password":"wrong-password"}`, http.StatusForbidden, fmt.Sprintf(`{"password":%q}`, pkPassword)},
 		{"totp disable", "/api/v1/me/2fa/disable", `{"password":"wrong-password"}`, http.StatusForbidden, fmt.Sprintf(`{"password":%q}`, pkPassword)},
